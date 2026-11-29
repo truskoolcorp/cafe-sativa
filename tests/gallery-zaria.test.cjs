@@ -142,6 +142,7 @@ test('admit HTTP checks ownership and room with no model or database turn mutati
   '@/lib/content/concierge-canon':{canonicalConciergeHost:async()=>({voiceId:policy.ZARIA_VOICE.id})},
   '@/lib/concierge/history':{},'@/lib/concierge/personas':{},'@/lib/concierge/response-engine':{},
   '@/lib/events/stage-host-availability':{stageHostIsPerforming:()=>false},
+  '@/lib/events/host-interaction-authority':{hostEventPolicyEnabled:()=>false,resolveHostInteraction:async()=>{throw Error('Event registry must be opt-in')}},
   './zaria-answer':{},'./zaria':policy,'./zaria-voice-v1':{...bridge,privateZariaConfig:url=>availability?bridge.privateZariaConfig(url,cfg):null},
  })
  const token=bridge.signZariaGrant({...grant,iat:now,exp:now+180000},cfg.CS_ZARIA_PREVIEW_BRIDGE_SECRET)
@@ -194,6 +195,7 @@ test('session endpoint signs Zaria admission only with the isolated key and choo
   '@/lib/concierge/conversation-access':compile('lib/concierge/conversation-access.ts'),
   '@/lib/concierge/livekit-session':grants,
   '@/lib/events/stage-host-availability':{stageHostIsPerforming:()=>false},
+  '@/lib/events/host-interaction-authority':{hostEventPolicyEnabled:()=>false,resolveHostInteraction:async()=>{throw Error('Event registry must be opt-in')}},
  })
  const makeRequest=()=>new Request(origin+'/api/concierge/livekit/session',{method:'POST',
   headers:{origin,'content-type':'application/json'},body:JSON.stringify({host:selectedHost,conversation_id:grant.conversationId})})

@@ -9,6 +9,7 @@ import {canonicalConciergeHost} from '@/lib/content/concierge-canon'
 import {conversationMatchesRequester} from '@/lib/concierge/conversation-access'
 import {signVoiceSession} from '@/lib/concierge/livekit-session'
 import {stageHostIsPerforming, STAGE_HOST_ON_STAGE, VOICE_PERFORMANCE_BUFFER_MS} from '@/lib/events/stage-host-availability'
+import {hostEventPolicyEnabled,resolveHostInteraction} from '@/lib/events/host-interaction-authority'
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
 const response=(body:unknown,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store'}})
@@ -19,6 +20,10 @@ export async function GET(req:Request) {
   if(!cfg)return response({available:false})
   try {
    const {data}=await createClient().auth.getUser()
+   if(hostEventPolicyEnabled()) {
+    const decision=await resolveHostInteraction('zaria',Boolean(data.user&&!data.user.is_anonymous),{leadMs:VOICE_PERFORMANCE_BUFFER_MS})
+    if(!decision.allowed)return response({available:false,code:decision.code,message:decision.message,offerSignIn:decision.offerSignIn})
+   }
    if(!data.user||data.user.is_anonymous||!cfg.members.includes(data.user.id))return response({available:false})
    return response({available:true})
   } catch {return response({available:false})}
@@ -44,6 +49,10 @@ export async function POST(req:Request) {
   const galleryWork=body.host==='zaria'?galleryWorkSlug(body.gallery_work):null
   if(stageHostIsPerforming(body.host,Date.now(),VOICE_PERFORMANCE_BUFFER_MS))return response({error:STAGE_HOST_ON_STAGE,code:'host_performing'},409)
   const {data:auth}=await createClient().auth.getUser()
+  if(body.host==='zaria'&&hostEventPolicyEnabled()) {
+   const decision=await resolveHostInteraction('zaria',Boolean(auth.user&&!auth.user.is_anonymous),{leadMs:VOICE_PERFORMANCE_BUFFER_MS})
+   if(!decision.allowed)return response({error:decision.message,code:decision.code,offerSignIn:decision.offerSignIn},decision.status)
+  }
   if(!auth.user)return response({error:'Sign in to start live conversation.'},401)
   if(preview&&(auth.user.is_anonymous||!preview.members.includes(auth.user.id)))return response({error:'Private preview only.'},403)
   const db=createAdminClient()
@@ -61,6 +70,10 @@ export async function POST(req:Request) {
   const token=new AccessToken(key,secret,{identity,ttl:300})
   token.addGrant({roomJoin:true,room,canPublish:true,canSubscribe:true,canPublishData:false,canPublishSources:[TrackSource.MICROPHONE]})
   token.roomConfig=new RoomConfiguration({agents:[new RoomAgentDispatch({agentName:dispatchAgent,metadata:JSON.stringify({site:'cafe-sativa',host:body.host,voiceId:canonical.voiceId,...(body.host==='zaria'?{voiceModel:ZARIA_VOICE.model}:{}),memoryGrant:grant})})]})
+  if(body.host==='zaria'&&hostEventPolicyEnabled()) {
+   const decision=await resolveHostInteraction('zaria',true,{leadMs:VOICE_PERFORMANCE_BUFFER_MS})
+   if(!decision.allowed)return response({error:decision.message,code:decision.code,offerSignIn:decision.offerSignIn},decision.status)
+  }
   return response({server_url:url,participant_token:await token.toJwt(),conversation_id:body.conversation_id},201)
  }catch{return response({error:'Live conversation is temporarily unavailable.'},503)}
 }

@@ -61,3 +61,39 @@ test('performing or unknown event status does not promise text access or sign-in
  }
  assert.ok(nodes(renderNotice(null,false)).some(n=>n.props?.role==='status'&&/chat with Zaria by text/.test(n.props.children)))
 })
+
+
+test('Zaria retries transient availability failures and recovers without reload',async()=>{
+ const effects=[], states=[], timers=new Map(), cleared=[], listeners=new Map()
+ let requests=0, timerId=0
+ const jsx=(type,props)=>({type,props})
+ const context={exports:{},AbortController,Map,
+   document:{hidden:false,addEventListener:(k,v)=>listeners.set(k,v),removeEventListener:k=>listeners.delete(k)},
+   fetch:async()=>{requests++;if(requests===1)return {ok:false};return {ok:true,json:async()=>({available:true})}},
+   setTimeout:(fn,ms)=>{const id=++timerId;timers.set(id,{fn,ms});return id},
+   clearTimeout:id=>{cleared.push(id);timers.delete(id)},
+   require(id){
+     if(id==='react')return {useState:v=>{const i=states.length;states.push(v);return [v,n=>states[i]=n]},useEffect:f=>effects.push(f),useRef:v=>({current:v})}
+     if(id==='react/jsx-runtime')return {jsx,jsxs:jsx,Fragment:'fragment'}
+     throw Error('Unexpected dependency: '+id)
+   }
+ }
+ vm.runInNewContext(ts.transpileModule(fs.readFileSync('components/LiveVoiceConversation.tsx','utf8'),{
+   compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}
+ }).outputText,context)
+ context.exports.default({host:'zaria',conversationId:null,signedIn:true,onStart(){},onActive(){}})
+ const cleanup=effects[0]()
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.equal(states[0],false)
+ assert.equal(states[2],'host_status_unavailable')
+ assert.equal(timers.size,1)
+ const retry=[...timers.values()][0]
+ assert.equal(retry.ms,30000)
+ await retry.fn()
+ assert.equal(states[0],true)
+ assert.equal(states[2],null)
+ assert.equal(requests,2)
+ cleanup()
+ assert.equal(timers.size,0)
+ assert.equal(listeners.size,0)
+})

@@ -57,3 +57,30 @@ export function readGuestIdentity(req:Request,secret:string,now=Date.now()):Gues
  if(tokens.length!==1)return null
  return verifyGuestIdentity(tokens[0].slice(GUEST_COOKIE.length+1),secret,now)
 }
+
+/**
+ * Derive a server-only database owner UUID from the verified browser identity.
+ * Never use or expose this as a browser session_id: legacy text endpoints accept
+ * caller-supplied session IDs. The public bootstrap ID must not be sufficient to
+ * address guest voice/text history, even after a feature rollback.
+ */
+export function guestConversationOwner(identity:GuestIdentity,secret:string):string {
+ if(secret.length<32||identity.purpose!==PURPOSE||identity.host!=='zaria'||
+    identity.scope!=='www.cafe-sativa.com'||!UUID.test(identity.sessionId))throw new Error('Invalid guest owner')
+ const bytes=createHmac('sha256',secret).update('zaria-guest-conversation-owner-v1\0'+identity.sessionId).digest().subarray(0,16)
+ // RFC 9562 custom UUIDv8, with RFC variant; not an account ID.
+ bytes[6]=(bytes[6]&0x0f)|0x80
+ bytes[8]=(bytes[8]&0x3f)|0x80
+ const hex=bytes.toString('hex')
+ return hex.slice(0,8)+'-'+hex.slice(8,12)+'-'+hex.slice(12,16)+'-'+hex.slice(16,20)+'-'+hex.slice(20)
+}
+
+/** Resolve only the cookie-bound guest on the canonical same-origin POST.
+ * Reject a caller-provided ID that does not match the signed bootstrap.
+ */
+export function resolveGuestConversationOwner(req:Request,sessionId:unknown,secret:string,now=Date.now()):string|null {
+ if(!guestRequestOriginAllowed(req))return null
+ const identity=readGuestIdentity(req,secret,now)
+ if(!identity||sessionId!==identity.sessionId)return null
+ return guestConversationOwner(identity,secret)
+}

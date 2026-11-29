@@ -31,35 +31,55 @@ export default function LiveVoiceConversation({ host, galleryWork, conversationI
     setAvailable(false); setChecked(false); setNotice(null)
     const url='/api/concierge/livekit/session'+(host==='zaria'?'?host=zaria':'')
     let timer: ReturnType<typeof setTimeout> | undefined
+    let shouldPoll = false
+    let refreshing = false
     async function refresh() {
+      if (abort.signal.aborted || refreshing) return
+      if (timer) clearTimeout(timer)
+      refreshing = true
       try {
         const response = await fetch(url, { signal: abort.signal, cache: 'no-store' })
         const data = response.ok ? await response.json() : null
         if (!abort.signal.aborted) {
           const restriction = host === 'zaria' ? eventNotice(data) : null
           setNotice(restriction)
-          setAvailable(!restriction && data?.available === true)
+          const allowed = !restriction && data?.available === true
+          setAvailable(allowed)
+          shouldPoll = Boolean(allowed || restriction)
         }
       } catch {
         if (!abort.signal.aborted && host === 'zaria') {
           setNotice('host_status_unavailable')
           setAvailable(false)
+          shouldPoll = false
         }
       } finally {
+        refreshing = false
         if (!abort.signal.aborted) {
           setChecked(true)
-          if (host === 'zaria') timer = setTimeout(refresh, 15000)
+          // Do not repeatedly hit the endpoint for visitors denied by the
+          // private canary or when voice is disabled. Hidden tabs wait for focus.
+          if (host === 'zaria' && shouldPoll && !document.hidden)
+            timer = setTimeout(refresh, 30000)
         }
       }
     }
+    const onVisible = () => {
+      if (document.hidden) { if (timer) clearTimeout(timer) }
+      else void refresh()
+    }
+    if (host === 'zaria') document.addEventListener('visibilitychange', onVisible)
     void refresh()
-    return () => { abort.abort(); if (timer) clearTimeout(timer) }
+    return () => {
+      abort.abort(); if (timer) clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [host, signedIn])
   useEffect(() => {
     let canceled = false
     setReady(false)
     setVoiceLinks([])
-    setState('idle'); setMessage('')
+    if (host === 'zaria') { setState('idle'); setMessage('') }
     if (available) void import('@/lib/concierge/live-voice-client').then(({ LiveVoiceConnection }) => {
       if (canceled) return
       connection.current = new LiveVoiceConnection((next, detail) => {

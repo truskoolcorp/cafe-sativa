@@ -5,7 +5,9 @@
 create table public.zaria_guest_voice_rooms (
   nonce uuid primary key,
   guest_session_id uuid not null,
-  conversation_id uuid not null references public.host_conversations(id) on delete cascade,
+  -- Preserve reservations across conversation deletion so quota cannot be reset.
+  -- The service RPCs recheck the live owned conversation on every operation.
+  conversation_id uuid not null,
   created_at timestamptz not null default now(),
   expires_at timestamptz not null,
   revoked_at timestamptz,
@@ -79,3 +81,36 @@ begin
 end $$;
 revoke all on function public.reserve_zaria_guest_voice_turn(uuid,uuid,uuid,uuid,text) from public, anon, authenticated;
 grant execute on function public.reserve_zaria_guest_voice_turn(uuid,uuid,uuid,uuid,text) to service_role;
+
+
+-- Finalize only an existing pending reservation for a still-admitted guest.
+-- A stale/expired/revoked room or a deleted conversation can never yield speech.
+create function public.complete_zaria_guest_voice_turn(p_nonce uuid,p_session uuid,p_conversation uuid,p_event uuid,p_utterance text,p_speech text)
+returns boolean language plpgsql security invoker set search_path='' as $$
+declare instant timestamptz;
+begin
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('zaria-guest-voice-global-v1',0));
+ instant := clock_timestamp();
+ if p_speech is null or char_length(p_speech) not between 1 and 600 then return false; end if;
+ update public.zaria_guest_voice_turns t set speech=p_speech
+ where t.nonce=p_nonce and t.event_id=p_event and t.utterance=p_utterance and t.speech is null
+ and exists(select 1 from public.zaria_guest_voice_rooms r join public.host_conversations c on c.id=r.conversation_id
+ where r.nonce=p_nonce and r.guest_session_id=p_session and r.conversation_id=p_conversation
+ and r.revoked_at is null and r.expires_at>instant and c.user_id is null and c.session_id::text=p_session::text
+ and c.host_agent='zaria' and c.ended_at is null);
+ return found;
+end $$;
+revoke all on function public.complete_zaria_guest_voice_turn(uuid,uuid,uuid,uuid,text,text) from public, anon, authenticated;
+grant execute on function public.complete_zaria_guest_voice_turn(uuid,uuid,uuid,uuid,text,text) to service_role;
+
+-- Owner-scoped revocation preserves reservations for the rolling quota.
+create function public.revoke_zaria_guest_voice_room(p_nonce uuid,p_session uuid,p_conversation uuid)
+returns boolean language plpgsql security invoker set search_path='' as $$
+begin
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('zaria-guest-voice-global-v1',0));
+ update public.zaria_guest_voice_rooms set revoked_at=clock_timestamp()
+ where nonce=p_nonce and guest_session_id=p_session and conversation_id=p_conversation and revoked_at is null;
+ return found;
+end $$;
+revoke all on function public.revoke_zaria_guest_voice_room(uuid,uuid,uuid) from public, anon, authenticated;
+grant execute on function public.revoke_zaria_guest_voice_room(uuid,uuid,uuid) to service_role;

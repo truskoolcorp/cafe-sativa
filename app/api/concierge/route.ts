@@ -1,6 +1,7 @@
 import {zariaGrounding,loadZariaVoiceHistory,mergeZariaVoiceHistory} from '@/lib/gallery/zaria-answer'
 import {zariaChatEnabled} from '@/lib/gallery/zaria'
 import {privateZariaMember} from '@/lib/gallery/zaria-voice-v1'
+import {guestIdentitySecret,resolveGuestConversationOwner} from '@/lib/gallery/zaria-guest-identity'
 import { canonicalConciergeHost } from '@/lib/content/concierge-canon'
 import { getSiteContent } from '@/lib/content/site'
 import { getUpcomingEvents, type EventRow } from '@/lib/events'
@@ -109,7 +110,7 @@ async function handlePost(req: Request) {
   const userId = userData?.user?.id ?? null
   const privateZariaQa=body.host==='zaria'?privateZariaMember(req.url,userId):null
 
-  const sessionId = body.session_id
+  let sessionId = body.session_id
   if (!conciergeRequesterMatches(req, userId, sessionId)) {
     return jsonWithCors({ error: 'The signed-in identity changed. Return to the original account or session.', code: 'requester_changed' }, { status: 409, request: req, noStore: true })
   }
@@ -131,6 +132,18 @@ async function handlePost(req: Request) {
   }
   const initialEventDenial = await eventDenial()
   if (initialEventDenial) return initialEventDenial
+
+  // Only the explicit guest pilot replaces legacy browser-supplied ownership.
+  // Never use the public bootstrap identifier as the database session owner.
+  // Existing production text behavior remains unchanged while the flag is off.
+  const guestPilot = host.id === 'zaria' && !userId && process.env.CS_ZARIA_GUEST_VOICE_ENABLED === 'true'
+  const guestSecret = guestPilot ? guestIdentitySecret() : null
+  if (guestPilot) {
+    if (!guestSecret) return jsonWithCors({error:'Guest chat is temporarily unavailable.',code:'guest_identity_unavailable'},{status:503,request:req,noStore:true})
+    const owner = resolveGuestConversationOwner(req,body.session_id,guestSecret)
+    if (!owner) return jsonWithCors({error:'Your guest session has expired or changed. Start a new conversation to continue.',code:'guest_session_changed'},{status:409,request:req,noStore:true})
+    sessionId = owner
+  }
 
   // Resolve tier
   const admin = createAdminClient()
@@ -287,6 +300,8 @@ async function handlePost(req: Request) {
   // They still pass ownership/rate checks and persist like any other turn.
   let replyText = gallery ? null : verifiedPremiereAnswer(body.message, verifiedEvents)
   if (stageHostIsPerforming(host.id)) return performing()
+  if (guestPilot && (!guestSecret || resolveGuestConversationOwner(req,body.session_id,guestSecret) !== sessionId))
+    return jsonWithCors({error:'Your guest session has expired. Start a new conversation to continue.',code:'guest_session_changed'},{status:409,request:req,noStore:true})
   const scopedEventDenial2 = await eventDenial()
   if (scopedEventDenial2) return scopedEventDenial2
   if (replyText === null) {
@@ -361,6 +376,8 @@ async function handlePost(req: Request) {
 
   // Do not deliver an answer generated across the scheduled start.
   if (stageHostIsPerforming(host.id)) return performing()
+  if (guestPilot && (!guestSecret || resolveGuestConversationOwner(req,body.session_id,guestSecret) !== sessionId))
+    return jsonWithCors({error:'Your guest session has expired. Start a new conversation to continue.',code:'guest_session_changed'},{status:409,request:req,noStore:true})
   const scopedEventDenial3 = await eventDenial()
   if (scopedEventDenial3) return scopedEventDenial3
 
@@ -387,6 +404,8 @@ async function handlePost(req: Request) {
   }
 
   if (stageHostIsPerforming(host.id)) return performing()
+  if (guestPilot && (!guestSecret || resolveGuestConversationOwner(req,body.session_id,guestSecret) !== sessionId))
+    return jsonWithCors({error:'Your guest session has expired. Start a new conversation to continue.',code:'guest_session_changed'},{status:409,request:req,noStore:true})
   const scopedEventDenial4 = await eventDenial()
   if (scopedEventDenial4) return scopedEventDenial4
   return jsonWithCors(

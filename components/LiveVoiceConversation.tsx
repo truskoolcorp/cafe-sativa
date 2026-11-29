@@ -3,12 +3,19 @@
 import { useEffect, useRef, useState } from 'react'
 import type { GalleryVoiceLink, LiveVoiceConnection, VoiceState } from '@/lib/concierge/live-voice-client'
 
+type HostAvailabilityNotice = 'host_performing' | 'host_event_sign_in' | 'host_status_unavailable'
+function eventNotice(data: unknown): HostAvailabilityNotice | null {
+  if (!data || typeof data !== 'object' || !('code' in data)) return null
+  return data.code === 'host_performing' || data.code === 'host_event_sign_in' || data.code === 'host_status_unavailable' ? data.code : null
+}
+
 export default function LiveVoiceConversation({ host, galleryWork, conversationId, signedIn, onStart, onActive }: {
   host: string; galleryWork?:string|null; conversationId: string | null; signedIn: boolean
   onStart: () => void; onActive: (active: boolean) => void
 }) {
   const [available, setAvailable] = useState(false)
   const [checked,setChecked]=useState(false)
+  const [notice, setNotice] = useState<HostAvailabilityNotice | null>(null)
   const [ready, setReady] = useState(false)
   const [state, setState] = useState<VoiceState>('idle')
   const [message, setMessage] = useState('')
@@ -21,16 +28,38 @@ export default function LiveVoiceConversation({ host, galleryWork, conversationI
 
   useEffect(() => {
     const abort = new AbortController()
-    setAvailable(false); setChecked(false)
+    setAvailable(false); setChecked(false); setNotice(null)
     const url='/api/concierge/livekit/session'+(host==='zaria'?'?host=zaria':'')
-    fetch(url, { signal: abort.signal, cache: 'no-store' })
-      .then(r => r.ok ? r.json() : null).then(data => { if (!abort.signal.aborted) setAvailable(data?.available === true) }).catch(() => {}).finally(()=>{if(!abort.signal.aborted)setChecked(true)})
-    return () => abort.abort()
-  }, [host])
+    let timer: ReturnType<typeof setTimeout> | undefined
+    async function refresh() {
+      try {
+        const response = await fetch(url, { signal: abort.signal, cache: 'no-store' })
+        const data = response.ok ? await response.json() : null
+        if (!abort.signal.aborted) {
+          const restriction = host === 'zaria' ? eventNotice(data) : null
+          setNotice(restriction)
+          setAvailable(!restriction && data?.available === true)
+        }
+      } catch {
+        if (!abort.signal.aborted && host === 'zaria') {
+          setNotice('host_status_unavailable')
+          setAvailable(false)
+        }
+      } finally {
+        if (!abort.signal.aborted) {
+          setChecked(true)
+          if (host === 'zaria') timer = setTimeout(refresh, 15000)
+        }
+      }
+    }
+    void refresh()
+    return () => { abort.abort(); if (timer) clearTimeout(timer) }
+  }, [host, signedIn])
   useEffect(() => {
     let canceled = false
     setReady(false)
     setVoiceLinks([])
+    setState('idle'); setMessage('')
     if (available) void import('@/lib/concierge/live-voice-client').then(({ LiveVoiceConnection }) => {
       if (canceled) return
       connection.current = new LiveVoiceConnection((next, detail) => {
@@ -62,6 +91,8 @@ export default function LiveVoiceConversation({ host, galleryWork, conversationI
       const data = await response.json()
       if (abort.signal.aborted) return
       if (!response.ok || typeof data.server_url !== 'string' || typeof data.participant_token !== 'string') {
+        const restriction = host === 'zaria' ? eventNotice(data) : null
+        if (restriction) { setNotice(restriction); setAvailable(false) }
         throw new Error(response.ok ? 'Live conversation is unavailable.' : data.error || 'Could not start live conversation.')
       }
       await connection.current?.start(data.server_url, data.participant_token)
@@ -77,7 +108,15 @@ export default function LiveVoiceConversation({ host, galleryWork, conversationI
     connection.current?.stop(); setState('ended'); setMessage(host === 'zaria' ? 'You ended the live conversation. You can keep chatting by text.' : ''); onActive(false)
   }
   const active = ['connecting', 'waiting', 'connected', 'reconnecting'].includes(state)
-  if(host==='zaria'&&checked&&!available)return <p role="status" className="py-3 text-sm text-muted-foreground">Live voice is not available. You can still chat with Zaria by text.</p>
+  if (host === 'zaria' && checked && !available) return (
+    <div className="py-3 text-sm text-muted-foreground">
+      <p role="status">{notice === 'host_performing' ? 'Zaria is performing right now. Please come back after the set.' :
+        notice === 'host_event_sign_in' ? 'Zaria is busy with a live event. Sign in to check whether you can join the conversation, or continue exploring.' :
+        notice === 'host_status_unavailable' ? 'Host availability is temporarily unavailable. Please try again shortly.' :
+        'Live voice is not available. You can still chat with Zaria by text.'}</p>
+      {notice === 'host_event_sign_in' && !signedIn && <a className="text-primary underline" href="/auth/signin?redirect=%2Fgallery">Sign in</a>}
+    </div>
+  )
   return <div className={available ? 'mt-4 rounded-lg border border-primary/40 p-4' : 'hidden'}>
     <div ref={root} />
     {available && <>

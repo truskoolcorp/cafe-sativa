@@ -39,7 +39,8 @@ export default function LiveVoiceConversation({ host, galleryWork, conversationI
       refreshing = true
       try {
         const response = await fetch(url, { signal: abort.signal, cache: 'no-store' })
-        const data = response.ok ? await response.json() : null
+        if (!response.ok) throw new Error('Host status request failed')
+        const data = await response.json()
         if (!abort.signal.aborted) {
           const restriction = host === 'zaria' ? eventNotice(data) : null
           setNotice(restriction)
@@ -51,7 +52,7 @@ export default function LiveVoiceConversation({ host, galleryWork, conversationI
         if (!abort.signal.aborted && host === 'zaria') {
           setNotice('host_status_unavailable')
           setAvailable(false)
-          shouldPoll = false
+          shouldPoll = true
         }
       } finally {
         refreshing = false
@@ -83,6 +84,7 @@ export default function LiveVoiceConversation({ host, galleryWork, conversationI
     if (available) void import('@/lib/concierge/live-voice-client').then(({ LiveVoiceConnection }) => {
       if (canceled) return
       connection.current = new LiveVoiceConnection((next, detail) => {
+      if (canceled) return
       setState(next); setMessage(detail || '')
       activeCallback.current(['connecting', 'waiting', 'connected', 'reconnecting'].includes(next))
       }, root.current!, undefined, host === 'zaria' ? links => { if (!canceled) setVoiceLinks(links) } : undefined)
@@ -91,7 +93,10 @@ export default function LiveVoiceConversation({ host, galleryWork, conversationI
     return () => {
       canceled = true
       pending.current?.abort()
-      connection.current?.stop()
+      pending.current = null
+      const closing = connection.current
+      connection.current = null
+      closing?.stop()
       activeCallback.current(false)
     }
   }, [host, conversationId, available])

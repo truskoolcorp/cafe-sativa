@@ -19,6 +19,7 @@ import { conversationMatchesRequester } from '@/lib/concierge/conversation-acces
 import { conciergeEventFacts, verifiedPremiereAnswer } from '@/lib/concierge/programming'
 import { jsonWithCors, preflight } from '@/lib/cors'
 import { generateConciergeResponse } from '@/lib/concierge/response-engine'
+import { hostEventPolicyEnabled, resolveHostInteraction } from '@/lib/events/host-interaction-authority'
 import { stageHostIsPerforming, STAGE_HOST_ON_STAGE } from '@/lib/events/stage-host-availability'
 
 /**
@@ -118,6 +119,18 @@ async function handlePost(req: Request) {
       { status: 400, request: req }
     )
   }
+
+  // Pilot on Zaria only. Preserve other hosts' existing gates until their
+  // rollout is reconciled, including the Dec 1 premiere.
+  const eventDenial = async () => {
+    if (host.id !== 'zaria' || !hostEventPolicyEnabled()) return null
+    const decision = await resolveHostInteraction(host.id, Boolean(userData?.user && !userData.user.is_anonymous))
+    return decision.allowed ? null : jsonWithCors(
+      { error: decision.message, code: decision.code, offerSignIn: decision.offerSignIn },
+      { status: decision.status, request: req, noStore: true })
+  }
+  const initialEventDenial = await eventDenial()
+  if (initialEventDenial) return initialEventDenial
 
   // Resolve tier
   const admin = createAdminClient()
@@ -274,6 +287,8 @@ async function handlePost(req: Request) {
   // They still pass ownership/rate checks and persist like any other turn.
   let replyText = gallery ? null : verifiedPremiereAnswer(body.message, verifiedEvents)
   if (stageHostIsPerforming(host.id)) return performing()
+  const scopedEventDenial2 = await eventDenial()
+  if (scopedEventDenial2) return scopedEventDenial2
   if (replyText === null) {
     if (!anthropicKey) {
       console.error('[concierge] Missing ANTHROPIC_API_KEY')
@@ -346,6 +361,8 @@ async function handlePost(req: Request) {
 
   // Do not deliver an answer generated across the scheduled start.
   if (stageHostIsPerforming(host.id)) return performing()
+  const scopedEventDenial3 = await eventDenial()
+  if (scopedEventDenial3) return scopedEventDenial3
 
   // Persist both messages. We do this AFTER the model call succeeds
   // so a failed call doesn't leave a dangling user message with no
@@ -370,6 +387,8 @@ async function handlePost(req: Request) {
   }
 
   if (stageHostIsPerforming(host.id)) return performing()
+  const scopedEventDenial4 = await eventDenial()
+  if (scopedEventDenial4) return scopedEventDenial4
   return jsonWithCors(
     {
       message: replyText,

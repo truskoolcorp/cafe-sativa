@@ -42,3 +42,18 @@ export function guestCookieHeader(token:string,remainingMs:number) {
  if(!/^[\w-]+\.[\w-]+$/.test(token)||!Number.isFinite(remainingMs)||remainingMs<0||remainingMs>GUEST_TTL_MS)throw new Error('Invalid guest cookie')
  return GUEST_COOKIE+'='+token+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+Math.floor(remainingMs/1000)
 }
+
+/** Exact production origin; reject ambiguous duplicate cookie names. */
+export function guestRequestOriginAllowed(req:Request) {
+ try {
+  return new URL(req.url).origin==='https://www.cafe-sativa.com' &&
+    req.headers.get('origin')==='https://www.cafe-sativa.com'
+ }catch{return false}
+}
+export function readGuestIdentity(req:Request,secret:string,now=Date.now()):GuestIdentity|null {
+ const cookie=req.headers.get('cookie')??''
+ if(cookie.length>16384)return null
+ const tokens=cookie.split(';').map(part=>part.trim()).filter(part=>part.startsWith(GUEST_COOKIE+'='))
+ if(tokens.length!==1)return null
+ return verifyGuestIdentity(tokens[0].slice(GUEST_COOKIE.length+1),secret,now)
+}

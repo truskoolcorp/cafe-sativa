@@ -9,6 +9,9 @@ on:
       - 'lib/events/host-interaction-authority.ts'
       - 'supabase/migrations/20261129174000_host_event_assignments.sql'
       - 'app/api/concierge/livekit/session/route.ts'
+      - 'app/api/concierge/zaria/guest/route.ts'
+      - 'lib/gallery/zaria-guest-identity.ts'
+      - 'supabase/migrations/20261129202000_zaria_guest_voice_capacity.sql'
       - 'app/api/concierge/route.ts'
       - 'lib/gallery/zaria-voice-v1-handler.ts'
       - 'tests/gallery-zaria.test.cjs'
@@ -28,5 +31,5 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --ignore-scripts
-      - run: node --test tests/zaria-voice-companions.test.cjs tests/host-interaction-policy.test.cjs
+      - run: node --test tests/zaria-voice-companions.test.cjs tests/host-interaction-policy.test.cjs tests/gallery-zaria.test.cjs
       - run: npx tsc --noEmit

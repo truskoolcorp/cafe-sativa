@@ -1,4 +1,4 @@
-import {zariaGrounding} from '@/lib/gallery/zaria-answer'
+import {zariaGrounding,loadZariaVoiceHistory,mergeZariaVoiceHistory} from '@/lib/gallery/zaria-answer'
 import {zariaChatEnabled} from '@/lib/gallery/zaria'
 import {privateZariaMember} from '@/lib/gallery/zaria-voice-v1'
 import { canonicalConciergeHost } from '@/lib/content/concierge-canon'
@@ -244,7 +244,13 @@ async function handlePost(req: Request) {
     .limit(30)
 
   if (historyError) return jsonWithCors({ error: 'Conversation history is temporarily unavailable.' }, { status: 503, request: req })
-  const currentMessages = chronologicalMessages(currentConvMessages ?? [])
+  let currentMessages = chronologicalMessages(currentConvMessages ?? [])
+  // Only admitted signed-in Zaria users use the mode-specific ledger.
+  if (privateZariaQa && userId) {
+    const voice = await loadZariaVoiceHistory(admin, privateZariaQa.environment, userId, conversationId!)
+    if (voice.error) return jsonWithCors({error:'Conversation history is temporarily unavailable.'},{status:503,request:req,noStore:true})
+    currentMessages = mergeZariaVoiceHistory(currentMessages, voice.data ?? [])
+  }
 
   // Build the Messages API request
   type MessageParam = { role: 'user' | 'assistant'; content: string }

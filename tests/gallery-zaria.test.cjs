@@ -229,3 +229,27 @@ test('Zaria renders the public approved portrait derivative and keeps generated 
   assert.equal(policy.zariaChatDisplay('[Safe link label](https://untrusted.invalid)'), 'Safe link label')
   assert.match(fs.readFileSync('app/ask/page.tsx','utf8'),/avatar: ZARIA_DISPLAY_PORTRAIT/)
 })
+
+test('Zaria voice history is owner and conversation scoped across grant renewal, with bounded mode-specific reads',async()=>{
+ const helper=compile('lib/gallery/zaria-answer.ts',{'./zaria-catalog':d})
+ for(const [environment,table] of [['production','zaria_voice_turns'],['preview','zaria_preview_voice_turns']]){
+  const calls=[]
+  const query={select(...v){calls.push(['select',...v]);return this},eq(...v){calls.push(['eq',...v]);return this},not(...v){calls.push(['not',...v]);return this},order(...v){calls.push(['order',...v]);return this},limit(n){calls.push(['limit',n]);return Promise.resolve({data:[]})}}
+  const result=await helper.loadZariaVoiceHistory({from(name){calls.push(['from',name]);return query}},environment,grant.userId,grant.conversationId)
+  assert.deepEqual(result,{data:[]})
+  assert.deepEqual(calls,[['from',table],['select','utterance,speech,created_at'],['eq','conversation_id',grant.conversationId],['eq','user_id',grant.userId],['not','speech','is',null],['order','created_at',{ascending:false}],['order','event_id',{ascending:false}],['limit',7]])
+ }
+})
+test('Zaria merges text and voice history without pending reservations or reversed voice pairs',()=>{
+ const helper=compile('lib/gallery/zaria-answer.ts',{'./zaria-catalog':d})
+ const stamp=n=>'2026-11-29T12:0'+n+':00Z'
+ const result=helper.mergeZariaVoiceHistory([{role:'user',content:'text question',created_at:stamp(2)},{role:'assistant',content:'text answer',created_at:stamp(2)}],[
+  {utterance:'pending',speech:null,created_at:stamp(4)},
+  {utterance:'new voice question',speech:'new voice answer',created_at:stamp(3)},
+  {utterance:'first voice question',speech:'first voice answer',created_at:stamp(1)}
+ ])
+ assert.deepEqual(result.map(m=>m.content),['first voice question','first voice answer','text question','text answer','new voice question','new voice answer'])
+ assert.deepEqual(result.map(m=>m.role),['user','assistant','user','assistant','user','assistant'])
+ assert.match(fs.readFileSync('lib/gallery/zaria-voice-v1-handler.ts','utf8'),/loadZariaVoiceHistory\(db,config.environment,grant.userId,grant.conversationId\)/)
+ assert.match(fs.readFileSync('app/api/concierge/route.ts','utf8'),/loadZariaVoiceHistory\(admin, privateZariaQa.environment, userId, conversationId!\)/)
+})

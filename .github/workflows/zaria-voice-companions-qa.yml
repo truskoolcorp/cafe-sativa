@@ -6,6 +6,12 @@ on:
       - 'components/LiveVoiceConversation.tsx'
       - 'tests/zaria-voice-companions.test.cjs'
       - 'lib/events/host-interaction-policy.ts'
+      - 'lib/events/host-interaction-authority.ts'
+      - 'supabase/migrations/20261129174000_host_event_assignments.sql'
+      - 'app/api/concierge/livekit/session/route.ts'
+      - 'app/api/concierge/route.ts'
+      - 'lib/gallery/zaria-voice-v1-handler.ts'
+      - 'tests/gallery-zaria.test.cjs'
       - 'tests/host-interaction-policy.test.cjs'
       - '.github/workflows/zaria-voice-companions-qa.yml'
 permissions:

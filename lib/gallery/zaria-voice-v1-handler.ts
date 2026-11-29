@@ -6,7 +6,7 @@ import { chronologicalMessages } from '@/lib/concierge/history'
 import { stageHostIsPerforming } from '@/lib/events/stage-host-availability'
 import { getHost } from '@/lib/concierge/personas'
 import { generateConciergeResponse } from '@/lib/concierge/response-engine'
-import { zariaGrounding } from './zaria-answer'
+import { zariaGrounding, loadZariaVoiceHistory, mergeZariaVoiceHistory } from './zaria-answer'
 import { ZARIA_VOICE } from './zaria'
 import { VERSION,parseZariaBridgeBody,privateZariaConfig,verifyZariaGrant,zariaSpeech } from './zaria-voice-v1'
 
@@ -62,18 +62,16 @@ export async function zariaBridge(req:Request,operation:'admit'|'turn') {
   const [gallery,recent,voice]=await Promise.all([
    zariaGrounding(grant.galleryWork),
    db.from('host_messages').select('role,content,created_at').eq('conversation_id',grant.conversationId).in('role',['user','assistant']).order('created_at',{ascending:false}).limit(20),
-   db.from(turnTable).select('utterance,speech,created_at').eq('grant_nonce',grant.nonce).eq('user_id',grant.userId).not('speech','is',null).order('created_at',{ascending:false}).limit(7),
+   loadZariaVoiceHistory(db,config.environment,grant.userId,grant.conversationId),
   ])
   if(recent.error||voice.error||!await isOwned()||Date.now()>=grant.exp)return fail(503)
-  const chronology=[...chronologicalMessages(recent.data??[]).map(m=>({role:m.role as 'user'|'assistant',content:m.content,created_at:m.created_at})),
-   ...(voice.data??[]).flatMap(v=>[{role:'user' as const,content:v.utterance,created_at:v.created_at},{role:'assistant' as const,content:String(v.speech),created_at:v.created_at}])]
-   .sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at)))
+  const chronology=mergeZariaVoiceHistory(chronologicalMessages(recent.data??[]),voice.data??[])
   const anthropic=new Anthropic({apiKey:key,timeout:12000,maxRetries:0})
   const reply=await generateConciergeResponse({
    hostSystemPrompt:getHost('zaria')!.system_prompt,
    canonicalContext:canonical.context,
    liveProgramming:gallery.liveProgramming,
-   messages:[...chronology.map(m=>({role:m.role,content:m.content})),{role:'user',content:body.utterance}],
+   messages:[...chronology.map(m=>({role:m.role as 'user'|'assistant',content:m.content})),{role:'user',content:body.utterance}],
   },request=>anthropic.messages.create(request))
   const speech=zariaSpeech(reply)
   if(!speech||stageHostIsPerforming('zaria')||!await isOwned()||Date.now()>=grant.exp)return fail(503)

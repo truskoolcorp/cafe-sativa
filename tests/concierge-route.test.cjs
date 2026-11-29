@@ -31,7 +31,7 @@ function harness(options = {}) {
     return query
   } }
   function load(file) {
-    const context = { exports: {}, Date: TestDate, Intl, URL, Set, console: { error() {} },
+    const context = { exports: {}, Date: TestDate, Intl, URL, Set, Buffer, console: { error() {} },
       process: { env: options.configured ? { ANTHROPIC_API_KEY: 'synthetic-only' } : {} },
       require(name) {
         if (name === 'next/server') return { NextResponse: class {
@@ -72,6 +72,8 @@ function harness(options = {}) {
           if (options.memoryError) throw new Error('Synthetic memory failure')
           return []
         } }
+        if (name === 'node:crypto') return require('node:crypto')
+        if (name === '@/app/gallery/debut-work') return load('app/gallery/debut-work.ts')
         if (name.startsWith('@/lib/')) return load(name.replace('@/', '') + '.ts')
         if (name.startsWith('.')) return load(path.join(path.dirname(file), name) + '.ts')
         throw new Error(`Unexpected import: ${name}`)

@@ -1,0 +1,81 @@
+-- Draft guest-only Zaria capacity ledger. Do not apply until reviewed.
+-- No account identity, membership grants, or authenticated history is used.
+-- A server-signed ephemeral session ID is required by the future route.
+-- Global bounds prevent cookie rotation from multiplying provider capacity.
+create table public.zaria_guest_voice_rooms (
+  nonce uuid primary key,
+  guest_session_id uuid not null,
+  conversation_id uuid not null references public.host_conversations(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  revoked_at timestamptz,
+  check (expires_at > created_at and expires_at <= created_at + interval '5 minutes')
+);
+alter table public.zaria_guest_voice_rooms enable row level security;
+revoke all on public.zaria_guest_voice_rooms from public, anon, authenticated;
+grant select, insert, update, delete on public.zaria_guest_voice_rooms to service_role;
+create index zaria_guest_voice_rooms_recent on public.zaria_guest_voice_rooms(created_at);
+create index zaria_guest_voice_rooms_session on public.zaria_guest_voice_rooms(guest_session_id,created_at);
+
+create table public.zaria_guest_voice_turns (
+  nonce uuid not null references public.zaria_guest_voice_rooms(nonce) on delete cascade,
+  event_id uuid not null,
+  created_at timestamptz not null default now(),
+  utterance text not null check(char_length(utterance) between 1 and 1600),
+  speech text check(speech is null or char_length(speech) between 1 and 600),
+  primary key(nonce,event_id)
+);
+alter table public.zaria_guest_voice_turns enable row level security;
+revoke all on public.zaria_guest_voice_turns from public, anon, authenticated;
+grant select, insert, update, delete on public.zaria_guest_voice_turns to service_role;
+create index zaria_guest_voice_turns_recent on public.zaria_guest_voice_turns(created_at);
+
+-- Proposed conservative ceiling; not a provider billing entitlement.
+-- Keep expired reservations for at least 24h for the rolling quota.
+create function public.reserve_zaria_guest_voice_room(p_nonce uuid,p_session uuid,p_conversation uuid,p_expires timestamptz)
+returns text language plpgsql security invoker set search_path='' as $$
+declare instant timestamptz;
+begin
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('zaria-guest-voice-global-v1',0));
+ instant := clock_timestamp();
+ if p_nonce is null or p_session is null or p_conversation is null or p_expires is null or
+    p_expires <= instant or p_expires > instant + interval '5 minutes' then return 'forbidden'; end if;
+ if not exists(select 1 from public.host_conversations where id=p_conversation and user_id is null
+   and session_id::text=p_session::text and host_agent='zaria' and ended_at is null) then return 'forbidden'; end if;
+ if exists(select 1 from public.zaria_guest_voice_rooms where nonce=p_nonce) then return 'conflict'; end if;
+ if exists(select 1 from public.zaria_guest_voice_rooms where guest_session_id=p_session and expires_at>instant and revoked_at is null)
+ or (select count(*) from public.zaria_guest_voice_rooms where guest_session_id=p_session and created_at>instant-interval '1 hour')>=2
+ or (select count(*) from public.zaria_guest_voice_rooms where created_at>instant-interval '1 hour')>=6
+ or (select count(*) from public.zaria_guest_voice_rooms where created_at>instant-interval '24 hours')>=24 then return 'limited'; end if;
+ insert into public.zaria_guest_voice_rooms(nonce,guest_session_id,conversation_id,created_at,expires_at)
+ values(p_nonce,p_session,p_conversation,instant,p_expires);
+ return 'reserved';
+end $$;
+revoke all on function public.reserve_zaria_guest_voice_room(uuid,uuid,uuid,timestamptz) from public, anon, authenticated;
+grant execute on function public.reserve_zaria_guest_voice_room(uuid,uuid,uuid,timestamptz) to service_role;
+
+create function public.reserve_zaria_guest_voice_turn(p_nonce uuid,p_session uuid,p_conversation uuid,p_event uuid,p_utterance text)
+returns jsonb language plpgsql security invoker set search_path='' as $$
+declare prior public.zaria_guest_voice_turns; instant timestamptz;
+begin
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('zaria-guest-voice-global-v1',0));
+ instant := clock_timestamp();
+ if p_event is null or p_utterance is null or char_length(p_utterance) not between 1 and 1600 or
+ not exists(select 1 from public.zaria_guest_voice_rooms r join public.host_conversations c on c.id=r.conversation_id
+ where r.nonce=p_nonce and r.guest_session_id=p_session and r.conversation_id=p_conversation
+ and r.revoked_at is null and r.expires_at>instant and c.user_id is null and c.session_id::text=p_session::text
+ and c.host_agent='zaria' and c.ended_at is null) then return jsonb_build_object('status','forbidden'); end if;
+ select * into prior from public.zaria_guest_voice_turns where nonce=p_nonce and event_id=p_event;
+ if found then
+  if prior.utterance<>p_utterance then return jsonb_build_object('status','conflict'); end if;
+  if prior.speech is null then return jsonb_build_object('status','pending'); end if;
+  return jsonb_build_object('status','replay','speech',prior.speech);
+ end if;
+ if (select count(*) from public.zaria_guest_voice_turns where nonce=p_nonce)>=4
+ or (select count(*) from public.zaria_guest_voice_turns where created_at>instant-interval '24 hours')>=24 then
+ return jsonb_build_object('status','limited'); end if;
+ insert into public.zaria_guest_voice_turns(nonce,event_id,utterance,created_at) values(p_nonce,p_event,p_utterance,instant);
+ return jsonb_build_object('status','reserved');
+end $$;
+revoke all on function public.reserve_zaria_guest_voice_turn(uuid,uuid,uuid,uuid,text) from public, anon, authenticated;
+grant execute on function public.reserve_zaria_guest_voice_turn(uuid,uuid,uuid,uuid,text) to service_role;

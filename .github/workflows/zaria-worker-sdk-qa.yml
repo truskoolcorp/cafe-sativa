@@ -60,24 +60,33 @@ jobs:
           docker build --tag zaria-worker:qacheck .
           test "$(docker inspect -f '{{.Config.User}}' zaria-worker:qacheck)" = "10001:10001"
           guard="$(docker run --rm --network none zaria-worker:qacheck 2>&1)" && exit 1
-          test "$guard" = "Private Zaria worker unavailable"
+          test "$guard" = "Private pilot disabled"
           docker run --rm -i --network none zaria-worker:qacheck python - <<'PY'
           from core import Settings, Unavailable
           from livekit.plugins import silero
           assert silero.VAD.load() is not None
           common={
               "CS_ZARIA_WORKER_ENABLED":"true", "CS_ZARIA_WORKER_ENV":"private-staging",
-              "CS_ZARIA_BRIDGE_ORIGIN":"https://bridge.example.com",
-              "CS_ZARIA_APPROVED_BRIDGE_HOST":"bridge.example.com",
-              "CS_ZARIA_APPROVED_LIVEKIT_HOST":"qa.example.com",
+              "CS_ZARIA_BRIDGE_ORIGIN":"https://bridge.example",
+              "CS_ZARIA_APPROVED_BRIDGE_HOST":"bridge.example",
+              "CS_ZARIA_APPROVED_LIVEKIT_HOST":"fixture-zaria.livekit.cloud",
               "CS_ZARIA_ELEVENLABS_KEY":"fixture-tts", "CS_ZARIA_DEEPGRAM_KEY":"fixture-stt",
-              "LIVEKIT_URL":"wss://qa.example.com", "LIVEKIT_API_KEY":"fixture-public",
+              "CS_ZARIA_VERCEL_BYPASS_SECRET":"synthetic-fixture-only-0123456789abcdef",
+              "LIVEKIT_URL":"wss://fixture-zaria.livekit.cloud", "LIVEKIT_API_KEY":"fixture-public",
               "LIVEKIT_API_SECRET":"fixture-secret"
           }
           mode={"CS_ZARIA_LIVEKIT_CREDENTIALS":"cloud-injected"}
-          assert Settings.read(common|mode).room_url == "wss://qa.example.com"
+          assert Settings.read(common|mode).room_url == "wss://fixture-zaria.livekit.cloud"
+          production=common|mode|{"CS_ZARIA_WORKER_ENV":"approved-production",
+              "CS_ZARIA_BRIDGE_ORIGIN":"https://www.cafe-sativa.com",
+              "CS_ZARIA_APPROVED_BRIDGE_HOST":"www.cafe-sativa.com"}
+          prod=Settings.read(production)
+          assert prod.audience == "zaria-approved-production" and prod.vercel_bypass == ""
           for invalid in [common, common|mode|{"CS_ZARIA_LIVEKIT_KEY":"conflict"},
-                          common|mode|{"LIVEKIT_URL":"wss://other.example.com"},
+                          common|mode|{"CS_ZARIA_VERCEL_BYPASS_SECRET":""},
+                          common|mode|{"CS_ZARIA_BRIDGE_ORIGIN":"https://www.cafe-sativa.com","CS_ZARIA_APPROVED_BRIDGE_HOST":"www.cafe-sativa.com"},
+                          production|{"CS_ZARIA_BRIDGE_ORIGIN":"https://bridge.example","CS_ZARIA_APPROVED_BRIDGE_HOST":"bridge.example"},
+                          common|mode|{"LIVEKIT_URL":"wss://other-fixture.livekit.cloud"},
                           common|mode|{"LIVEKIT_API_KEY":""},
                           common|mode|{"CS_ZARIA_WORKER_ENABLED":"false"}]:
               try:

@@ -5,6 +5,8 @@ on:
       - 'lib/concierge/live-voice-client.ts'
       - 'components/LiveVoiceConversation.tsx'
       - 'tests/zaria-voice-companions.test.cjs'
+      - 'lib/events/host-interaction-policy.ts'
+      - 'tests/host-interaction-policy.test.cjs'
       - '.github/workflows/zaria-voice-companions-qa.yml'
 permissions:
   contents: read
@@ -20,5 +22,5 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --ignore-scripts
-      - run: node --test tests/zaria-voice-companions.test.cjs
+      - run: node --test tests/zaria-voice-companions.test.cjs tests/host-interaction-policy.test.cjs
       - run: npx tsc --noEmit

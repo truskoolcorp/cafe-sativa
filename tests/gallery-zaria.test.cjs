@@ -255,3 +255,29 @@ test('Zaria merges text and voice history without pending reservations or revers
  assert.match(fs.readFileSync('lib/gallery/zaria-voice-v1-handler.ts','utf8'),/loadZariaVoiceHistory\(db,config.environment,grant.userId,grant.conversationId\)/)
  assert.match(fs.readFileSync('app/api/concierge/route.ts','utf8'),/loadZariaVoiceHistory\(admin, privateZariaQa.environment, userId, conversationId!\)/)
 })
+
+
+const guestIdentity=compile('lib/gallery/zaria-guest-identity.ts',{'./zaria-voice-v1':bridge})
+test('guest identities are separately signed, random, host-scoped and expire',()=>{
+ const secret='guest-test-only-secret-not-used-for-bridge'
+ const first=guestIdentity.issueGuestIdentity(secret,1000)
+ const second=guestIdentity.issueGuestIdentity(secret,1000)
+ assert.notEqual(first.identity.sessionId,second.identity.sessionId)
+ assert.deepEqual(guestIdentity.verifyGuestIdentity(first.token,secret,1000),first.identity)
+ assert.equal(guestIdentity.verifyGuestIdentity(first.token,secret,999),null)
+ assert.equal(guestIdentity.verifyGuestIdentity(first.token,secret,first.identity.exp),null)
+ assert.equal(guestIdentity.verifyGuestIdentity(first.token+'x',secret,1001),null)
+ assert.equal(guestIdentity.verifyGuestIdentity(first.token,'another-secret-that-is-long-enough',1001),null)
+ assert.equal(guestIdentity.verifyGuestIdentity(bridge.signZariaGrant(grant,secret),secret,1001),null)
+ const header=guestIdentity.guestCookieHeader(first.token,guestIdentity.GUEST_TTL_MS)
+ assert.ok(header.startsWith('__Host-cs-zaria-guest='))
+ assert.match(header,/; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=900$/)
+ assert.throws(()=>guestIdentity.guestCookieHeader(first.token,guestIdentity.GUEST_TTL_MS+1))
+})
+test('guest identity remains disabled by default, in previews and without separate event authority',()=>{
+ const key='guest-test-only-secret-not-used-for-bridge'
+ const env={VERCEL_ENV:'production',CS_ZARIA_GUEST_VOICE_ENABLED:'true',CS_HOST_EVENT_ACCESS_ENABLED:'true',CS_ZARIA_GUEST_IDENTITY_SECRET:key}
+ assert.equal(guestIdentity.guestIdentitySecret(env),key)
+ for(const changes of [{VERCEL_ENV:'preview'},{CS_ZARIA_GUEST_VOICE_ENABLED:'false'},{CS_HOST_EVENT_ACCESS_ENABLED:'false'},{CS_ZARIA_GUEST_IDENTITY_SECRET:'short'},{CS_ZARIA_PRODUCTION_BRIDGE_SECRET:key},{CS_ZARIA_PREVIEW_BRIDGE_SECRET:key},{CS_LIVEKIT_BRIDGE_SECRET:key}])assert.equal(guestIdentity.guestIdentitySecret({...env,...changes}),null)
+ assert.equal(guestIdentity.guestIdentitySecret({}),null)
+})

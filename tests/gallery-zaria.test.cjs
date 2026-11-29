@@ -281,3 +281,57 @@ test('guest identity remains disabled by default, in previews and without separa
  for(const changes of [{VERCEL_ENV:'preview'},{CS_ZARIA_GUEST_VOICE_ENABLED:'false'},{CS_HOST_EVENT_ACCESS_ENABLED:'false'},{CS_ZARIA_GUEST_IDENTITY_SECRET:'short'},{CS_ZARIA_PRODUCTION_BRIDGE_SECRET:key},{CS_ZARIA_PREVIEW_BRIDGE_SECRET:key},{CS_LIVEKIT_BRIDGE_SECRET:key}])assert.equal(guestIdentity.guestIdentitySecret({...env,...changes}),null)
  assert.equal(guestIdentity.guestIdentitySecret({}),null)
 })
+
+test('guest bootstrap requires exact same production origin and an unambiguous signed cookie',()=>{
+ const secret='guest-test-only-secret-not-used-for-bridge'
+ const {identity,token}=guestIdentity.issueGuestIdentity(secret,1000)
+ const req=(cookie,origin='https://www.cafe-sativa.com',url='https://www.cafe-sativa.com/api/concierge/zaria/guest')=>new Request(url,{headers:{cookie,origin}})
+ const name=guestIdentity.GUEST_COOKIE
+ assert.equal(guestIdentity.guestRequestOriginAllowed(req(name+'='+token)),true)
+ assert.equal(guestIdentity.guestRequestOriginAllowed(req('', 'https://elsewhere.test')),false)
+ assert.equal(guestIdentity.guestRequestOriginAllowed(req('', 'https://www.cafe-sativa.com','https://other.vercel.app')),false)
+ assert.equal(guestIdentity.guestRequestOriginAllowed(new Request('https://www.cafe-sativa.com')),false)
+ assert.deepEqual(guestIdentity.readGuestIdentity(req('other=1; '+name+'='+token),secret,1001),identity)
+ for(const cookie of ['',name+'=invalid',name+'='+token+'; '+name+'='+token,name+'='+token+'; other='+'x'.repeat(17000)])assert.equal(guestIdentity.readGuestIdentity(req(cookie),secret,1001),null)
+ assert.equal(guestIdentity.readGuestIdentity(req(name+'='+token),secret,identity.exp),null)
+})
+
+test('guest bootstrap remains off without explicit production canary and guest gates; event denial issues no identity',async()=>{
+ let authCalls=0, decisionCalls=0, user=null, authError=null, enabled=false, allowed=true, configured=true
+ const secret='guest-test-only-secret-not-used-for-bridge'
+ const route=compile('app/api/concierge/zaria/guest/route.ts',{
+  '@/lib/supabase/server':{createClient:()=>({auth:{getUser:async()=>{authCalls++;return {data:{user},error:authError}}}})},
+  '@/lib/events/host-interaction-authority':{resolveHostInteraction:async(host,signedIn)=>{decisionCalls++;assert.equal(host,'zaria');assert.equal(signedIn,false);return allowed?{allowed:true}:{allowed:false,status:401,code:'host_event_sign_in',message:'Busy',offerSignIn:true}}},
+  '@/lib/gallery/zaria-guest-identity':{...guestIdentity,guestIdentitySecret:()=>enabled?secret:null},
+  '@/lib/gallery/zaria-voice-v1':{privateZariaConfig:()=>configured?{}:null}
+ })
+ const req=(cookie='',origin='https://www.cafe-sativa.com')=>new Request('https://www.cafe-sativa.com/api/concierge/zaria/guest',{method:'POST',headers:{origin,cookie}})
+ assert.equal((await route.POST(req('', 'https://other.test'))).status,403)
+ assert.equal((await route.POST(req())).status,404)
+ assert.equal(authCalls,0)
+ enabled=true;configured=false
+ assert.equal((await route.POST(req())).status,404)
+ assert.equal(authCalls,0)
+ configured=true;authError={name:'OtherAuthError'}
+ assert.equal((await route.POST(req())).status,503)
+ authError=null;user={id:'member'}
+ assert.equal((await route.POST(req())).status,409)
+ user=null;allowed=false
+ const denied=await route.POST(req())
+ assert.equal(denied.status,401)
+ assert.equal(denied.headers.get('set-cookie'),null)
+ assert.equal((await denied.json()).code,'host_event_sign_in')
+ allowed=true
+ const created=await route.POST(req())
+ assert.equal(created.status,201)
+ const cookie=created.headers.get('set-cookie').split(';')[0]
+ const identity=await created.json()
+ assert.equal(guestIdentity.readGuestIdentity(req(cookie),secret).sessionId,identity.session_id)
+ const resumed=await route.POST(req(cookie))
+ assert.equal(resumed.status,200)
+ assert.equal(resumed.headers.get('set-cookie'),null)
+ assert.deepEqual(await resumed.json(),identity)
+ allowed=false
+ assert.equal((await route.POST(req(cookie))).status,401)
+ assert.equal(decisionCalls,4)
+})

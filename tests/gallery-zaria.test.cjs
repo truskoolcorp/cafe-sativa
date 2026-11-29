@@ -335,3 +335,20 @@ test('guest bootstrap remains off without explicit production canary and guest g
  assert.equal((await route.POST(req(cookie))).status,401)
  assert.equal(decisionCalls,4)
 })
+
+test('guest browser IDs are not database owner IDs and cookie-bound ownership cannot be spoofed',()=>{
+ const secret='guest-test-only-secret-not-used-for-bridge'
+ const a=guestIdentity.issueGuestIdentity(secret,1000)
+ const b=guestIdentity.issueGuestIdentity(secret,1000)
+ const req=(token,origin='https://www.cafe-sativa.com')=>new Request('https://www.cafe-sativa.com/api/concierge',{method:'POST',headers:{origin,cookie:guestIdentity.GUEST_COOKIE+'='+token}})
+ const owner=guestIdentity.guestConversationOwner(a.identity,secret)
+ assert.match(owner,/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+ assert.notEqual(owner,a.identity.sessionId)
+ assert.notEqual(owner,guestIdentity.guestConversationOwner(b.identity,secret))
+ assert.notEqual(owner,guestIdentity.guestConversationOwner(a.identity,'another-secret-that-is-long-enough'))
+ assert.equal(guestIdentity.resolveGuestConversationOwner(req(a.token),a.identity.sessionId,secret,1001),owner)
+ for(const id of [owner,b.identity.sessionId,undefined])assert.equal(guestIdentity.resolveGuestConversationOwner(req(a.token),id,secret,1001),null)
+ assert.equal(guestIdentity.resolveGuestConversationOwner(req(b.token),a.identity.sessionId,secret,1001),null)
+ assert.equal(guestIdentity.resolveGuestConversationOwner(req(a.token,'https://other.test'),a.identity.sessionId,secret,1001),null)
+ assert.equal(guestIdentity.resolveGuestConversationOwner(req(a.token),a.identity.sessionId,secret,a.identity.exp),null)
+})

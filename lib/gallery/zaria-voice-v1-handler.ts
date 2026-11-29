@@ -3,7 +3,8 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { conversationMatchesRequester } from '@/lib/concierge/conversation-access'
 import { canonicalConciergeHost } from '@/lib/content/concierge-canon'
 import { chronologicalMessages } from '@/lib/concierge/history'
-import { stageHostIsPerforming } from '@/lib/events/stage-host-availability'
+import { hostEventPolicyEnabled, resolveHostInteraction } from '@/lib/events/host-interaction-authority'
+import { stageHostIsPerforming, VOICE_PERFORMANCE_BUFFER_MS } from '@/lib/events/stage-host-availability'
 import { getHost } from '@/lib/concierge/personas'
 import { generateConciergeResponse } from '@/lib/concierge/response-engine'
 import { zariaGrounding, loadZariaVoiceHistory, mergeZariaVoiceHistory } from './zaria-answer'
@@ -42,11 +43,22 @@ export async function zariaBridge(req:Request,operation:'admit'|'turn') {
    return conversationMatchesRequester(row.data,{userId:grant!.userId,sessionId:null,host:'zaria'})
   }
   if(!await isOwned()||Date.now()>=grant.exp)return fail(403)
+  const eventDenial = async () => {
+   if(!hostEventPolicyEnabled())return null
+   // The existing verified allowlist grant represents an authenticated member.
+   // Guest grants require a separate explicit identity design before rollout.
+   const decision=await resolveHostInteraction('zaria',true,{leadMs:VOICE_PERFORMANCE_BUFFER_MS})
+   return decision.allowed?null:json({authorized:false,code:decision.code},decision.status)
+  }
   if(stageHostIsPerforming('zaria'))return fail(409)
+  const initialDenial=await eventDenial();if(initialDenial)return initialDenial
   const canonical=await canonicalConciergeHost('zaria')
   if(!canonical||canonical.voiceId!==ZARIA_VOICE.id)return fail(503)
   const base={version:VERSION,audience:config.audience,authorized:true,room:grant.room,host:'zaria',voice_id:ZARIA_VOICE.id,model_id:ZARIA_VOICE.model}
-  if(operation==='admit')return Date.now()<grant.exp?json({...base,participant_identity:grant.participantIdentity}):fail(403)
+  if(operation==='admit'){
+   const denial=await eventDenial();if(denial)return denial
+   return Date.now()<grant.exp?json({...base,participant_identity:grant.participantIdentity}):fail(403)
+  }
   const key=process.env.ANTHROPIC_API_KEY
   const inference=config.environment==='production'?process.env.CS_ZARIA_PRODUCTION_INFERENCE:process.env.CS_ZARIA_PREVIEW_INFERENCE
   if(inference!=='true'||!key)return fail(503)
@@ -57,7 +69,10 @@ export async function zariaBridge(req:Request,operation:'admit'|'turn') {
   if(reservation.data?.status==='forbidden')return fail(403)
   if(reservation.data?.status==='limited')return fail(429)
   if(reservation.data?.status==='conflict'||reservation.data?.status==='pending')return fail(409)
-  if(reservation.data?.status==='replay'&&typeof reservation.data.speech==='string')return Date.now()<grant.exp?json({...base,speech:reservation.data.speech}):fail(403)
+  if(reservation.data?.status==='replay'&&typeof reservation.data.speech==='string'){
+   const denial=await eventDenial();if(denial)return denial
+   return Date.now()<grant.exp?json({...base,speech:reservation.data.speech}):fail(403)
+  }
   if(reservation.data?.status!=='reserved')return fail(503)
   const [gallery,recent,voice]=await Promise.all([
    zariaGrounding(grant.galleryWork),
@@ -66,6 +81,8 @@ export async function zariaBridge(req:Request,operation:'admit'|'turn') {
   ])
   if(recent.error||voice.error||!await isOwned()||Date.now()>=grant.exp)return fail(503)
   const chronology=mergeZariaVoiceHistory(chronologicalMessages(recent.data??[]),voice.data??[])
+  const beforeInference=await eventDenial();if(beforeInference)return beforeInference
+  if(Date.now()>=grant.exp)return fail(403)
   const anthropic=new Anthropic({apiKey:key,timeout:12000,maxRetries:0})
   const reply=await generateConciergeResponse({
    hostSystemPrompt:getHost('zaria')!.system_prompt,
@@ -75,8 +92,12 @@ export async function zariaBridge(req:Request,operation:'admit'|'turn') {
   },request=>anthropic.messages.create(request))
   const speech=zariaSpeech(reply)
   if(!speech||stageHostIsPerforming('zaria')||!await isOwned()||Date.now()>=grant.exp)return fail(503)
+  const beforeSave=await eventDenial();if(beforeSave)return beforeSave
+  if(Date.now()>=grant.exp)return fail(403)
   const save=await db.from(turnTable).update({speech}).eq('grant_nonce',grant.nonce).eq('event_id',body.eventId).eq('user_id',grant.userId).eq('conversation_id',grant.conversationId).is('speech',null).select('event_id').single()
   if(save.error||!save.data||Date.now()>=grant.exp)return fail(503)
+  const beforeReply=await eventDenial();if(beforeReply)return beforeReply
+  if(Date.now()>=grant.exp)return fail(403)
   return json({...base,speech,gallery_links:gallery.links})
  }catch{return fail(503)}
 }

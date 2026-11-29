@@ -26,3 +26,38 @@ test('stale packet after interruption stays hidden; links never leave Gallery',(
  assert.equal(parse(Buffer.from([255]),agent,topic,4),null)
  assert.equal(parse(Buffer.alloc(2050),agent,topic,4),null)
 })
+
+
+// Provider-free render fixture; actual browser/device transition acceptance is separate.
+function renderNotice(notice, signedIn) {
+ const values=[false,true,notice,false,'idle','',[]]
+ const jsx=(type,props)=>({type,props})
+ const context={exports:{},require(id){
+   if(id==='react')return {useState:()=>[values.shift(),()=>{}],useEffect:()=>{},useRef:v=>({current:v})}
+   if(id==='react/jsx-runtime')return {jsx,jsxs:jsx,Fragment:'fragment'}
+   throw Error('Unexpected dependency: '+id)
+ }}
+ vm.runInNewContext(ts.transpileModule(fs.readFileSync('components/LiveVoiceConversation.tsx','utf8'),{
+   compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}
+ }).outputText,context)
+ return context.exports.default({host:'zaria',conversationId:null,signedIn,onStart(){},onActive(){}})
+}
+function nodes(value) {
+ if(Array.isArray(value))return value.flatMap(nodes)
+ if(!value||typeof value!=='object')return []
+ return [value,...nodes(value.props?.children)]
+}
+test('event-busy voice notice provides Gallery sign-in only to anonymous visitors',()=>{
+ const guest=nodes(renderNotice('host_event_sign_in',false))
+ assert.ok(guest.some(n=>n.props?.role==='status'&&/busy with a live event/.test(n.props.children)))
+ assert.ok(guest.some(n=>n.type==='a'&&n.props.href==='/auth/signin?redirect=%2Fgallery'))
+ assert.ok(!nodes(renderNotice('host_event_sign_in',true)).some(n=>n.type==='a'))
+})
+test('performing or unknown event status does not promise text access or sign-in',()=>{
+ for(const code of ['host_performing','host_status_unavailable']) {
+  const items=nodes(renderNotice(code,false))
+  assert.ok(!items.some(n=>n.type==='a'))
+  assert.ok(!items.some(n=>n.props?.role==='status'&&/chat with Zaria by text/.test(n.props.children)))
+ }
+ assert.ok(nodes(renderNotice(null,false)).some(n=>n.props?.role==='status'&&/chat with Zaria by text/.test(n.props.children)))
+})

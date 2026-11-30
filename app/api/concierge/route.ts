@@ -276,6 +276,15 @@ async function handlePost(req: Request) {
     const voice = await loadZariaVoiceHistory(admin, privateZariaQa.environment, userId, conversationId!)
     if (voice.error) return jsonWithCors({error:'Conversation history is temporarily unavailable.'},{status:503,request:req,noStore:true})
     currentMessages = mergeZariaVoiceHistory(currentMessages, voice.data ?? [])
+  } else if (guestPilot && sessionId && process.env.CS_ZARIA_GUEST_ROOM_ADMISSION === 'true') {
+    // Only the verified private guest owner can read completed voice turns.
+    const voice=await admin.from('zaria_guest_voice_turns')
+      .select('utterance,speech,created_at,zaria_guest_voice_rooms!inner(guest_session_id,conversation_id)')
+      .eq('zaria_guest_voice_rooms.guest_session_id',sessionId)
+      .eq('zaria_guest_voice_rooms.conversation_id',conversationId!)
+      .not('speech','is',null).order('created_at',{ascending:false}).order('event_id',{ascending:false}).limit(7)
+    if(voice.error)return jsonWithCors({error:'Conversation history is temporarily unavailable.'},{status:503,request:req,noStore:true})
+    currentMessages=mergeZariaVoiceHistory(currentMessages,voice.data??[])
   }
 
   // Build the Messages API request

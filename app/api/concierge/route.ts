@@ -318,6 +318,22 @@ async function handlePost(req: Request) {
       console.error('[concierge] Missing ANTHROPIC_API_KEY')
       return jsonWithCors({ error: 'Concierge is offline.', code: 'not_configured' }, { status: 503, request: req })
     }
+    if (guestPilot) {
+      // Atomic shared guest inference budget; failed requests consume their
+      // reservation, so retries and cookie rotation cannot multiply usage.
+      if (!hostEventPolicyEnabled() || !guestSecret || !sessionId ||
+          resolveGuestConversationOwner(req,body.session_id,guestSecret) !== sessionId)
+        return jsonWithCors({error:'Guest chat is temporarily unavailable.',code:'guest_identity_unavailable'},{status:503,request:req,noStore:true})
+      const reservation = await admin.rpc('reserve_zaria_guest_text_turn',{p_session:sessionId,p_conversation:conversationId})
+      if (reservation.error || reservation.data !== 'reserved') {
+        const limited= !reservation.error && reservation.data === 'limited'
+        return jsonWithCors({error:limited?'Guest chat has reached its current capacity. Please try again later.':'Guest chat is temporarily unavailable.',code:limited?'usage_limited':'usage_unavailable',rate_limited:limited},{status:limited?429:503,request:req,noStore:true})
+      }
+      const afterReservation = await eventDenial()
+      if (afterReservation) return afterReservation
+      if (resolveGuestConversationOwner(req,body.session_id,guestSecret) !== sessionId)
+        return jsonWithCors({error:'Your guest session has expired.',code:'guest_session_changed'},{status:409,request:req,noStore:true})
+    }
     const anthropic = new Anthropic({ apiKey: anthropicKey,timeout:25000,maxRetries:0 })
     // Call the model only for general conversation.
     try {

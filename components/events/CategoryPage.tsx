@@ -1,6 +1,6 @@
 import { approvedVenueCovers } from '@/lib/content/venue-covers'
 import { SiteFeatures } from '@/components/events/SiteFeatures'
-import Image from 'next/image'
+import { RoomMasthead, type RoomScene } from './RoomMasthead'
 import Link from 'next/link'
 import { Calendar } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -31,6 +31,10 @@ type CategoryPageProps = {
   description: string
   /** Hero image URL (full-bleed top band). */
   heroImage: string
+  useRoomCoverFallback?: boolean
+  editorialHero?: RoomScene
+  scheduleTitle?: string
+  emptySchedule?: string
   /** Upcoming events already filtered by this category. */
   events: EventRow[]
   /**
@@ -51,42 +55,21 @@ export async function CategoryPage({
   tagline,
   description,
   heroImage,
+  useRoomCoverFallback = false,
+  editorialHero,
+  scheduleTitle,
+  emptySchedule,
   events,
   vipGateEnabled = false,
   intro,
   afterContent,
 }: CategoryPageProps) {
-  const covers=await approvedVenueCovers()
-  const approvedHero=covers[category]
+  const covers = editorialHero ? {} : await approvedVenueCovers()
+  const approvedHero = covers[category] || (useRoomCoverFallback ? heroImage : undefined)
   return (
     <>
-      {/* Hero band */}
-      <section className="relative h-[60vh] min-h-[440px] w-full overflow-hidden">
-        {approvedHero && <Image
-          src={approvedHero}
-          alt=""
-          fill
-          priority
-          className="object-cover"
-          sizes="100vw"
-        />}
-        <div className="absolute inset-0 bg-gradient-to-b from-background/60 via-background/40 to-background" />
-        <div className="relative z-10 h-full flex items-end pb-16 md:pb-20">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
-            <div className="max-w-2xl">
-              <p className="text-xs tracking-widest uppercase text-primary font-body font-semibold mb-3">
-                {title}
-              </p>
-              <h1 className="font-heading text-4xl sm:text-5xl lg:text-6xl font-bold text-foreground leading-tight">
-                {tagline}
-              </h1>
-              <p className="text-base md:text-lg text-muted-foreground font-body mt-4 leading-relaxed">
-                {description}
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
+      <RoomMasthead title={title} tagline={tagline} description={description}
+        scene={editorialHero ?? (approvedHero ? { src: approvedHero, alt: '', fit: 'cover' } : undefined)} />
 
       {/* Optional intro block (e.g. "Join VIP for full access") */}
       {intro && (
@@ -100,16 +83,16 @@ export async function CategoryPage({
       {/* Event grid */}
       <section className="py-16 md:py-24 bg-background">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <SiteFeatures category={category} />
-          <div className="mt-12"/>
+          {!scheduleTitle && <><SiteFeatures category={category} /><div className="mt-12" /></>}
+          {scheduleTitle && <h2 id="room-schedule" className="mb-7 scroll-mt-24 font-heading text-3xl font-bold">{scheduleTitle}</h2>}
           {events.length === 0 ? (
             <div className="border border-border rounded-xl p-12 text-center max-w-2xl mx-auto">
               <Calendar className="w-8 h-8 text-primary mx-auto mb-4" />
               <p className="font-heading text-xl text-foreground mb-2">
-                New programming coming soon
+                {scheduleTitle ? 'Nothing scheduled yet' : 'New programming coming soon'}
               </p>
               <p className="text-sm text-muted-foreground font-body max-w-md mx-auto">
-                No upcoming events in this room yet. Explore the full schedule to see what else is on.
+                {emptySchedule ?? 'No upcoming events in this room yet. Explore the full schedule to see what else is on.'}
               </p>
               <div className="mt-6">
                 <Button variant="outline" asChild>
@@ -120,11 +103,9 @@ export async function CategoryPage({
           ) : (
             <>
               <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-10">
-                <h2 className="font-heading text-3xl font-bold text-foreground">
-                  Upcoming
-                </h2>
+                {!scheduleTitle && <h2 className="font-heading text-3xl font-bold text-foreground">Upcoming</h2>}
                 <p className="text-sm text-muted-foreground font-body">
-                  {events.length} {events.length === 1 ? 'show' : 'shows'} scheduled
+                  {events.length} {events.length === 1 ? 'event' : 'events'} scheduled
                 </p>
               </div>
 
@@ -151,6 +132,11 @@ export async function CategoryPage({
 
       {/* Optional section after the grid (e.g. a podcast "Listen" band) */}
       {afterContent}
+      {scheduleTitle && (
+        <div className="mx-auto max-w-7xl px-4 pb-16 sm:px-6 lg:px-8">
+          <SiteFeatures category={category} />
+        </div>
+      )}
     </>
   )
 }

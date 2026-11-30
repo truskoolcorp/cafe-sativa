@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { Lock } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { CategoryPage } from '@/components/events/CategoryPage'
+import { RoomHost } from '@/components/events/HospitalityRoom'
 import { SmokingPodcast } from '@/components/SmokingPodcast'
 import { getUpcomingEvents } from '@/lib/events'
 
@@ -28,27 +29,18 @@ export default async function CigarLoungePage() {
   const events = await getUpcomingEvents({ category: 'cigar_lounge' })
 
   const intro = (
-    <div className="flex flex-col md:flex-row md:items-center gap-4 md:gap-6">
-      <div className="flex items-center gap-3 shrink-0">
-        <div className="w-10 h-10 rounded-full border border-primary/40 bg-background/60 flex items-center justify-center">
-          <Lock className="w-4 h-4 text-primary" />
+    <div className="grid items-start gap-6 md:grid-cols-[1.6fr_1fr]">
+      <RoomHost id="aurelio" name="Don Aurelio Vanté" buttonLabel="Talk to Don Aurelio"
+        description="Ask about cigar craft, regional styles and pairing traditions." scheduleLabel="See Lounge events" />
+      <aside className="rounded-xl border border-border bg-background p-5">
+        <div className="flex items-start gap-3">
+          <Lock className="mt-1 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+          <div><p className="font-semibold">Most tastings are members-only</p>
+            <p className="mt-1 text-sm text-muted-foreground">Master blender sessions require VIP. Check the event for its access details.</p>
+            <Button variant="outline" size="sm" className="mt-4" asChild><Link href="/membership">View membership tiers</Link></Button>
+          </div>
         </div>
-        <div>
-          <p className="text-xs tracking-widest uppercase text-primary font-body font-semibold">
-            Most tastings are members-only
-          </p>
-          <p className="text-sm text-muted-foreground font-body">
-            Master blender sessions require VIP.
-          </p>
-        </div>
-      </div>
-      <div className="flex-1" />
-      <Button size="sm" asChild>
-        <Link href="/ask?host=aurelio">Talk to Don Aurelio</Link>
-      </Button>
-      <Button size="sm" asChild>
-        <Link href="/membership">View membership tiers</Link>
-      </Button>
+      </aside>
     </div>
   )
 
@@ -59,7 +51,9 @@ export default async function CigarLoungePage() {
       tagline="Smoke, spoken softly."
       description="Settle in with Don Aurelio Vanté for cigar culture, pairing traditions, and conversations about the craft. Check each event for access details."
       heroImage="/rooms/cigar_lounge.webp"
+      editorialHero={{ src: '/rooms/cigar-lounge-aurelio.webp', alt: 'Don Aurelio Vanté seated in the Café Sativa Cigar Lounge.', fit: 'cover', position: 'center 55%' }}
       events={events}
+      scheduleTitle="Cigar Lounge events"
       vipGateEnabled
       intro={intro}
       afterContent={

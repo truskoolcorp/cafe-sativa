@@ -10,7 +10,7 @@ export function VenueWalkthrough() {
           controls
           playsInline
           preload="none"
-          poster="/rooms/venue.webp"
+          poster="/rooms/venue-laviche.webp"
           aria-label="Café Sativa full venue walkthrough"
           aria-describedby="walkthrough-description"
           className="aspect-video w-full rounded-xl border border-border bg-black object-contain shadow-xl"

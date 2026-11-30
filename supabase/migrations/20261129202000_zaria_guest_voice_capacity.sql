@@ -48,7 +48,7 @@ create index zaria_guest_text_session on public.zaria_guest_text_reservations(gu
 -- Same transaction lock as voice, with a shared rolling daily ceiling.
 -- This is a conservative draft guard, not proof of provider entitlement.
 create function public.reserve_zaria_guest_text_turn(p_session uuid,p_conversation uuid)
-returns text language plpgsql security invoker set search_path='' as $
+returns text language plpgsql security invoker set search_path='' as $zaria_text$
 declare instant timestamptz;
 begin
  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('zaria-guest-voice-global-v1',0));
@@ -63,7 +63,7 @@ begin
  then return 'limited'; end if;
  insert into public.zaria_guest_text_reservations(guest_session_id,created_at) values(p_session,instant);
  return 'reserved';
-end $;
+end $zaria_text$;
 revoke all on function public.reserve_zaria_guest_text_turn(uuid,uuid) from public, anon, authenticated;
 grant execute on function public.reserve_zaria_guest_text_turn(uuid,uuid) to service_role;
 

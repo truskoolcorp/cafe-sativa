@@ -183,6 +183,8 @@ function AskInner() {
   const [rateLimited, setRateLimited] = useState<string | null>(null)
   const [isSignedIn, setIsSignedIn] = useState<boolean | null>(null)
   const [userEmail, setUserEmail] = useState<string | null>(null)
+  const [zariaGuestSessionId,setZariaGuestSessionId]=useState<string|null>(null)
+  const zariaGuestRef=useRef<{id:string;expires:number}|null>(null)
 
   // Voice — layered on top of the text concierge, fully optional.
   const [portraitFailures,setPortraitFailures]=useState<Record<string,boolean>>({})
@@ -228,6 +230,8 @@ function AskInner() {
       if (requesterRef.current !== requester) {
         if (requesterRef.current) setInput('')
         requesterRef.current = requester
+        zariaGuestRef.current=null
+        setZariaGuestSessionId(null)
         conversationIdRef.current = chatStorage.conversationId(activeHostRef.current, requester)
         voiceTurnRef.current++
         setMessages([])
@@ -273,6 +277,8 @@ function AskInner() {
     setMessages([])
     setError(null)
     setRateLimited(null)
+    zariaGuestRef.current=null
+    setZariaGuestSessionId(null)
     conversationIdRef.current = chatStorage.conversationId(activeHost, requesterRef.current)
     voiceTurnRef.current++
     stopListening()
@@ -310,6 +316,27 @@ function AskInner() {
     setSending(true)
 
     try {
+      let sessionId=sessionIdRef.current
+      if(activeHost==='zaria'&&!isSignedIn){
+        // The server issues an HttpOnly, scoped identity; never persist its owner or
+        // substitute a browser-generated guest ID when the opted-in endpoint fails.
+        const bootstrap=await fetch('/api/concierge/zaria/guest',{method:'POST',signal:controller.signal,cache:'no-store'})
+        if (!mountedRef.current || turn !== voiceTurnRef.current) return
+        if(bootstrap.status===404){
+          // This deployment has not enabled the guest pilot. Preserve legacy text.
+          if(zariaGuestRef.current){conversationIdRef.current=null;setMessages([userMsg]);setGalleryLinks([])}
+          zariaGuestRef.current=null;setZariaGuestSessionId(null)
+        }else{
+          const guest=await bootstrap.json().catch(()=>({}))
+          if (!mountedRef.current || turn !== voiceTurnRef.current) return
+          if(!bootstrap.ok){setError(guest.error||'Guest chat is temporarily unavailable.');return}
+          if(typeof guest.session_id!=='string'||! /^[0-9a-f-]{36}$/i.test(guest.session_id)||typeof guest.expires_at!=='number'||guest.expires_at<=Date.now())throw new Error('Invalid guest session')
+          sessionId=guest.session_id
+          if(zariaGuestRef.current?.id!==sessionId){conversationIdRef.current=null;setMessages([userMsg]);setGalleryLinks([])}
+          zariaGuestRef.current={id:sessionId,expires:guest.expires_at}
+          setZariaGuestSessionId(sessionId)
+        }
+      }
       const res = await fetch('/api/concierge', {
         signal: controller.signal,
         method: 'POST',
@@ -317,7 +344,7 @@ function AskInner() {
         body: JSON.stringify({
           host: activeHost,
           message: trimmed,
-          session_id: sessionIdRef.current,
+          session_id: sessionId,
           conversation_id: conversationIdRef.current,
           surface: 'web-chat',
           ...(activeHost==='zaria'&&galleryWork?{room_id:galleryWork}:{}),
@@ -358,7 +385,7 @@ function AskInner() {
       if (typeof data.message !== 'string' || !data.message.trim()) throw new Error('Invalid chat reply')
       if (data.conversation_id) {
         conversationIdRef.current = data.conversation_id
-        chatStorage.saveConversation(activeHost, requester, data.conversation_id)
+        if(activeHost!=='zaria'||!zariaGuestRef.current)chatStorage.saveConversation(activeHost, requester, data.conversation_id)
       }
 
       if(activeHost==='zaria')setGalleryLinks(Array.isArray(data.gallery_links) ? data.gallery_links.filter((row: any)=>
@@ -818,7 +845,7 @@ function AskInner() {
 
           <div className="px-4 lg:px-6">
             <LiveVoiceConversation key={activeHost+':'+(activeHost==='zaria'?galleryWork??'':'')} host={activeHost} galleryWork={activeHost==='zaria'?galleryWork:null} conversationId={conversationIdRef.current}
-              signedIn={Boolean(isSignedIn)} onActive={setLiveActive}
+              signedIn={Boolean(isSignedIn)} guestSessionId={activeHost==='zaria'&&!isSignedIn?zariaGuestSessionId:null} onActive={setLiveActive}
               onStart={() => { voiceModeRef.current = false; setVoiceMode(false); stopListening(); stopAudio() }} />
           </div>
 

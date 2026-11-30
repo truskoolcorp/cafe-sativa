@@ -9,8 +9,8 @@ function eventNotice(data: unknown): HostAvailabilityNotice | null {
   return data.code === 'host_performing' || data.code === 'host_event_sign_in' || data.code === 'host_status_unavailable' ? data.code : null
 }
 
-export default function LiveVoiceConversation({ host, galleryWork, conversationId, signedIn, onStart, onActive }: {
-  host: string; galleryWork?:string|null; conversationId: string | null; signedIn: boolean
+export default function LiveVoiceConversation({ host, galleryWork, conversationId, signedIn, guestSessionId, onStart, onActive }: {
+  host: string; galleryWork?:string|null; conversationId: string | null; signedIn: boolean; guestSessionId?:string|null
   onStart: () => void; onActive: (active: boolean) => void
 }) {
   const [available, setAvailable] = useState(false)
@@ -23,6 +23,7 @@ export default function LiveVoiceConversation({ host, galleryWork, conversationI
   const root = useRef<HTMLDivElement>(null)
   const connection = useRef<LiveVoiceConnection | null>(null)
   const pending = useRef<AbortController | null>(null)
+  const canStart = signedIn || (host === 'zaria' && Boolean(guestSessionId))
   const activeCallback = useRef(onActive)
   activeCallback.current = onActive
 
@@ -99,10 +100,10 @@ export default function LiveVoiceConversation({ host, galleryWork, conversationI
       closing?.stop()
       activeCallback.current(false)
     }
-  }, [host, conversationId, available])
+  }, [host, conversationId, available, signedIn, guestSessionId])
 
   async function start() {
-    if (!signedIn || !conversationId || !connection.current || pending.current) return
+    if (!canStart || !conversationId || !connection.current || pending.current) return
     onStart()
     setState('connecting'); setMessage(''); onActive(true)
     const abort = new AbortController()
@@ -111,7 +112,7 @@ export default function LiveVoiceConversation({ host, galleryWork, conversationI
     try {
       const response = await fetch('/api/concierge/livekit/session', {
         method: 'POST', signal: abort.signal, headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ host, conversation_id: conversationId, ...(host==='zaria'&&galleryWork?{gallery_work:galleryWork}:{}) }),
+        body: JSON.stringify({ host, conversation_id: conversationId, ...(!signedIn&&host==='zaria'&&guestSessionId?{session_id:guestSessionId}:{}), ...(host==='zaria'&&galleryWork?{gallery_work:galleryWork}:{}) }),
       })
       const data = await response.json()
       if (abort.signal.aborted) return
@@ -146,13 +147,13 @@ export default function LiveVoiceConversation({ host, galleryWork, conversationI
     <div ref={root} />
     {available && <>
       <button type="button" className="rounded-lg bg-primary px-4 py-2 font-semibold text-primary-foreground disabled:opacity-50"
-        disabled={!active && (!signedIn || !conversationId || !ready)} onClick={active ? stop : start}>
+        disabled={!active && (!canStart || !conversationId || !ready)} onClick={active ? stop : start}>
         {active ? 'End live conversation' : 'Start live conversation'}
       </button>
       <p className="mt-2 text-sm" role="status">
-        {message || (!signedIn ? 'Sign in to talk live with this host.' : !conversationId ? 'Send a first message to this host, then start your live conversation.' :
+        {message || (!canStart ? (host==='zaria' ? 'Send a first message to begin a guest conversation, or sign in.' : 'Sign in to talk live with this host.') : !conversationId ? 'Send a first message to this host, then start your live conversation.' :
           state === 'connecting' ? 'Connecting…' : state === 'waiting' ? 'Waiting for your host…' : state === 'reconnecting' ? 'Reconnecting…' :
-          state === 'connected' ? 'Speak naturally. You can interrupt the host or end the call at any time.' : 'Voice conversations last up to five minutes. Your conversation is saved to your account.')}
+          state === 'connected' ? 'Speak naturally. You can interrupt the host or end the call at any time.' : (signedIn ? 'Voice conversations last up to five minutes. Your conversation is saved to your account.' : 'Guest voice conversations last up to five minutes, within available capacity.'))}
       </p>
       {host === 'zaria' && state === 'connected' && voiceLinks.length > 0 &&
         <nav aria-label="Suggestions from Zaria’s live conversation" className="mt-3 flex flex-wrap gap-3 text-sm">

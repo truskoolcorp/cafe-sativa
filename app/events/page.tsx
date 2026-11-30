@@ -75,6 +75,7 @@ export default async function EventsPage({
   const filter = normalizeCategory(searchParams.category)
   const events = await getUpcomingEvents({
     category: filter ?? undefined,
+    futureOnly: true,
   })
 
   const activeValue: EventRow['category'] | 'all' = filter ?? 'all'
@@ -91,7 +92,7 @@ export default async function EventsPage({
             What&rsquo;s on at Café Sativa.
           </h1>
           <p className="text-base md:text-lg text-muted-foreground font-body mt-6 leading-relaxed">
-            Explore online features and confirmed virtual events. Our physical venue is planned for 2027; the exact opening date is still to be confirmed.
+            Find upcoming performances, classes, and conversations. Each event tells you when it starts and how to join.
           </p>
         </div>
 
@@ -140,7 +141,7 @@ export default async function EventsPage({
               {filter && (
                 <div className="mt-6">
                   <Button variant="outline" asChild>
-                    <Link href="/events">See all events</Link>
+                    <Link href="/events">See all upcoming events</Link>
                   </Button>
                 </div>
               )}

@@ -18,7 +18,7 @@ export async function SmokingPodcast() {
         </> : <p role="status" className="mt-6 rounded-xl border border-border p-6">The next video conversation is being prepared. Listen to released episodes below.</p>}
         <div className="mt-6 rounded-xl border border-border p-6">
           <h3 className="font-heading text-xl">VIP video archive</h3>
-          <p className="text-muted-foreground mt-2">VIP members can watch past video conversations once they are released to the private recording library.</p>
+          <p className="text-muted-foreground mt-2">VIP members can watch past video conversations as recordings become available.</p>
           <Link href="/vip/recordings" className="inline-block mt-4 text-primary underline">Open VIP recordings →</Link>
           <Link href="/membership" className="inline-block mt-4 ml-6 text-primary underline">Explore VIP membership</Link>
         </div>

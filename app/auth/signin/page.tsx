@@ -73,7 +73,7 @@ function SignInForm() {
       })
 
       if (signInError) {
-        setError(signInError.message)
+        setError(signInError.code === 'email_not_confirmed' ? 'Please confirm your email, then sign in.' : signInError.code === 'invalid_credentials' ? 'That email and password didn’t match. Please try again.' : 'We couldn’t sign you in. Please try again shortly.')
         setLoading(false)
         return
       }
@@ -86,7 +86,7 @@ function SignInForm() {
       router.push(redirectTo)
       router.refresh()
     } catch (err: any) {
-      setError(err?.message || 'Sign-in failed.')
+      setError('We couldn’t sign you in. Please try again shortly.')
     }
 
     setLoading(false)

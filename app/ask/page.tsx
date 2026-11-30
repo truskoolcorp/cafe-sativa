@@ -196,8 +196,8 @@ function AskInner() {
   const [liveActive, setLiveActive] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [rateLimited, setRateLimited] = useState<string | null>(null)
+  const [guestRemaining, setGuestRemaining] = useState<number | null>(null)
   const [isSignedIn, setIsSignedIn] = useState<boolean | null>(null)
-  const [userEmail, setUserEmail] = useState<string | null>(null)
 
   // Voice — layered on top of the text concierge, fully optional.
   const [portraitFailures,setPortraitFailures]=useState<Record<string,boolean>>({})
@@ -243,6 +243,7 @@ function AskInner() {
       if (requesterRef.current !== requester) {
         if (requesterRef.current) setInput('')
         requesterRef.current = requester
+        setGuestRemaining(null)
         conversationIdRef.current = chatStorage.conversationId(activeHostRef.current, requester)
         voiceTurnRef.current++
         setMessages([])
@@ -252,7 +253,6 @@ function AskInner() {
         stopAudio()
       }
       setIsSignedIn(Boolean(user))
-      setUserEmail(user?.email ?? null)
     }
     const supabase = createClient()
     let authRevision = 0
@@ -351,7 +351,8 @@ function AskInner() {
       }
 
       if (res.status === 429 && data?.rate_limited) {
-        setRateLimited(data.error || 'You have hit the message limit.')
+        setRateLimited(isSignedIn ? 'You’ve reached your daily message limit. Please try again later.' : 'You’ve reached the guest message limit. Try again later, or create a free account.')
+        if (!isSignedIn) setGuestRemaining(0)
         setSending(false)
         return
       }
@@ -365,12 +366,18 @@ function AskInner() {
       }
 
       if (!res.ok) {
-        setError(data?.error || 'Could not send your message.')
+        setError(data?.code === 'host_performing'
+          ? 'This host is busy with a show. Try another host or check back after the set.'
+          : trimmed.length > 2000 ? 'Keep your message to 2,000 characters or fewer.'
+          : 'Your message didn’t go through. Please try again.')
         setSending(false)
         return
       }
 
       if (typeof data.message !== 'string' || !data.message.trim()) throw new Error('Invalid chat reply')
+      if (!isSignedIn && Number.isSafeInteger(data.remaining) && data.remaining >= 0 && data.remaining <= 10) {
+        setGuestRemaining(data.remaining)
+      }
       if (data.conversation_id) {
         conversationIdRef.current = data.conversation_id
         chatStorage.saveConversation(activeHost, requester, data.conversation_id)
@@ -384,7 +391,7 @@ function AskInner() {
         timestamp: Date.now(),
       }
       setMessages((prev) => [...prev, replyMsg])
-      if (data.memory_saved === false && typeof data.warning === 'string') setError(data.warning)
+      if (data.memory_saved === false) setError('This reply may not be saved in your conversation history.')
 
       // If voice mode is on, speak the reply. The Send click / suggestion
       // tap is a recent user gesture, so browser autoplay is permitted.
@@ -812,7 +819,7 @@ function AskInner() {
                       >
                         Sign up free
                       </Link>{' '}
-                      for a larger allowance.
+                      for 50 messages a day.
                     </>
                   )}
                 </p>
@@ -867,7 +874,7 @@ function AskInner() {
                 placeholder={`Message ${activeHostMeta.displayName}…`}
                 rows={1}
                 disabled={isSignedIn === null || sending || liveActive}
-                className="flex-1 resize-none rounded-lg border border-border bg-background px-4 py-3 text-sm font-body text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-0 disabled:opacity-60"
+                className="min-w-0 flex-1 resize-none rounded-lg border border-border bg-background px-4 py-3 text-sm font-body text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-0 disabled:opacity-60"
                 style={{ minHeight: '48px', maxHeight: '160px' }}
                 onInput={(e) => {
                   // Auto-grow up to max-height
@@ -894,11 +901,12 @@ function AskInner() {
             </div>
 
             <div className="mt-3 flex items-center justify-between gap-3">
-              <p className="text-xs text-muted-foreground font-body">
-                {isSignedIn
-                  ? `Signed in as ${userEmail}. ${activeHostMeta.displayName} remembers returning guests.`
-                  : 'Anonymous chat. Sign in for a larger message allowance and personalized continuity.'}
-              </p>
+              {!isSignedIn && guestRemaining !== null && guestRemaining <= 2 && !rateLimited ? (
+                <p className="text-xs text-muted-foreground font-body" role="status">
+                  {guestRemaining === 0 ? 'You’ve used your guest messages.' : `${guestRemaining} guest ${guestRemaining === 1 ? 'message' : 'messages'} left.`}{' '}
+                  <Link href="/auth/signup" className="text-primary underline">Create a free account</Link> for 50 messages a day.
+                </p>
+              ) : <span aria-hidden="true" />}
               {voiceSupported && activeHost!=='zaria' && (
                 <button
                   type="button"
@@ -917,7 +925,7 @@ function AskInner() {
                   ) : (
                     <VolumeX className="w-3.5 h-3.5" />
                   )}
-                  {voiceMode ? listening ? 'Listening…' : sending ? 'Host replying…' : speakingTs ? 'Speaking…' : 'Voice on' : 'Start voice conversation'}
+                  {voiceMode ? listening ? 'Listening…' : sending ? 'Host replying…' : speakingTs ? 'Speaking…' : 'Voice on' : 'Hear replies'}
                 </button>
               )}
             </div>

@@ -14,7 +14,7 @@ export const metadata: Metadata = {
 
 export default async function StagePage() {
   const [events, { data: premiere }] = await Promise.all([
-    getUpcomingEvents({ category: 'stage' }),
+    getUpcomingEvents({ category: 'stage', futureOnly: true }),
     createClient().from('my_events_v').select('slug, starts_at, ticket_price_cents, presenter_name')
       .eq('slug', 'ahnika-already-gone').eq('category', 'stage').maybeSingle(),
   ])

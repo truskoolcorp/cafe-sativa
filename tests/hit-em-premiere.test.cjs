@@ -360,3 +360,9 @@ test('canceled event has no party sharing; scheduled and ended render the same p
   assert.doesNotMatch(html({state:'canceled'}),/Copy party link|party-share-link/)
   for(const status of ['scheduled','ended'])assert.match(html(policy.publicHitEmPremiere({...valid(),status})),/Copy party link/)
 })
+
+test('past public premiere keeps the video but no longer offers a calendar entry or live chat',()=>{
+  const output=renderToStaticMarkup(React.createElement(component,{event:policy.publicHitEmPremiere(valid()),archived:true}))
+  assert.match(output,/Open the video on YouTube/)
+  assert.doesNotMatch(output,/Add to my calendar|Watch and join live chat|Before showtime/)
+})

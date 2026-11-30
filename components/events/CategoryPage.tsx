@@ -109,8 +109,7 @@ export async function CategoryPage({
                 New programming coming soon
               </p>
               <p className="text-sm text-muted-foreground font-body max-w-md mx-auto">
-                Confirmed virtual sessions will appear here when ready. The physical
-                venue is planned for 2027; the opening date is still to be confirmed.
+                No upcoming events in this room yet. Explore the full schedule to see what else is on.
               </p>
               <div className="mt-6">
                 <Button variant="outline" asChild>

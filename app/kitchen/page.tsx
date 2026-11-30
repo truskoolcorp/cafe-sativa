@@ -19,8 +19,8 @@ export default async function KitchenPage() {
     <CategoryPage
       category="kitchen"
       title="The Kitchen"
-      tagline="Cook along, live."
-      description="Meet Andromeda Zouganelis, the Café Sativa Kitchen host. Explore global flavors, culinary stories, and creative conversations. Guest chefs and confirmed classes will be announced with their actual hosts, ingredients, and participation details."
+      tagline="Good food starts with curiosity."
+      description="Meet Andromeda Zouganelis, the Café Sativa Kitchen host. Explore global flavors, culinary stories, and creative conversations. Check the schedule for guest-chef sessions and classes."
       heroImage="/rooms/kitchen.webp"
       events={events}
       intro={<Button asChild><Link href="/ask?host=andromeda">Talk to Andromeda</Link></Button>}

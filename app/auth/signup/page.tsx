@@ -81,7 +81,7 @@ export default function SignUpPage() {
       })
 
       if (signUpError) {
-        setError(signUpError.message)
+        setError(signUpError.code === 'weak_password' ? 'Choose a stronger password and try again.' : 'We couldn’t create your account. Check your details and try again.')
         setLoading(false)
         return
       }
@@ -94,7 +94,7 @@ export default function SignUpPage() {
         router.push('/auth/signin')
       }, 1200)
     } catch (err: any) {
-      setError(err?.message || 'Sign-up failed.')
+      setError('We couldn’t create your account. Please try again shortly.')
     }
 
     setLoading(false)

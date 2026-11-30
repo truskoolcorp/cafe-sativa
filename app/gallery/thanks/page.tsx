@@ -137,7 +137,7 @@ export default async function ThanksPage({ searchParams }: SP) {
 
           {!refunded && kind === 'physical' && (
             <p className="text-sm text-foreground font-body leading-relaxed mb-6">
-              Payment is confirmed. Fulfillment status: {order.fulfillment_state}. Check your account for updates; shipping has not been confirmed by this page.
+              Payment is confirmed. Check your account for shipping updates.
             </p>
           )}
 
@@ -150,23 +150,23 @@ export default async function ThanksPage({ searchParams }: SP) {
                 href={digitalUrl}
                 className="text-sm font-body text-foreground hover:text-primary underline break-all"
               >
-                {digitalUrl}
+                Download your artwork
               </a>
               <p className="text-xs text-muted-foreground font-body mt-2">
-                Delivery email status is separate from payment confirmation.
+                Check your account if you need to find this download again.
               </p>
             </div>
           )}
 
           {!refunded && kind === 'digital' && !digitalUrl && (
             <p className="text-sm text-foreground font-body leading-relaxed mb-6">
-              Digital delivery is pending. Check your account for fulfillment updates.
+              Your download isn’t ready yet. Check your account for updates.
             </p>
           )}
 
           {!refunded && kind === 'nft' && (
             <p className="text-sm text-foreground font-body leading-relaxed mb-6">
-              Digital certificate fulfillment has not been verified. Check your account for delivery details.
+              Check your account for updates on your digital certificate.
             </p>
           )}
 

@@ -57,7 +57,7 @@ export default async function CigarLoungePage() {
       category="cigar_lounge"
       title="Cigar Lounge"
       tagline="Smoke, spoken softly."
-      description="Guided tastings, blind flights, and conversations with working master blenders. Most programming is members-only — free with Regular, everything unlocked with VIP."
+      description="Settle in with Don Aurelio Vanté for cigar culture, pairing traditions, and conversations about the craft. Check each event for access details."
       heroImage="/rooms/cigar_lounge.webp"
       events={events}
       vipGateEnabled

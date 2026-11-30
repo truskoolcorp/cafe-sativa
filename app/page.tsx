@@ -17,7 +17,7 @@ export const dynamic = 'force-dynamic'
 export default async function HomePage() {
   const [featured, upcoming] = await Promise.all([
     getFeaturedEvent(),
-    getUpcomingEvents({ limit: 6 }),
+    getUpcomingEvents({ limit: 6, futureOnly: true }),
   ])
 
   return (

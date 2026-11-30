@@ -143,7 +143,7 @@ test('admit HTTP checks ownership and room with no model or database turn mutati
   '@/lib/concierge/history':{},'@/lib/concierge/personas':{},'@/lib/concierge/response-engine':{},
   '@/lib/events/stage-host-availability':{stageHostIsPerforming:()=>false},
   '@/lib/events/host-interaction-authority':{hostEventPolicyEnabled:()=>false,resolveHostInteraction:async()=>{throw Error('Event registry must be opt-in')}},
-  './zaria-answer':{},'./zaria':policy,'./zaria-voice-v1':{...bridge,privateZariaConfig:url=>availability?bridge.privateZariaConfig(url,cfg):null},
+  './zaria-answer':{},'./zaria':policy,'./zaria-guest-identity':{guestVoiceGrantSecret:()=>null},'./zaria-voice-v1':{...bridge,privateZariaConfig:url=>availability?bridge.privateZariaConfig(url,cfg):null},
  })
  const token=bridge.signZariaGrant({...grant,iat:now,exp:now+180000},cfg.CS_ZARIA_PREVIEW_BRIDGE_SECRET)
  const req=(body={},headers={})=>new Request(origin+'/api/concierge/zaria/voice-v1/admit',{method:'POST',
@@ -252,7 +252,7 @@ test('Zaria merges text and voice history without pending reservations or revers
  ])
  assert.deepEqual(result.map(m=>m.content),['first voice question','first voice answer','text question','text answer','new voice question','new voice answer'])
  assert.deepEqual(result.map(m=>m.role),['user','assistant','user','assistant','user','assistant'])
- assert.match(fs.readFileSync('lib/gallery/zaria-voice-v1-handler.ts','utf8'),/loadZariaVoiceHistory\(db,config.environment,grant.userId,grant.conversationId\)/)
+ assert.match(fs.readFileSync('lib/gallery/zaria-voice-v1-handler.ts','utf8'),/loadZariaVoiceHistory\(db,config.environment,member!\.userId,grant.conversationId\)/)
  assert.match(fs.readFileSync('app/api/concierge/route.ts','utf8'),/loadZariaVoiceHistory\(admin, privateZariaQa.environment, userId, conversationId!\)/)
 })
 

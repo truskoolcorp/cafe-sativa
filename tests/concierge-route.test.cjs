@@ -34,6 +34,7 @@ function harness(options = {}) {
     const context = { exports: {}, Date: TestDate, Intl, URL, Set, console: { error() {} },
       process: { env: options.configured ? { ANTHROPIC_API_KEY: 'synthetic-only' } : {} },
       require(name) {
+        if (name === 'node:crypto') return require('node:crypto')
         if (name === 'next/server') return { NextResponse: class {
           static json(body, init = {}) { return { body, status: init.status ?? 200, headers: init.headers ?? {} } }
         } }

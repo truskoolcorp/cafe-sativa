@@ -51,6 +51,7 @@ test('event-busy voice notice provides Gallery sign-in only to anonymous visitor
  const guest=nodes(renderNotice('host_event_sign_in',false))
  assert.ok(guest.some(n=>n.props?.role==='status'&&/busy with a live event/.test(n.props.children)))
  assert.ok(guest.some(n=>n.type==='a'&&n.props.href==='/auth/signin?redirect=%2Fgallery'))
+ assert.ok(guest.some(n=>n.type==='a'&&n.props.href==='/gallery'&&n.props.children==='Continue exploring'))
  assert.ok(!nodes(renderNotice('host_event_sign_in',true)).some(n=>n.type==='a'))
 })
 test('performing or unknown event status does not promise text access or sign-in',()=>{

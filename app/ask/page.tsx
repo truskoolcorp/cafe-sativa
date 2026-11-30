@@ -180,6 +180,7 @@ function AskInner() {
   const [sending, setSending] = useState(false)
   const [liveActive, setLiveActive] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [zariaEventSignIn,setZariaEventSignIn]=useState(false)
   const [rateLimited, setRateLimited] = useState<string | null>(null)
   const [isSignedIn, setIsSignedIn] = useState<boolean | null>(null)
   const [userEmail, setUserEmail] = useState<string | null>(null)
@@ -235,7 +236,7 @@ function AskInner() {
         conversationIdRef.current = chatStorage.conversationId(activeHostRef.current, requester)
         voiceTurnRef.current++
         setMessages([])
-        setError(null)
+        setError(null); setZariaEventSignIn(false)
         setRateLimited(null)
         stopListening()
         stopAudio()
@@ -275,7 +276,7 @@ function AskInner() {
   // Host change — clear chat view, load stored conversation id
   useEffect(() => {
     setMessages([])
-    setError(null)
+    setError(null); setZariaEventSignIn(false)
     setRateLimited(null)
     zariaGuestRef.current=null
     setZariaGuestSessionId(null)
@@ -301,7 +302,7 @@ function AskInner() {
     requestAbortRef.current = controller
     const timeout = setTimeout(() => controller.abort(), 65000)
     let succeeded = false
-    setError(null)
+    setError(null); setZariaEventSignIn(false)
     setRateLimited(null)
     stopListening()
     stopAudio()
@@ -377,6 +378,7 @@ function AskInner() {
       }
 
       if (!res.ok) {
+        setZariaEventSignIn(activeHost==='zaria' && !isSignedIn && data?.code==='host_event_sign_in' && data?.offerSignIn===true)
         setError(data?.error || 'Could not send your message.')
         setSending(false)
         return
@@ -568,7 +570,7 @@ function AskInner() {
     const next = !voiceModeRef.current
     voiceModeRef.current = next
     setVoiceMode(next)
-    setError(null)
+    setError(null); setZariaEventSignIn(false)
     if (!next) {
       stopListening()
       stopAudio()
@@ -838,7 +840,9 @@ function AskInner() {
             <div className="mx-6 mb-4 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3">
               <div className="flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-destructive shrink-0 mt-0.5" />
-                <p className="text-sm text-foreground font-body">{error}</p>
+                <div><p className="text-sm text-foreground font-body" role="status">{error}</p>
+                  {activeHost==='zaria' && !isSignedIn && zariaEventSignIn && <nav aria-label="Gallery event options" className="mt-2 flex flex-wrap gap-3 text-sm"><Link className="text-primary underline" href="/auth/signin?redirect=%2Fgallery">Sign in</Link><Link className="text-primary underline" href="/gallery">Continue exploring</Link></nav>}
+                </div>
               </div>
             </div>
           )}

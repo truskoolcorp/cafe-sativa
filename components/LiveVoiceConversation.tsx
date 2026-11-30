@@ -140,7 +140,7 @@ export default function LiveVoiceConversation({ host, galleryWork, conversationI
         notice === 'host_event_sign_in' ? 'Zaria is busy with a live event. Sign in to check whether you can join the conversation, or continue exploring.' :
         notice === 'host_status_unavailable' ? 'Host availability is temporarily unavailable. Please try again shortly.' :
         'Live voice is not available. You can still chat with Zaria by text.'}</p>
-      {notice === 'host_event_sign_in' && !signedIn && <a className="text-primary underline" href="/auth/signin?redirect=%2Fgallery">Sign in</a>}
+      {notice === 'host_event_sign_in' && !signedIn && <nav aria-label="Gallery event options" className="mt-2 flex flex-wrap gap-3"><a className="text-primary underline" href="/auth/signin?redirect=%2Fgallery">Sign in</a><a className="text-primary underline" href="/gallery">Continue exploring</a></nav>}
     </div>
   )
   return <div className={available ? 'mt-4 rounded-lg border border-primary/40 p-4' : 'hidden'}>

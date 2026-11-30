@@ -28,9 +28,9 @@ const portrait = {
   primary_image_url: svg('SYNTHETIC PORTRAIT / BROWSE-ONLY QA', true, 800, 1000),
 }
 const Link = ({ href, children, ...props }) => React.createElement('a', { href, ...props }, children)
-const Image = ({ fill, priority, alt, className, ...props }) =>
+const Image = ({ fill, priority, alt, className, src, ...props }) =>
   React.createElement('img', {
-    alt, className: (fill ? 'absolute inset-0 w-full h-full ' : '') + (className || ''),
+    alt, src: src === '/rooms/zaria-gallery-host.webp' ? still : src, className: (fill ? 'absolute inset-0 w-full h-full ' : '') + (className || ''),
     ...props,
   })
 const Badge = ({ variant, ...props }) => React.createElement('span', props)
@@ -59,7 +59,6 @@ function fixturePage(file, rows, zariaEnabled=false) {
     }) },
     '@radix-ui/react-slot': { Slot: () => null },
     'lucide-react': { Package: Icon, ArrowLeft: Icon },
-    './ZariaPortrait': () => zariaEnabled ? React.createElement('span',{'data-fixture':'canonical-portrait'}) : null,
     '@/lib/gallery/zaria': { zariaChatEnabled: () => zariaEnabled, zariaPortraitEnabled: () => zariaEnabled, zariaGalleryHref: slug => '/ask?host=zaria'+(slug?'&work='+slug:'') },
     '@/lib/content/venue-covers': { approvedVenueCovers: async () => ({ gallery: still }) },
     '@/components/ui/badge': { Badge },
@@ -109,7 +108,10 @@ async function main() {
   const privateIndex=renderToStaticMarkup(await fixturePage(indexFile, rows, true)({ searchParams: {} }))
   const privateDetail=renderToStaticMarkup(await fixturePage(detailFile, rows, true)({ params: { slug: product.slug } }))
   assert.match(privateIndex, /href="\/ask\?host=zaria"[^>]*>Talk to Zaria/)
-  assert.match(privateIndex, /data-room-masthead="true"[\s\S]*data-fixture="canonical-portrait"[\s\S]*<\/section>/)
+  const masthead = privateIndex.match(/<section[^>]+data-room-masthead="true"[\s\S]*?<\/section>/)?.[0]
+  assert.ok(masthead)
+  assert.equal((masthead.match(/<img /g) || []).length, 1)
+  assert.match(masthead, /Zaria Solenne welcomes visitors inside the Café Sativa Gallery/)
   assert.ok(privateDetail.includes('href="/ask?host=zaria&amp;work='+product.slug+'"'))
   assert.match(gallery, /Digital art/)
   assert.match(detail, /Digital art/)

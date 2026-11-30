@@ -1,5 +1,4 @@
 import { debutWork } from './debut-work'
-import ZariaPortrait from './ZariaPortrait'
 import {zariaChatEnabled,zariaGalleryHref} from '@/lib/gallery/zaria'
 import { approvedVenueCovers } from '@/lib/content/venue-covers'
 import type { Metadata } from 'next'
@@ -98,12 +97,7 @@ export default async function GalleryPage({ searchParams }: { searchParams: { ki
         title="The Gallery"
         tagline="Art worth staying for."
         description="Explore original art with curator Zaria Solenne and discover the stories and techniques behind the work."
-        media={
-          <>
-            {covers.gallery && <Image src={covers.gallery} alt="Inside the Café Sativa Gallery" fill sizes="(min-width: 768px) 58vw, 100vw" priority className="object-cover object-left" />}
-            <ZariaPortrait />
-          </>
-        }
+        scene={{ src: '/rooms/zaria-gallery-host.webp', alt: 'Zaria Solenne welcomes visitors inside the Café Sativa Gallery.' }}
       >
         <div className="mt-6 flex flex-wrap items-center gap-3">
           <a href="#inside-gallery" className="inline-flex rounded-md bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground">Step inside</a>

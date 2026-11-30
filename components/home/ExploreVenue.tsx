@@ -68,7 +68,7 @@ const ROOMS: Room[] = [
     title: 'Ask a Host',
     eyebrow: 'Always open',
     description:
-      'Talk to Laviche, Ginger, or Ahnika — our AI hosts — any time of day.',
+      'Choose a host for the room or topic you want to explore.',
     image: '/rooms/community.webp',
   },
 ]

@@ -15,7 +15,8 @@ function compile(path, deps={}) {
 const policy=compile('lib/gallery/zaria.ts')
 const debut=compile('app/gallery/debut-work.ts')
 const d=compile('lib/gallery/zaria-catalog.ts',{'./zaria':policy,'@/app/gallery/debut-work':debut,'@supabase/supabase-js':{createClient(){throw Error('No network')}}})
-const grants=compile('lib/concierge/livekit-session.ts',{'@/lib/gallery/zaria':policy})
+const hostIds=compile('lib/concierge/host-ids.ts')
+const grants=compile('lib/concierge/livekit-session.ts',{'@/lib/gallery/zaria':policy,'./host-ids':hostIds})
 const validVoice={NEXT_PUBLIC_CS_ZARIA_GALLERY_CHAT:'true',CS_ZARIA_GALLERY_LIVE_VOICE:'true',CS_ZARIA_LIVEKIT_VERIFIED_VOICE_ID:policy.ZARIA_VOICE.id,CS_ZARIA_LIVEKIT_VERIFIED_VOICE_MODEL:policy.ZARIA_VOICE.model,CS_ZARIA_LIVEKIT_AGENT_NAME:'cafe-sativa-zaria',CS_LIVEKIT_AGENT_NAME:'cafe-sativa-hosts'}
 test('isolates Zaria rollout and refuses default, shared, and incompatible voice setup',()=>{
   assert.equal(policy.zariaVoiceAgent({}),null)
@@ -192,7 +193,7 @@ test('session endpoint signs Zaria admission only with the isolated key and choo
   '@/lib/supabase/admin':{createAdminClient:()=>({from:()=>({select(){return this},eq(){return this},async maybeSingle(){return{data:{user_id:grant.userId,session_id:null,host_agent:selectedHost,ended_at:null}}}})})},
   '@/lib/content/concierge-canon':{canonicalConciergeHost:async()=>({voiceId:policy.ZARIA_VOICE.id})},
   '@/lib/concierge/conversation-access':compile('lib/concierge/conversation-access.ts'),
-  '@/lib/concierge/livekit-session':grants,
+  '@/lib/concierge/livekit-session':grants,'@/lib/concierge/host-ids':hostIds,
   '@/lib/events/stage-host-availability':{stageHostIsPerforming:()=>false},
  })
  const makeRequest=()=>new Request(origin+'/api/concierge/livekit/session',{method:'POST',

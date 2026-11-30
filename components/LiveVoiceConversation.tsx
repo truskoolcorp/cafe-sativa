@@ -22,7 +22,7 @@ export default function LiveVoiceConversation({ host, galleryWork, conversationI
   useEffect(() => {
     const abort = new AbortController()
     setAvailable(false); setChecked(false)
-    const url='/api/concierge/livekit/session'+(host==='zaria'?'?host=zaria':'')
+    const url='/api/concierge/livekit/session?host='+encodeURIComponent(host)
     fetch(url, { signal: abort.signal, cache: 'no-store' })
       .then(r => r.ok ? r.json() : null).then(data => { if (!abort.signal.aborted) setAvailable(data?.available === true) }).catch(() => {}).finally(()=>{if(!abort.signal.aborted)setChecked(true)})
     return () => abort.abort()

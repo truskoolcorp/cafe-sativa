@@ -3,7 +3,7 @@ import json
 import uuid
 
 ENDPOINT = "https://www.cafe-sativa.com/api/concierge/livekit/memory"
-HOSTS = {"laviche", "ginger", "ahnika"}
+HOSTS = {"laviche", "ginger", "ahnika", "aurelio", "andromeda"}
 
 
 class MemoryUnavailable(Exception):

@@ -1,3 +1,4 @@
+import { isHostId, isRoomHost } from '@/lib/concierge/host-ids'
 import {galleryWorkSlug,ZARIA_VOICE,zariaVoiceAgent} from '@/lib/gallery/zaria'
 import {VERSION,TTL_MS,privateZariaConfig,signZariaGrant} from '@/lib/gallery/zaria-voice-v1'
 import {zariaGrounding} from '@/lib/gallery/zaria-answer'
@@ -12,8 +13,10 @@ import {stageHostIsPerforming, STAGE_HOST_ON_STAGE, VOICE_PERFORMANCE_BUFFER_MS}
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
 const response=(body:unknown,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store'}})
+const roomVoiceEnabled = (host: unknown) => !isRoomHost(host) || process.env.CS_ROOM_HOST_LIVEKIT_ENABLED==='true'
 export async function GET(req:Request) {
  const host=req?.url?new URL(req.url).searchParams.get('host'):null
+ if(!roomVoiceEnabled(host))return response({available:false})
  if(host==='zaria') {
   const cfg=privateZariaConfig(req.url)
   if(!cfg)return response({available:false})
@@ -32,7 +35,8 @@ export async function POST(req:Request) {
  const agent=process.env.CS_LIVEKIT_AGENT_NAME,bridge=process.env.CS_LIVEKIT_BRIDGE_SECRET
  try {
   const body=await req.json().catch(()=>null)
-  if(!body||!['laviche','ginger','ahnika','zaria'].includes(body.host)||typeof body.conversation_id!=='string'||! /^[0-9a-f-]{36}$/i.test(body.conversation_id))return response({error:'Choose a host and an existing conversation.'},400)
+  if(!body||!isHostId(body.host)||typeof body.conversation_id!=='string'||! /^[0-9a-f-]{36}$/i.test(body.conversation_id))return response({error:'Choose a host and an existing conversation.'},400)
+  if(!roomVoiceEnabled(body.host))return response({error:'Live conversation is not configured.'},503)
   const preview=body.host==='zaria'?privateZariaConfig(req.url):null
   const dispatchAgent=body.host==='zaria'?(preview?zariaVoiceAgent():null):agent
   if(!dispatchAgent)return response({error:body.host==='zaria'?'Zaria’s live voice is not available. You can still chat by text.':'Live conversation is not configured.'},503)

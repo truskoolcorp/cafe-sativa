@@ -269,7 +269,7 @@ test('Zaria merges text and voice history without pending reservations or revers
  assert.deepEqual(result.map(m=>m.role),['user','assistant','user','assistant','user','assistant'])
  assert.match(fs.readFileSync('lib/gallery/zaria-voice-v1-handler.ts','utf8'),/loadZariaVoiceHistory\(db,config.environment,member!\.userId,grant.conversationId\)/)
  assert.match(fs.readFileSync('app/api/concierge/route.ts','utf8'),/loadZariaVoiceHistory\(admin, voiceHistoryMember.environment, userId, conversationId!\)/)
- assert.match(fs.readFileSync('app/api/concierge/route.ts','utf8'),/!userData\?\.user\?\.is_anonymous\s*\? zariaVoiceHistoryMember\(req.url,userId\) : null/))
+ assert.match(fs.readFileSync('app/api/concierge/route.ts','utf8'),/!userData\?\.user\?\.is_anonymous\s*\? zariaVoiceHistoryMember\(req.url,userId\) : null/)
 })
 
 

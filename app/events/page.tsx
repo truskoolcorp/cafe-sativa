@@ -47,7 +47,7 @@ const FILTERS: Array<{
   },
   { label: 'The Bar', value: 'bar', href: '/events?category=bar' },
   { label: 'Gallery', value: 'gallery', href: '/events?category=gallery' },
-  { label: 'Community', value: 'community', href: '/events?category=community' },
+  { label: 'At the Table', value: 'community', href: '/events?category=community' },
 ]
 
 // Narrow the raw query-string category to a valid EventRow['category']
@@ -77,6 +77,11 @@ export default async function EventsPage({
     category: filter ?? undefined,
     futureOnly: true,
   })
+
+  const roomLink = filter === 'kitchen' ? { href: '/kitchen', label: 'Explore The Kitchen' }
+    : filter === 'bar' ? { href: '/bar', label: 'Explore The Bar' }
+    : filter === 'community' ? { href: '/at-the-table', label: 'Explore At the Table' }
+    : null
 
   const activeValue: EventRow['category'] | 'all' = filter ?? 'all'
 
@@ -116,6 +121,8 @@ export default async function EventsPage({
             )
           })}
         </div>
+
+        {roomLink && <div className="mt-5 text-center"><Link href={roomLink.href} className="font-semibold text-primary hover:underline">{roomLink.label} →</Link></div>}
 
         {/* Results */}
         <div className="mt-16">

@@ -19,6 +19,8 @@ const EXPLORE_LINKS = [
   { href: '/stage', label: 'The Stage' },
   { href: '/gallery', label: 'The Gallery' },
   { href: '/kitchen', label: 'The Kitchen' },
+  { href: '/bar', label: 'The Bar' },
+  { href: '/at-the-table', label: 'At the Table' },
   { href: '/cigar-lounge', label: 'Cigar Lounge' },
   { href: '/events', label: 'Events' },
   { href: '/ask', label: 'Ask a Host' },

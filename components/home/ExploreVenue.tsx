@@ -38,7 +38,7 @@ const ROOMS: Room[] = [
     href: '/kitchen',
     title: 'The Kitchen',
     eyebrow: 'Cooking classes',
-    description: 'Hands-on workshops with visiting chefs.',
+    description: 'Recipes, cooking classes, and global flavors with Andromeda.',
     image: '/rooms/kitchen.webp',
   },
   {
@@ -57,18 +57,17 @@ const ROOMS: Room[] = [
     image: '/rooms/gallery.webp',
   },
   {
-    href: '/events?category=bar',
+    href: '/bar',
     title: 'The Bar',
     eyebrow: 'Mixology',
-    description: 'Classes and tastings with working bartenders.',
+    description: 'Mixology, alcohol-free recipes, and tastings with Laviche.',
     image: '/rooms/bar.webp',
   },
   {
-    href: '/ask',
-    title: 'Ask a Host',
-    eyebrow: 'Always open',
-    description:
-      'Choose a host for the room or topic you want to explore.',
+    href: '/at-the-table',
+    title: 'At the Table',
+    eyebrow: 'Community conversations',
+    description: 'Take a seat at the long table with Keith and Laviche.',
     image: '/rooms/community.webp',
   },
 ]
@@ -83,11 +82,10 @@ export async function ExploreVenue() {
             Explore The Venue
           </p>
           <h2 className="font-heading text-4xl md:text-5xl font-bold text-foreground leading-tight">
-            Six rooms, one evening.
+            Make an evening of it.
           </h2>
           <p className="text-base md:text-lg text-muted-foreground font-body mt-4 leading-relaxed">
-            Wander between the stage, the kitchen, and the lounge the way you would
-            at a real venue. Every room runs its own schedule.
+            Catch a show, find a recipe, meet a host, or take a seat at the long table.
           </p>
         </div>
 
@@ -128,6 +126,9 @@ export async function ExploreVenue() {
             </Link>
           ))}
         </div>
+        <Link href="/ask" className="mt-8 inline-flex items-center gap-2 font-semibold text-primary hover:underline">
+          Not sure where to start? Ask a host <ArrowUpRight aria-hidden="true" className="h-4 w-4" />
+        </Link>
       </div>
     </section>
   )

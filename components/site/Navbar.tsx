@@ -31,6 +31,8 @@ const NAV_LINKS = [
   { href: '/events', label: 'Events' },
   { href: '/stage', label: 'The Stage' },
   { href: '/kitchen', label: 'The Kitchen' },
+  { href: '/bar', label: 'The Bar' },
+  { href: '/at-the-table', label: 'At the Table' },
   { href: '/cigar-lounge', label: 'Cigar Lounge' },
   { href: '/gallery', label: 'The Gallery' },
   { href: '/ask', label: 'Ask' },
@@ -129,7 +131,7 @@ export function Navbar() {
                   key={link.href}
                   href={link.href}
                   className={cn(
-                    'px-3 py-2 rounded-md text-sm font-body transition-colors',
+                    'whitespace-nowrap px-2 xl:px-3 py-2 rounded-md text-sm font-body transition-colors',
                     active
                       ? 'text-primary'
                       : 'text-muted-foreground hover:text-foreground'
@@ -146,7 +148,7 @@ export function Navbar() {
             <Link
               href="/membership"
               className={cn(
-                'px-3 py-2 rounded-md text-sm font-body transition-colors',
+                'whitespace-nowrap px-2 xl:px-3 py-2 rounded-md text-sm font-body transition-colors',
                 pathname === '/membership'
                   ? 'text-primary'
                   : 'text-muted-foreground hover:text-foreground'
@@ -198,7 +200,7 @@ export function Navbar() {
 
       {/* Mobile menu */}
       {mobileOpen && (
-        <div className="lg:hidden border-t border-border bg-background/95 backdrop-blur-md">
+        <div className="lg:hidden max-h-[calc(100dvh-4rem)] overflow-y-auto border-t border-border bg-background/95 backdrop-blur-md">
           <nav className="px-4 py-6 space-y-1 max-w-7xl mx-auto">
             {NAV_LINKS.map((link) => (
               <Link

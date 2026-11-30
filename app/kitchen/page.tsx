@@ -1,29 +1,33 @@
-import Link from 'next/link'
-import { Button } from '@/components/ui/button'
 import type { Metadata } from 'next'
 import { CategoryPage } from '@/components/events/CategoryPage'
+import { RoomHost, RoomRecipes } from '@/components/events/HospitalityRoom'
+import { KITCHEN_RECIPES } from '@/lib/content/room-recipes'
 import { getUpcomingEvents } from '@/lib/events'
 
 export const dynamic = 'force-dynamic'
 
 export const metadata: Metadata = {
   title: 'The Kitchen',
-  description:
-    "Explore Café Sativa’s virtual Kitchen, hosted by Andromeda Zouganelis, with culinary conversations, recipes, and future guest-chef programming.",
+  description: 'Cook with inspiration from Andromeda Zouganelis. Find Mediterranean recipes, workshops and guest-chef events at Café Sativa.',
+  alternates: { canonical: 'https://www.cafe-sativa.com/kitchen' },
 }
 
 export default async function KitchenPage() {
-  const events = await getUpcomingEvents({ category: 'kitchen' })
+  const events = await getUpcomingEvents({ category: 'kitchen', futureOnly: true })
 
   return (
     <CategoryPage
       category="kitchen"
       title="The Kitchen"
-      tagline="Good food starts with curiosity."
-      description="Meet Andromeda Zouganelis, the Café Sativa Kitchen host. Explore global flavors, culinary stories, and creative conversations. Check the schedule for guest-chef sessions and classes."
+      tagline="From our Kitchen to yours."
+      description="Start with Mediterranean flavors, then see where your appetite takes you. Try a recipe at home, ask Andromeda for a pairing, or check the calendar for cooking classes and visiting chefs."
       heroImage="/rooms/kitchen.webp"
+      useRoomCoverFallback
       events={events}
-      intro={<Button asChild><Link href="/ask?host=andromeda">Talk to Andromeda</Link></Button>}
+      scheduleTitle="Cooking classes and guest chefs"
+      emptySchedule="No Kitchen sessions are on the calendar yet. Find a recipe below or ask Andromeda what to cook next."
+      intro={<RoomHost id="andromeda" name="Andromeda Zouganelis" buttonLabel="Talk to Andromeda" description="Ask about Greek and Mediterranean cooking, ingredient swaps or what to serve together." scheduleLabel="See Kitchen events" recipeLabel="Find a recipe" />}
+      afterContent={<RoomRecipes title="Recipes from The Kitchen" recipes={KITCHEN_RECIPES} library />}
     />
   )
 }

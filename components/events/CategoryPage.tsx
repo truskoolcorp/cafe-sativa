@@ -31,6 +31,9 @@ type CategoryPageProps = {
   description: string
   /** Hero image URL (full-bleed top band). */
   heroImage: string
+  useRoomCoverFallback?: boolean
+  scheduleTitle?: string
+  emptySchedule?: string
   /** Upcoming events already filtered by this category. */
   events: EventRow[]
   /**
@@ -51,13 +54,16 @@ export async function CategoryPage({
   tagline,
   description,
   heroImage,
+  useRoomCoverFallback = false,
+  scheduleTitle,
+  emptySchedule,
   events,
   vipGateEnabled = false,
   intro,
   afterContent,
 }: CategoryPageProps) {
   const covers=await approvedVenueCovers()
-  const approvedHero=covers[category]
+  const approvedHero = covers[category] || (useRoomCoverFallback ? heroImage : undefined)
   return (
     <>
       {/* Hero band */}
@@ -100,16 +106,16 @@ export async function CategoryPage({
       {/* Event grid */}
       <section className="py-16 md:py-24 bg-background">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <SiteFeatures category={category} />
-          <div className="mt-12"/>
+          {!scheduleTitle && <><SiteFeatures category={category} /><div className="mt-12" /></>}
+          {scheduleTitle && <h2 id="room-schedule" className="mb-7 scroll-mt-24 font-heading text-3xl font-bold">{scheduleTitle}</h2>}
           {events.length === 0 ? (
             <div className="border border-border rounded-xl p-12 text-center max-w-2xl mx-auto">
               <Calendar className="w-8 h-8 text-primary mx-auto mb-4" />
               <p className="font-heading text-xl text-foreground mb-2">
-                New programming coming soon
+                {scheduleTitle ? 'Nothing scheduled yet' : 'New programming coming soon'}
               </p>
               <p className="text-sm text-muted-foreground font-body max-w-md mx-auto">
-                No upcoming events in this room yet. Explore the full schedule to see what else is on.
+                {emptySchedule ?? 'No upcoming events in this room yet. Explore the full schedule to see what else is on.'}
               </p>
               <div className="mt-6">
                 <Button variant="outline" asChild>
@@ -120,11 +126,9 @@ export async function CategoryPage({
           ) : (
             <>
               <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-10">
-                <h2 className="font-heading text-3xl font-bold text-foreground">
-                  Upcoming
-                </h2>
+                {!scheduleTitle && <h2 className="font-heading text-3xl font-bold text-foreground">Upcoming</h2>}
                 <p className="text-sm text-muted-foreground font-body">
-                  {events.length} {events.length === 1 ? 'show' : 'shows'} scheduled
+                  {events.length} {events.length === 1 ? 'event' : 'events'} scheduled
                 </p>
               </div>
 
@@ -151,6 +155,11 @@ export async function CategoryPage({
 
       {/* Optional section after the grid (e.g. a podcast "Listen" band) */}
       {afterContent}
+      {scheduleTitle && (
+        <div className="mx-auto max-w-7xl px-4 pb-16 sm:px-6 lg:px-8">
+          <SiteFeatures category={category} />
+        </div>
+      )}
     </>
   )
 }

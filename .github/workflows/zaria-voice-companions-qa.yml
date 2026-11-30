@@ -123,7 +123,7 @@ jobs:
             -- the shared rolling budget, even for a new guest voice room.
             select nonce into n from public.zaria_guest_voice_rooms where guest_session_id=s and revoked_at is null;
             assert public.reserve_zaria_guest_voice_turn(n,s,c,gen_random_uuid(),'combined cap')->>'status'='limited';
-          end $;
+          end $$;
           reset role;
           -- Ended conversations cannot be admitted even with an unexpired room.
           update public.host_conversations set ended_at=clock_timestamp();

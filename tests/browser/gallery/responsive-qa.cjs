@@ -64,8 +64,9 @@ function fixturePage(file, rows, zariaEnabled=false) {
     '@/lib/content/venue-covers': { approvedVenueCovers: async () => ({ gallery: still }) },
     '@/components/ui/badge': { Badge },
   }
-  const mod = { exports: {} }
-  const code = ts.transpileModule(fs.readFileSync(path.join(source, file), 'utf8'), {
+  function load(relative) {
+   const mod = { exports: {} }
+   const code = ts.transpileModule(fs.readFileSync(path.join(source, relative), 'utf8'), {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX,
       esModuleInterop: true, target: ts.ScriptTarget.ES2022,
@@ -78,7 +79,14 @@ function fixturePage(file, rows, zariaEnabled=false) {
   new Function('require', 'exports', 'module', 'process', code)(
     fixtureRequire, mod.exports, mod, { env: Object.freeze({}) },
   )
-  return mod.exports.default
+   return mod.exports
+  }
+  modules['@/components/events/RoomMasthead'] = load('components/events/RoomMasthead.tsx')
+  // The local production debut work is part of the actual public module.
+  const debut = load('app/gallery/debut-work.ts').debutWork
+  modules['./debut-work'] = { debutWork: { ...debut, primary_image_url: product.primary_image_url } }
+  modules['../debut-work'] = modules['./debut-work']
+  return load(file).default
 }
 
 async function main() {
@@ -86,7 +94,7 @@ async function main() {
   const detailFile = 'app/gallery/[slug]/page.tsx'
   const layout = fs.readFileSync(path.join(source, 'app/globals.css'), 'utf8')
   const cfg = require(path.resolve(source, 'tailwind.config.js'))
-  const rawEntries = [indexFile, detailFile].map(file => ({
+  const rawEntries = [indexFile, detailFile, 'components/events/RoomMasthead.tsx'].map(file => ({
     raw: fs.readFileSync(path.join(source, file), 'utf8'), extension: 'tsx',
   }))
   const css = (await postcss([tailwind({ ...cfg, content: rawEntries })])
@@ -101,14 +109,14 @@ async function main() {
   const privateIndex=renderToStaticMarkup(await fixturePage(indexFile, rows, true)({ searchParams: {} }))
   const privateDetail=renderToStaticMarkup(await fixturePage(detailFile, rows, true)({ params: { slug: product.slug } }))
   assert.match(privateIndex, /href="\/ask\?host=zaria"[^>]*>Talk to Zaria/)
-  assert.match(privateIndex, /data-fixture="canonical-portrait"/)
+  assert.match(privateIndex, /data-room-masthead="true"[\s\S]*data-fixture="canonical-portrait"[\s\S]*<\/section>/)
   assert.ok(privateDetail.includes('href="/ask?host=zaria&amp;work='+product.slug+'"'))
   assert.match(gallery, /Digital art/)
   assert.match(detail, /Digital art/)
   assert.match(gallery, /Some works in the Gallery are created wholly or partly with AI\./)
   assert.doesNotMatch(gallery + detail, /Synthetic NFT hidden|AI-generated|AI-assisted|Ask Zaria|\/ask\?|Buy now|Connect wallet/)
   assert.match(detail, /Available to browse\. Purchases are not open yet\./)
-  assert.match(empty, /first collection is taking shape/)
+  assert.match(empty, /Where the Brass Meets the Tide/)
   assert.match(filtered, /No published work in this category/)
   assert.match(gallery, /Sold out/)
   if (process.argv.includes('--static')) {
@@ -178,7 +186,7 @@ async function main() {
       await page.screenshot({ path: path.join(Out, 'portrait-' + name + '.png'), fullPage: true })
       await render(empty)
       await fits()
-      assert.ok(await page.getByText('The first collection is taking shape.').isVisible())
+      assert.ok(await page.getByRole('link', { name: /where the brass meets the tide/i }).isVisible())
       await render(filtered)
       await fits()
       assert.equal(await page.getByRole('link', { name: 'Physical' }).getAttribute('aria-current'), 'page')

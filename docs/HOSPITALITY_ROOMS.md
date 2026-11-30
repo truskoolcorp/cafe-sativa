@@ -23,3 +23,6 @@ For confirmed classes and gatherings, use the established event publishing proce
 | At the Table | The story behind Café Sativa | Keith and Laviche talk about the venue and invite guest questions. |
 
 Keep Chef V on the existing approval hold. Do not announce guest chefs or dates before confirmation. Do not introduce infused offerings without approved product and operational review.
+
+## Room layout
+The six public room destinations share RoomMasthead: room label and headline, editorial scene, then the named host and room content. Use approved role-appropriate imagery and describe the host in the photo’s alt text. The Gallery keeps its collection and uses the existing verified Zaria portrait in the opening image panel. The Cigar Lounge keeps its membership notice, event access badges, and its podcast. The members’ chat at /lounge and VIP recordings retain their distinct access-controlled layouts.

@@ -14,7 +14,7 @@ export type RoomRecipe = {
 export function RoomHost({
   id, name, buttonLabel, description, scheduleLabel, recipeLabel, roleLabel = 'Meet your host',
 }: {
-  id: 'andromeda' | 'laviche'
+  id: 'andromeda' | 'laviche' | 'ahnika' | 'aurelio'
   name: string
   buttonLabel: string
   description: string

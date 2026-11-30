@@ -9,6 +9,7 @@ import { Package } from 'lucide-react'
 import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import { Badge } from '@/components/ui/badge'
+import { RoomMasthead } from '@/components/events/RoomMasthead'
 
 /**
  * /gallery
@@ -93,48 +94,46 @@ export default async function GalleryPage({ searchParams }: { searchParams: { ki
   const visibleProducts = kind ? collection.filter(p => p.kind === kind) : collection
   return (
     <div className="pb-16 bg-background min-h-screen">
-      <section aria-labelledby="gallery-title" className="relative isolate overflow-hidden bg-[#171310] text-[#f9efe1]">
-        <div className="relative min-h-[520px] md:min-h-[660px] flex items-end">
-          {covers.gallery && <Image src={covers.gallery} alt="" fill priority sizes="100vw" className="object-cover object-center" />}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#171310] via-[#171310]/55 to-black/20"/>
-          <div className="relative w-full max-w-7xl mx-auto px-6 lg:px-12 py-16 md:py-24">
-            <p className="text-xs uppercase tracking-[0.32em] text-[#e6bc8f]">Café Sativa · The Gallery</p>
-            <h1 id="gallery-title" className="font-heading text-5xl sm:text-6xl lg:text-8xl leading-[1.05] mt-5 max-w-3xl">Art worth<br/><em className="text-[#e6bc8f] font-normal">staying for.</em></h1>
-            <p className="mt-6 max-w-md text-lg leading-relaxed text-[#f9efe1]/90">A warm, intimate space for art, artists and the stories behind their work.</p>
-            <div className="mt-8 flex flex-wrap gap-4 items-center">
-              <a href="#inside-gallery" className="inline-flex bg-[#e6bc8f] text-[#171310] rounded-sm px-7 py-4 font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4">Step inside <span aria-hidden="true" className="ml-3">↓</span></a>
-              <a href="#artwork" className="underline underline-offset-4 py-3">Explore the collection</a>
-            </div>
-          </div>
+      <RoomMasthead
+        title="The Gallery"
+        tagline="Art worth staying for."
+        description="Explore original art with curator Zaria Solenne and discover the stories and techniques behind the work."
+        media={
+          <>
+            {covers.gallery && <Image src={covers.gallery} alt="Inside the Café Sativa Gallery" fill sizes="(min-width: 768px) 58vw, 100vw" priority className="object-cover object-left" />}
+            <ZariaPortrait />
+          </>
+        }
+      >
+        <div className="mt-6 flex flex-wrap items-center gap-3">
+          <a href="#inside-gallery" className="inline-flex rounded-md bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground">Step inside</a>
+          <a href="#artwork" className="inline-flex rounded-md border border-border px-5 py-3 text-sm font-semibold">Explore the collection</a>
+        </div>
+      </RoomMasthead>
+      <section aria-labelledby="curator-heading" className="border-y border-border bg-card/30">
+        <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+          <p className="text-xs font-semibold uppercase tracking-widest text-primary">Meet your curator</p>
+          <h2 id="curator-heading" className="mt-2 font-heading text-3xl font-bold">Zaria Solenne</h2>
+          <p className="mt-3 max-w-2xl leading-relaxed text-muted-foreground">Ask about the art on display, the artists and the ideas behind their work.</p>
+          {zariaChatEnabled() && <Link href={zariaGalleryHref()} className="mt-5 inline-flex rounded-md bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground">Talk to Zaria</Link>}
         </div>
       </section>
       <section id="inside-gallery" aria-labelledby="gallery-tour-heading" className="scroll-mt-24 max-w-7xl mx-auto px-6 lg:px-12 py-14 md:py-20">
         <div className="grid lg:grid-cols-[1.4fr_1fr] gap-8 lg:gap-14 items-center">
-          <div className="overflow-hidden rounded-sm bg-card border border-border">
+          <div className="overflow-hidden rounded-xl bg-card border border-border">
             {covers.gallery ? <div className="relative aspect-video"><Image src={covers.gallery} alt="Inside the Café Sativa Gallery" fill sizes="(min-width:1024px) 60vw, 100vw" className="object-cover"/></div> : <div className="aspect-video flex items-center justify-center text-muted-foreground">Gallery preview unavailable</div>}
           </div>
           <div>
             <p className="text-xs uppercase tracking-[0.24em] text-primary">01 / The space</p>
             <h2 id="gallery-tour-heading" className="font-heading text-4xl md:text-5xl mt-3">Take in the room.</h2>
             <p className="text-muted-foreground leading-relaxed mt-4">Take a look inside the Café Sativa Gallery.</p>
-            <a href="#curator-heading" className="inline-block mt-5 underline underline-offset-4 text-primary">Meet your curator</a>
-          </div>
-        </div>
-      </section>
-      <section aria-labelledby="curator-heading" className="bg-card border-y border-border">
-        <div className="max-w-7xl mx-auto px-6 lg:px-12 py-12 grid md:grid-cols-[1fr_2fr] gap-8 items-center">
-          <ZariaPortrait />
-          <div>
-            <p className="text-xs uppercase tracking-[0.24em] text-primary">02 / Curator’s perspective</p>
-            <h2 id="curator-heading" className="font-heading text-4xl mt-3">Meet Zaria Solenne.</h2>
-            <p className="text-muted-foreground mt-4 max-w-xl leading-relaxed">Explore the art on display and ask Zaria about the stories and techniques behind it.</p>
-            {zariaChatEnabled() && <Link href={zariaGalleryHref()} className="inline-flex mt-6 px-5 py-3 rounded-sm border border-primary text-primary focus-visible:outline focus-visible:outline-2">Talk to Zaria</Link>}
+            <a href="#artwork" className="inline-block mt-5 underline underline-offset-4 text-primary">See the artwork</a>
           </div>
         </div>
       </section>
       {/* Grid */}
       <div id="artwork" className="scroll-mt-24 max-w-7xl mx-auto px-6 lg:px-12 py-14 md:py-20">
-        <p className="text-xs uppercase tracking-[0.24em] text-primary">03 / The collection</p>
+        <p className="text-xs uppercase tracking-[0.24em] text-primary">02 / The collection</p>
         <h2 className="font-heading text-4xl md:text-5xl mt-3 mb-6">Discover the work.</h2>
         <nav aria-label="Artwork categories" className="flex flex-wrap gap-2 mb-6">
           {[['All work',''],['Physical','physical'],['Digital','digital']].map(([label,value]) => (
@@ -155,7 +154,7 @@ export default async function GalleryPage({ searchParams }: { searchParams: { ki
         <p className="mt-6 text-sm leading-relaxed text-muted-foreground">Some works in the Gallery are created wholly or partly with AI.</p>
       </div>
       <section className="max-w-7xl mx-auto px-6 lg:px-12 pb-12" aria-labelledby="editorial-heading">
-        <p className="text-xs uppercase tracking-[0.24em] text-primary">04 / Gallery journal</p>
+        <p className="text-xs uppercase tracking-[0.24em] text-primary">03 / Gallery journal</p>
         <h2 id="editorial-heading" className="font-heading text-4xl mt-3 mb-6">Beyond the frame.</h2>
         <div className="grid md:grid-cols-2 gap-6">
           <article className="border-t border-primary/40 pt-5"><h3 className="font-heading text-2xl">A space for artists</h3><p className="mt-3 text-muted-foreground">Discover original work across physical and digital media. Artists can submit work through the artist dashboard.</p><Link href="/artist-dashboard" className="inline-block mt-4 text-primary underline">Artist dashboard</Link></article>

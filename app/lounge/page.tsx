@@ -158,6 +158,7 @@ export default async function LoungePage() {
         </div>
 
         {/* Chat surface — client component handles realtime */}
+        <Link href="/cigar-lounge" className="mt-4 self-start text-sm font-semibold text-primary underline">Looking for Don Aurelio? Visit the Cigar Lounge.</Link>
         <SiteFeatures category="community" />
         <LoungeRoom
           roomId={data.room.id}
@@ -203,6 +204,7 @@ function SignedOutState() {
               <Link href="/auth/signin?redirect=/lounge">I already have an account</Link>
             </Button>
           </div>
+          <Link href="/cigar-lounge" className="mt-6 inline-block text-sm font-semibold text-primary underline">Looking for Don Aurelio? Visit the Cigar Lounge.</Link>
         </div>
       </div>
     </div>

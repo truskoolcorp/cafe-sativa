@@ -111,7 +111,7 @@ export default async function GalleryPage({ searchParams }: { searchParams: { ki
       <section id="inside-gallery" aria-labelledby="gallery-tour-heading" className="scroll-mt-24 max-w-7xl mx-auto px-6 lg:px-12 py-14 md:py-20">
         <div className="grid lg:grid-cols-[1.4fr_1fr] gap-8 lg:gap-14 items-center">
           <div className="overflow-hidden rounded-sm bg-card border border-border">
-            {covers.gallery ? <div className="relative aspect-video"><Image src={covers.gallery} alt="Approved Café Sativa Gallery interior" fill sizes="(min-width:1024px) 60vw, 100vw" className="object-cover"/></div> : <div className="aspect-video flex items-center justify-center text-muted-foreground">Gallery preview unavailable</div>}
+            {covers.gallery ? <div className="relative aspect-video"><Image src={covers.gallery} alt="Inside the Café Sativa Gallery" fill sizes="(min-width:1024px) 60vw, 100vw" className="object-cover"/></div> : <div className="aspect-video flex items-center justify-center text-muted-foreground">Gallery preview unavailable</div>}
           </div>
           <div>
             <p className="text-xs uppercase tracking-[0.24em] text-primary">01 / The space</p>
@@ -127,7 +127,7 @@ export default async function GalleryPage({ searchParams }: { searchParams: { ki
           <div>
             <p className="text-xs uppercase tracking-[0.24em] text-primary">02 / Curator’s perspective</p>
             <h2 id="curator-heading" className="font-heading text-4xl mt-3">Meet Zaria Solenne.</h2>
-            <p className="text-muted-foreground mt-4 max-w-xl leading-relaxed">Discover the creative practice behind the work, explore different media, and learn how collecting supports artists. Only approved pieces and confirmed exhibition details appear here.</p>
+            <p className="text-muted-foreground mt-4 max-w-xl leading-relaxed">Explore the art on display and ask Zaria about the stories and techniques behind it.</p>
             {zariaChatEnabled() && <Link href={zariaGalleryHref()} className="inline-flex mt-6 px-5 py-3 rounded-sm border border-primary text-primary focus-visible:outline focus-visible:outline-2">Talk to Zaria</Link>}
           </div>
         </div>
@@ -158,7 +158,7 @@ export default async function GalleryPage({ searchParams }: { searchParams: { ki
         <p className="text-xs uppercase tracking-[0.24em] text-primary">04 / Gallery journal</p>
         <h2 id="editorial-heading" className="font-heading text-4xl mt-3 mb-6">Beyond the frame.</h2>
         <div className="grid md:grid-cols-2 gap-6">
-          <article className="border-t border-primary/40 pt-5"><h3 className="font-heading text-2xl">A space for artists</h3><p className="mt-3 text-muted-foreground">Discover original work across physical and digital media. Artists can manage submissions through the existing artist dashboard.</p><Link href="/artist-dashboard" className="inline-block mt-4 text-primary underline">Artist dashboard</Link></article>
+          <article className="border-t border-primary/40 pt-5"><h3 className="font-heading text-2xl">A space for artists</h3><p className="mt-3 text-muted-foreground">Discover original work across physical and digital media. Artists can submit work through the artist dashboard.</p><Link href="/artist-dashboard" className="inline-block mt-4 text-primary underline">Artist dashboard</Link></article>
         </div>
       </section>
     </div>
@@ -230,7 +230,7 @@ function GalleryCard({ row }: { row: GalleryRow | typeof debutWork }) {
 
 function EmptyGallery() {
   return <div className="grid md:grid-cols-2 gap-6 border-t border-border pt-8">
-    <article className="bg-card p-6 md:p-8"><p className="text-xs uppercase tracking-widest text-primary">Curator’s note</p><h3 className="font-heading text-3xl mt-3">The first collection is taking shape.</h3><p className="mt-4 text-muted-foreground leading-relaxed">No approved artwork is on display just yet. Take a look around and meet the Gallery’s curator.</p><a href="#curator-heading" className="inline-block mt-6 underline text-primary">Meet the curator</a></article>
+    <article className="bg-card p-6 md:p-8"><p className="text-xs uppercase tracking-widest text-primary">Curator’s note</p><h3 className="font-heading text-3xl mt-3">The first collection is taking shape.</h3><p className="mt-4 text-muted-foreground leading-relaxed">There’s no artwork on display just yet. Take a look around and meet the Gallery’s curator.</p><a href="#curator-heading" className="inline-block mt-6 underline text-primary">Meet the curator</a></article>
     <article className="border border-border p-6 md:p-8"><p className="text-xs uppercase tracking-widest text-primary">Collector’s guide</p><h3 className="font-heading text-3xl mt-3">Find your medium.</h3><p className="mt-4 text-muted-foreground leading-relaxed">Physical works and digital editions have different ownership and delivery terms. Explore the work without a sales commitment.</p><Link href="/events" className="inline-block mt-6 underline text-primary">Browse venue programming</Link></article>
   </div>
 }

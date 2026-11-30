@@ -136,7 +136,7 @@ test('persistence warning is displayed alongside the delivered answer without re
     memory_saved: false, warning: 'This turn could not be saved.' })
   await send; await h.flush()
   assert.match(h.text(), /Delivered/)
-  assert.match(h.text(), /could not be saved/)
+  assert.match(h.text(), /may not be saved in your conversation history/)
   assert.equal(h.requests.length, 1)
 })
 test('origin 403 preserves conversation; only a conversation-specific 403 clears it', async () => {
@@ -146,7 +146,8 @@ test('origin 403 preserves conversation; only a conversation-specific 403 clears
   const blocked = h.send()
   h.respond(403, { code: 'origin_not_allowed', error: 'This chat origin is not allowed.' })
   await blocked; await h.flush()
-  assert.match(h.text(), /origin is not allowed/)
+  assert.match(h.text(), /didn’t go through/)
+  assert.doesNotMatch(h.text(), /origin is not allowed/)
   assert.ok(!h.text().includes('That conversation has ended'))
   assert.equal(h.textarea().props.value, 'Continue')
   assert.equal(h.items.get(`cafe-sativa:conv-id:guest:${ID}:laviche`), CONVERSATION)
@@ -175,4 +176,29 @@ test('room hosts have separate buttons, prompts and guest request identities', a
     h.respond(200,{message:'A room-specific answer',conversation_id:CONVERSATION})
     await result; await h.flush()
   }
+})
+
+test('guest sees no signup pitch until running low and sees exact guest quota thereafter', async () => {
+  const h = client()
+  await h.flush()
+  assert.doesNotMatch(h.text(), /personalized continuity|guest messages left|50 messages a day/)
+  for (const remaining of [3, 2, 1, 0]) {
+    h.type('A guest question')
+    const sent = h.send()
+    h.respond(200, {message:'Synthetic reply', remaining, conversation_id:CONVERSATION})
+    await sent; await h.flush()
+    if (remaining === 3) assert.doesNotMatch(h.text(), /50 messages a day/)
+    if (remaining === 2) assert.match(h.text(), /2 guest messages left/)
+    if (remaining === 1) assert.match(h.text(), /1 guest message left/)
+    if (remaining === 0) assert.match(h.text(), /used your guest messages/)
+  }
+  h.type('One over the limit')
+  const sent=h.send()
+  h.respond(429,{rate_limited:true,error:'internal quota detail'})
+  await sent; await h.flush()
+  assert.match(h.text(), /reached the guest message limit/)
+  assert.doesNotMatch(h.text(), /internal quota detail/)
+  h.changeUser(ID)
+  await h.flush()
+  assert.doesNotMatch(h.text(), /guest messages|50 messages a day/)
 })

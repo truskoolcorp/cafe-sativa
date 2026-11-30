@@ -40,6 +40,7 @@ function accessLabel(access: EventRow['access'], price: number): string {
 
 export async function EventCard({ event, vipGated }: Props) {
   const date = formatEventDate(event.starts_at)
+  const description = event.slug === 'ahnika-already-gone' ? 'An intimate acoustic premiere at Café Sativa.' : event.description
   const eventImage = event.hero_image_url || stageEventCovers.get(event.slug)
   const image = eventImage || (event.category && (await approvedVenueCovers())[event.category])
 
@@ -123,9 +124,9 @@ export async function EventCard({ event, vipGated }: Props) {
           </p>
         )}
 
-        {event.description && (
+        {description && (
           <p className="text-sm text-muted-foreground font-body line-clamp-2">
-            {event.description}
+            {description}
           </p>
         )}
 

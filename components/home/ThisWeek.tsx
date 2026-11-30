@@ -59,10 +59,10 @@ export function ThisWeek({ events }: { events: EventRow[] }) {
         <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-6 mb-12">
           <div className="max-w-2xl">
             <p className="text-xs tracking-widest uppercase text-primary font-body font-semibold mb-3">
-              This Week
+              Coming up
             </p>
             <h2 className="font-heading text-4xl md:text-5xl font-bold text-foreground leading-tight">
-              What&rsquo;s happening now.
+              What&rsquo;s next.
             </h2>
           </div>
           <Button variant="outline" asChild>

@@ -276,13 +276,13 @@ function MembershipInner() {
       }
 
       if (!res.ok) {
-        setError(data?.error || 'Checkout failed.')
+        setError(res.status === 409 ? 'Check your account before starting another membership.' : 'Checkout couldn’t open. Please try again.')
         setLoadingTier(null)
         return
       }
 
       if (!data?.url) {
-        setError('Stripe did not return a checkout link.')
+        setError('Checkout couldn’t open. Please try again.')
         setLoadingTier(null)
         return
       }

@@ -24,5 +24,6 @@ export async function generateMetadata() {
 export default async function HitEmReleasePartyPage() {
   const event = await loadHitEmPremiere()
   if (!event) notFound()
-  return <HitEmPremiere event={event} />
+  const archived = event.state === 'ready' && event.status === 'scheduled' && Date.parse(event.startsAt) < Date.now()
+  return <HitEmPremiere event={event} archived={archived} />
 }

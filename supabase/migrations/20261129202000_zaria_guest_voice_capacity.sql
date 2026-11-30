@@ -32,6 +32,41 @@ revoke all on public.zaria_guest_voice_turns from public, anon, authenticated;
 grant select, insert, update, delete on public.zaria_guest_voice_turns to service_role;
 create index zaria_guest_voice_turns_recent on public.zaria_guest_voice_turns(created_at);
 
+-- Store only a private ephemeral owner and time; never store text in this quota ledger.
+-- Reservations survive failed inference and conversation deletion.
+create table public.zaria_guest_text_reservations (
+  id uuid primary key default gen_random_uuid(),
+  guest_session_id uuid not null,
+  created_at timestamptz not null default now()
+);
+alter table public.zaria_guest_text_reservations enable row level security;
+revoke all on public.zaria_guest_text_reservations from public, anon, authenticated;
+grant select, insert, delete on public.zaria_guest_text_reservations to service_role;
+create index zaria_guest_text_recent on public.zaria_guest_text_reservations(created_at);
+create index zaria_guest_text_session on public.zaria_guest_text_reservations(guest_session_id,created_at);
+
+-- Same transaction lock as voice, with a shared rolling daily ceiling.
+-- This is a conservative draft guard, not proof of provider entitlement.
+create function public.reserve_zaria_guest_text_turn(p_session uuid,p_conversation uuid)
+returns text language plpgsql security invoker set search_path='' as $
+declare instant timestamptz;
+begin
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('zaria-guest-voice-global-v1',0));
+ instant := clock_timestamp();
+ if p_session is null or p_conversation is null or not exists(
+ select 1 from public.host_conversations where id=p_conversation and user_id is null
+ and session_id::text=p_session::text and host_agent='zaria' and ended_at is null)
+ then return 'forbidden'; end if;
+ if (select count(*) from public.zaria_guest_text_reservations where guest_session_id=p_session and created_at>instant-interval '1 hour')>=10
+ or ((select count(*) from public.zaria_guest_text_reservations where created_at>instant-interval '24 hours')
+ + (select count(*) from public.zaria_guest_voice_turns where created_at>instant-interval '24 hours'))>=24
+ then return 'limited'; end if;
+ insert into public.zaria_guest_text_reservations(guest_session_id,created_at) values(p_session,instant);
+ return 'reserved';
+end $;
+revoke all on function public.reserve_zaria_guest_text_turn(uuid,uuid) from public, anon, authenticated;
+grant execute on function public.reserve_zaria_guest_text_turn(uuid,uuid) to service_role;
+
 -- Proposed conservative ceiling; not a provider billing entitlement.
 -- Keep expired reservations for at least 24h for the rolling quota.
 create function public.reserve_zaria_guest_voice_room(p_nonce uuid,p_session uuid,p_conversation uuid,p_expires timestamptz)
@@ -74,7 +109,8 @@ begin
   return jsonb_build_object('status','replay','speech',prior.speech);
  end if;
  if (select count(*) from public.zaria_guest_voice_turns where nonce=p_nonce)>=4
- or (select count(*) from public.zaria_guest_voice_turns where created_at>instant-interval '24 hours')>=24 then
+ or ((select count(*) from public.zaria_guest_voice_turns where created_at>instant-interval '24 hours')
+ + (select count(*) from public.zaria_guest_text_reservations where created_at>instant-interval '24 hours'))>=24 then
  return jsonb_build_object('status','limited'); end if;
  insert into public.zaria_guest_voice_turns(nonce,event_id,utterance,created_at) values(p_nonce,p_event,p_utterance,instant);
  return jsonb_build_object('status','reserved');

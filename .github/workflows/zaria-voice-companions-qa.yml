@@ -44,7 +44,7 @@ jobs:
           sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d zaria_fixture <<'SQL'
           create role anon nologin;
           create role authenticated nologin;
-          create role service_role nologin;
+          create role service_role nologin bypassrls;
           create table public.events(id uuid primary key, status text not null);
           create table public.host_conversations(
             id uuid primary key, user_id uuid, session_id text,

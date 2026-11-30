@@ -187,7 +187,7 @@ test('session endpoint signs Zaria admission only with the isolated key and choo
  }
  class Config{constructor(v){Object.assign(this,v)}}
  const session=compile('app/api/concierge/livekit/session/route.ts',{
-  '@/lib/gallery/zaria':policy,'@/lib/gallery/zaria-voice-v1':bridge,'@/lib/gallery/zaria-answer':{zariaGrounding:async()=>({links:[]})},
+  '@/lib/gallery/zaria':policy,'@/lib/gallery/zaria-voice-v1':bridge,'@/lib/gallery/zaria-guest-identity':{guestVoiceGrantSecret:()=>null},'@/lib/gallery/zaria-answer':{zariaGrounding:async()=>({links:[]})},
   'livekit-server-sdk':{AccessToken:Token,RoomConfiguration:Config,RoomAgentDispatch:Config,TrackSource:{MICROPHONE:1}},
   '@/lib/supabase/server':{createClient:()=>({auth:{getUser:async()=>({data:{user}})}})},
   '@/lib/supabase/admin':{createAdminClient:()=>({from:()=>({select(){return this},eq(){return this},async maybeSingle(){return{data:{user_id:grant.userId,session_id:null,host_agent:selectedHost,ended_at:null}}}})})},
@@ -383,4 +383,45 @@ test('guest room bearer requires separate explicit admission switch and never ac
  assert.equal(guestIdentity.guestVoiceGrantSecret({...env,CS_ZARIA_GUEST_ROOM_ADMISSION:'true'}),secret)
  assert.equal(guestIdentity.guestVoiceGrantSecret({...env,CS_ZARIA_GUEST_ROOM_ADMISSION:'true',VERCEL_ENV:'preview'}),null)
  assert.equal(guestIdentity.guestVoiceGrantSecret({...env,CS_ZARIA_GUEST_ROOM_ADMISSION:'true',CS_HOST_EVENT_ACCESS_ENABLED:'false'}),null)
+})
+
+
+test('guest bridge verifies reservation and event access before admitting, and rechecks at turn entry',async()=>{
+ const secret='guest-test-only-secret-not-used-for-bridge'
+ const now=Date.now()
+ const {identity}=guestIdentity.issueGuestIdentity(secret,now)
+ const issued=guestIdentity.issueGuestVoiceGrant(identity,secret,{room:grant.room,participantIdentity:grant.participantIdentity,conversationId:grant.conversationId,nonce:grant.nonce,galleryWork:null},now)
+ const owner=issued.grant.ownerId
+ let roomActive=true,owned=true,eventAllowed=true,gate=true,model=0,rpc=0
+ const handler=compile('lib/gallery/zaria-voice-v1-handler.ts',{
+  '@anthropic-ai/sdk':{default:class{constructor(){model++;throw Error('No provider allowed')}}},
+  '@/lib/supabase/admin':{createAdminClient:()=>({from(table){
+    const checks={}
+    return {select(){return this},eq(k,v){checks[k]=v;return this},is(){return this},gt(){return this},async maybeSingle(){
+      if(table==='host_conversations')return {data:{user_id:null,session_id:owned?owner:'other',host_agent:'zaria',ended_at:null}}
+      assert.equal(table,'zaria_guest_voice_rooms')
+      assert.equal(checks.nonce,grant.nonce);assert.equal(checks.guest_session_id,owner);assert.equal(checks.conversation_id,grant.conversationId)
+      return {data:roomActive?{nonce:grant.nonce}:null}
+    }}
+  },rpc(){rpc++;throw Error('No reservation expected')}})},
+  '@/lib/concierge/conversation-access':compile('lib/concierge/conversation-access.ts'),
+  '@/lib/content/concierge-canon':{canonicalConciergeHost:async()=>({voiceId:policy.ZARIA_VOICE.id})},
+  '@/lib/concierge/history':{},'@/lib/concierge/personas':{},'@/lib/concierge/response-engine':{},
+  '@/lib/events/stage-host-availability':{stageHostIsPerforming:()=>false},
+  '@/lib/events/host-interaction-authority':{hostEventPolicyEnabled:()=>true,resolveHostInteraction:async(host,signedIn)=>{assert.equal(host,'zaria');assert.equal(signedIn,false);return eventAllowed?{allowed:true}:{allowed:false,code:'host_event_sign_in',status:401}}},
+  './zaria-answer':{},'./zaria':policy,'./zaria-guest-identity':{...guestIdentity,guestVoiceGrantSecret:()=>gate?secret:null},
+  './zaria-voice-v1':{...bridge,privateZariaConfig:()=>({environment:'production',secret:'separate-member-grant-signing-secret',scope:'www.cafe-sativa.com',audience:bridge.PRODUCTION_AUDIENCE,members:[]})}
+ })
+ const req=(op='admit')=>new Request('https://www.cafe-sativa.com/api/concierge/zaria/voice-v1/'+op,{method:'POST',headers:{authorization:'Bearer '+issued.token,'content-type':'application/json'},body:JSON.stringify({version:bridge.VERSION,room:grant.room,...(op==='turn'?{event_id:grant.nonce,utterance:'Show me a painting'}:{})})})
+ assert.equal((await handler.zariaBridge(req(),'admit')).status,200)
+ roomActive=false
+ assert.equal((await handler.zariaBridge(req(),'admit')).status,403)
+ roomActive=true;owned=false
+ assert.equal((await handler.zariaBridge(req(),'admit')).status,403)
+ owned=true;eventAllowed=false
+ const denied=await handler.zariaBridge(req('turn'),'turn')
+ assert.equal(denied.status,401);assert.equal((await denied.json()).code,'host_event_sign_in')
+ gate=false
+ assert.equal((await handler.zariaBridge(req(),'admit')).status,401)
+ assert.equal(model,0);assert.equal(rpc,0)
 })

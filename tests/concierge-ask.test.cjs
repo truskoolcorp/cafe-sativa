@@ -3,7 +3,7 @@ const fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript
 const assert = require('node:assert/strict'), { test } = require('node:test')
 const ID = '12345678-1234-1234-1234-123456789abc'
 const CONVERSATION = 'abcdef12-1234-1234-1234-123456789abc'
-function client({ blockedStorage = false } = {}) {
+function client({ blockedStorage = false, host = null } = {}) {
   const hooks = [], effects = [], timers = new Map(), requests = [], items = new Map()
   let index = 0, tree, authListener, timerId = 0
   const jsx = (type, props, key) => ({ type, props: props ?? {}, key })
@@ -36,10 +36,10 @@ function client({ blockedStorage = false } = {}) {
     }),
   }
   function load(file) {
-    const scope = { ...globals, process:{env:{}}, exports: {}, require(name) {
+    const scope = { ...globals, process:{env:host==='zaria'?{NEXT_PUBLIC_CS_ZARIA_GALLERY_CHAT:'true'}:{}}, exports: {}, require(name) {
       if (name === 'react') return react
       if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'Fragment' }
-      if (name === 'next/navigation') return { useSearchParams: () => ({ get: () => null }) }
+      if (name === 'next/navigation') return { useSearchParams: () => ({ get: key => key==='host'?host:null }) }
       if (name === 'next/link' || name === 'next/image') return { __esModule: true, default: name }
       if (name === 'lucide-react') return new Proxy({}, { get: (_, key) => String(key) })
       if (name.endsWith('/supabase/client')) return { createClient: () => ({ auth: {
@@ -77,6 +77,7 @@ function client({ blockedStorage = false } = {}) {
     flush, requests, items,
     textarea: () => all(tree).find(node => node?.type === 'textarea'),
     text: () => all(tree).filter(node => typeof node === 'string').join(' '),
+    eventLinks: () => all(tree).filter(node=>node?.type==='nav'&&node.props['aria-label']==='Gallery event options').flatMap(node=>all(node).filter(child=>child?.props?.href).map(child=>child.props.href)),
     type(text) { all(tree).find(node => node?.type === 'textarea').props.onChange({ target: { value: text } }); render() },
     send() { return all(tree).find(node => node?.type === 'Button' && node.props.size === 'lg').props.onClick() },
     switchHost(host) { all(tree).find(node => node?.type === 'button' && node.key === host).props.onClick() },
@@ -158,4 +159,14 @@ test('origin 403 preserves conversation; only a conversation-specific 403 clears
   const fresh = h.send()
   assert.equal(JSON.parse(h.requests.at(-1).init.body).conversation_id, null)
   h.respond(); await fresh
+})
+
+test('Zaria guest text busy notice offers explicit safe navigation, not a performing-host access promise', async()=>{
+  const h=client({host:'zaria'}); await h.flush(); h.type('Hello Zaria');
+  const busy=h.send(); h.respond(404,{}); await new Promise(resolve=>setImmediate(resolve));
+  h.respond(409,{code:'host_event_sign_in',offerSignIn:true,error:'Busy with a live event'}); await busy; await h.flush();
+  assert.deepEqual(h.eventLinks(),['/auth/signin?redirect=%2Fgallery','/gallery']);
+  const performing=h.send(); h.respond(404,{}); await new Promise(resolve=>setImmediate(resolve));
+  h.respond(409,{code:'host_performing',offerSignIn:false,error:'Performing right now'}); await performing; await h.flush();
+  assert.deepEqual(h.eventLinks(),[]);
 })

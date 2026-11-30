@@ -1,6 +1,7 @@
 import {zariaGrounding,loadZariaVoiceHistory,mergeZariaVoiceHistory} from '@/lib/gallery/zaria-answer'
 import {zariaChatEnabled} from '@/lib/gallery/zaria'
-import {privateZariaMember} from '@/lib/gallery/zaria-voice-v1'
+import {privateZariaMember,zariaVoiceHistoryMember} from '@/lib/gallery/zaria-voice-v1'
+import {guestIdentitySecret,resolveGuestConversationOwner} from '@/lib/gallery/zaria-guest-identity'
 import { canonicalConciergeHost } from '@/lib/content/concierge-canon'
 import { getSiteContent } from '@/lib/content/site'
 import { getUpcomingEvents, type EventRow } from '@/lib/events'
@@ -19,6 +20,7 @@ import { conversationMatchesRequester } from '@/lib/concierge/conversation-acces
 import { conciergeEventFacts, verifiedPremiereAnswer } from '@/lib/concierge/programming'
 import { jsonWithCors, preflight } from '@/lib/cors'
 import { generateConciergeResponse } from '@/lib/concierge/response-engine'
+import { hostEventPolicyEnabled, resolveHostInteraction } from '@/lib/events/host-interaction-authority'
 import { stageHostIsPerforming, STAGE_HOST_ON_STAGE } from '@/lib/events/stage-host-availability'
 
 /**
@@ -108,7 +110,7 @@ async function handlePost(req: Request) {
   const userId = userData?.user?.id ?? null
   const privateZariaQa=body.host==='zaria'?privateZariaMember(req.url,userId):null
 
-  const sessionId = body.session_id
+  let sessionId = body.session_id
   if (!conciergeRequesterMatches(req, userId, sessionId)) {
     return jsonWithCors({ error: 'The signed-in identity changed. Return to the original account or session.', code: 'requester_changed' }, { status: 409, request: req, noStore: true })
   }
@@ -117,6 +119,30 @@ async function handlePost(req: Request) {
       { error: 'Send a session_id for anonymous chats.', code: 'missing_session' },
       { status: 400, request: req }
     )
+  }
+
+  // Pilot on Zaria only. Preserve other hosts' existing gates until their
+  // rollout is reconciled, including the Dec 1 premiere.
+  const eventDenial = async () => {
+    if (host.id !== 'zaria' || !hostEventPolicyEnabled()) return null
+    const decision = await resolveHostInteraction(host.id, Boolean(userData?.user && !userData.user.is_anonymous))
+    return decision.allowed ? null : jsonWithCors(
+      { error: decision.message, code: decision.code, offerSignIn: decision.offerSignIn },
+      { status: decision.status, request: req, noStore: true })
+  }
+  const initialEventDenial = await eventDenial()
+  if (initialEventDenial) return initialEventDenial
+
+  // Only the explicit guest pilot replaces legacy browser-supplied ownership.
+  // Never use the public bootstrap identifier as the database session owner.
+  // Existing production text behavior remains unchanged while the flag is off.
+  const guestPilot = host.id === 'zaria' && !userId && process.env.CS_ZARIA_GUEST_VOICE_ENABLED === 'true'
+  const guestSecret = guestPilot ? guestIdentitySecret() : null
+  if (guestPilot) {
+    if (!guestSecret) return jsonWithCors({error:'Guest chat is temporarily unavailable.',code:'guest_identity_unavailable'},{status:503,request:req,noStore:true})
+    const owner = resolveGuestConversationOwner(req,body.session_id,guestSecret)
+    if (!owner) return jsonWithCors({error:'Your guest session has expired or changed. Start a new conversation to continue.',code:'guest_session_changed'},{status:409,request:req,noStore:true})
+    sessionId = owner
   }
 
   // Resolve tier
@@ -245,11 +271,23 @@ async function handlePost(req: Request) {
 
   if (historyError) return jsonWithCors({ error: 'Conversation history is temporarily unavailable.' }, { status: 503, request: req })
   let currentMessages = chronologicalMessages(currentConvMessages ?? [])
-  // Only admitted signed-in Zaria users use the mode-specific ledger.
-  if (privateZariaQa && userId) {
-    const voice = await loadZariaVoiceHistory(admin, privateZariaQa.environment, userId, conversationId!)
+  // Public authenticated Zaria voice users also need text continuation.
+  // Keep the private QA rate-limit exemption separate from history admission.
+  const voiceHistoryMember = host.id === 'zaria' && userId && !userData?.user?.is_anonymous
+    ? zariaVoiceHistoryMember(req.url,userId) : null
+  if (voiceHistoryMember && userId) {
+    const voice = await loadZariaVoiceHistory(admin, voiceHistoryMember.environment, userId, conversationId!)
     if (voice.error) return jsonWithCors({error:'Conversation history is temporarily unavailable.'},{status:503,request:req,noStore:true})
     currentMessages = mergeZariaVoiceHistory(currentMessages, voice.data ?? [])
+  } else if (guestPilot && sessionId && process.env.CS_ZARIA_GUEST_ROOM_ADMISSION === 'true') {
+    // Only the verified private guest owner can read completed voice turns.
+    const voice=await admin.from('zaria_guest_voice_turns')
+      .select('utterance,speech,created_at,zaria_guest_voice_rooms!inner(guest_session_id,conversation_id)')
+      .eq('zaria_guest_voice_rooms.guest_session_id',sessionId)
+      .eq('zaria_guest_voice_rooms.conversation_id',conversationId!)
+      .not('speech','is',null).order('created_at',{ascending:false}).order('event_id',{ascending:false}).limit(7)
+    if(voice.error)return jsonWithCors({error:'Conversation history is temporarily unavailable.'},{status:503,request:req,noStore:true})
+    currentMessages=mergeZariaVoiceHistory(currentMessages,voice.data??[])
   }
 
   // Build the Messages API request
@@ -274,10 +312,30 @@ async function handlePost(req: Request) {
   // They still pass ownership/rate checks and persist like any other turn.
   let replyText = gallery ? null : verifiedPremiereAnswer(body.message, verifiedEvents)
   if (stageHostIsPerforming(host.id)) return performing()
+  if (guestPilot && (!guestSecret || resolveGuestConversationOwner(req,body.session_id,guestSecret) !== sessionId))
+    return jsonWithCors({error:'Your guest session has expired. Start a new conversation to continue.',code:'guest_session_changed'},{status:409,request:req,noStore:true})
+  const scopedEventDenial2 = await eventDenial()
+  if (scopedEventDenial2) return scopedEventDenial2
   if (replyText === null) {
     if (!anthropicKey) {
       console.error('[concierge] Missing ANTHROPIC_API_KEY')
       return jsonWithCors({ error: 'Concierge is offline.', code: 'not_configured' }, { status: 503, request: req })
+    }
+    if (guestPilot) {
+      // Atomic shared guest inference budget; failed requests consume their
+      // reservation, so retries and cookie rotation cannot multiply usage.
+      if (!hostEventPolicyEnabled() || !guestSecret || !sessionId ||
+          resolveGuestConversationOwner(req,body.session_id,guestSecret) !== sessionId)
+        return jsonWithCors({error:'Guest chat is temporarily unavailable.',code:'guest_identity_unavailable'},{status:503,request:req,noStore:true})
+      const reservation = await admin.rpc('reserve_zaria_guest_text_turn',{p_session:sessionId,p_conversation:conversationId})
+      if (reservation.error || reservation.data !== 'reserved') {
+        const limited= !reservation.error && reservation.data === 'limited'
+        return jsonWithCors({error:limited?'Guest chat has reached its current capacity. Please try again later.':'Guest chat is temporarily unavailable.',code:limited?'usage_limited':'usage_unavailable',rate_limited:limited},{status:limited?429:503,request:req,noStore:true})
+      }
+      const afterReservation = await eventDenial()
+      if (afterReservation) return afterReservation
+      if (resolveGuestConversationOwner(req,body.session_id,guestSecret) !== sessionId)
+        return jsonWithCors({error:'Your guest session has expired.',code:'guest_session_changed'},{status:409,request:req,noStore:true})
     }
     const anthropic = new Anthropic({ apiKey: anthropicKey,timeout:25000,maxRetries:0 })
     // Call the model only for general conversation.
@@ -346,6 +404,10 @@ async function handlePost(req: Request) {
 
   // Do not deliver an answer generated across the scheduled start.
   if (stageHostIsPerforming(host.id)) return performing()
+  if (guestPilot && (!guestSecret || resolveGuestConversationOwner(req,body.session_id,guestSecret) !== sessionId))
+    return jsonWithCors({error:'Your guest session has expired. Start a new conversation to continue.',code:'guest_session_changed'},{status:409,request:req,noStore:true})
+  const scopedEventDenial3 = await eventDenial()
+  if (scopedEventDenial3) return scopedEventDenial3
 
   // Persist both messages. We do this AFTER the model call succeeds
   // so a failed call doesn't leave a dangling user message with no
@@ -370,6 +432,10 @@ async function handlePost(req: Request) {
   }
 
   if (stageHostIsPerforming(host.id)) return performing()
+  if (guestPilot && (!guestSecret || resolveGuestConversationOwner(req,body.session_id,guestSecret) !== sessionId))
+    return jsonWithCors({error:'Your guest session has expired. Start a new conversation to continue.',code:'guest_session_changed'},{status:409,request:req,noStore:true})
+  const scopedEventDenial4 = await eventDenial()
+  if (scopedEventDenial4) return scopedEventDenial4
   return jsonWithCors(
     {
       message: replyText,

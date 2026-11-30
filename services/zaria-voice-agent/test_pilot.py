@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 from contextlib import aclosing, asynccontextmanager
 
-from core import Settings, parse_job, Bridge, MODEL, PROTOCOL, VOICE, Unavailable
+from core import Settings, parse_job, Bridge, MODEL, PROTOCOL, VOICE, AdmissionUnavailable, TurnUnavailable, Unavailable
 from dialogue import URL, pcm_frames
 from turns import Turns
 
@@ -237,6 +237,103 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(played, ["new"])
         self.assertEqual([links for _, links in sent if links], [[{"path": "/gallery/new", "label": "new"}]])
         self.assertGreater(next(seq for seq, links in sent if links), 2)
+
+    async def test_answer_and_playout_have_independent_budgets(self):
+        completed, closed = [], []
+
+        class SlowAnswer:
+            async def answer(self, question, event_id):
+                await asyncio.sleep(.08)
+                return question
+
+        async def play(reply):
+            await asyncio.sleep(.08)
+            completed.append(reply)
+
+        turns = Turns(SlowAnswer(), play, lambda: None, lambda: closed.append(True))
+        with patch("turns.PLAYBACK_TIMEOUT_SEC", .12):
+            turns.replace("long first reply")
+            await turns.active
+            turns.replace("next reply")
+            await turns.active
+        self.assertEqual(completed, ["long first reply", "next reply"])
+        self.assertFalse(closed)
+        await turns.close()
+
+    async def test_transient_answer_playback_timeout_and_provider_failure_keep_call_open(self):
+        attempts, completed, interrupted, closed = [], [], [], []
+
+        class BridgeWithTimeout:
+            async def answer(self, question, event_id):
+                attempts.append((question, event_id))
+                if question == "slow answer":
+                    raise TurnUnavailable("private test detail")
+                return question
+
+        async def play(reply):
+            if reply == "slow playback":
+                await asyncio.Future()
+            elif reply == "provider error":
+                raise Unavailable("private test detail")
+            else:
+                completed.append(reply)
+
+        turns = Turns(BridgeWithTimeout(), play, lambda: interrupted.append(True),
+                      lambda: closed.append(True))
+        questions = ["slow answer", "slow playback", "provider error", "working reply"]
+        with patch("turns.PLAYBACK_TIMEOUT_SEC", .01), self.assertLogs("turns") as logs:
+            for question in questions:
+                turns.replace(question)
+                await turns.active
+        self.assertEqual([question for question, _ in attempts], questions)
+        self.assertEqual(len({event_id for _, event_id in attempts}), 4)
+        self.assertEqual(completed, ["working reply"])
+        self.assertEqual(len(interrupted), 2)
+        self.assertFalse(closed)
+        self.assertFalse(turns.closed)
+        self.assertNotIn("private test detail", " ".join(logs.output))
+        await turns.close()
+
+    async def test_pre_playout_admission_failure_closes_room(self):
+        attempted, interrupted, closed = [], [], []
+
+        class BridgeWithReply:
+            async def answer(self, question, event_id):
+                attempted.append(question)
+                return question
+
+        async def play(reply):
+            raise AdmissionUnavailable("private admission detail")
+
+        turns = Turns(BridgeWithReply(), play, lambda: interrupted.append(True),
+                      lambda: closed.append(True))
+        with self.assertLogs("turns") as logs:
+            turns.replace("first question")
+            await turns.active
+        turns.replace("must not be admitted")
+        self.assertEqual(attempted, ["first question"])
+        self.assertEqual(interrupted, [True])
+        self.assertEqual(closed, [True])
+        self.assertTrue(turns.closed)
+        self.assertNotIn("private admission detail", " ".join(logs.output))
+        await turns.close()
+
+    async def test_only_turn_gateway_errors_are_recoverable(self):
+        http = FakeHTTP()
+        bridge = Bridge(http, "https://test-gallery.example", "test-bearer", "room-1", "")
+        for status in (502, 503, 504):
+            http.status = status
+            with self.assertRaises(TurnUnavailable):
+                await bridge.answer("Where?", "event-test")
+            with self.assertRaises(Unavailable) as caught:
+                await bridge.admit()
+            self.assertNotIsInstance(caught.exception, TurnUnavailable)
+        for status in (401, 403, 409, 429):
+            http.status = status
+            with self.assertRaises(Unavailable) as caught:
+                await bridge.answer("Where?", "event-test")
+            self.assertNotIsInstance(caught.exception, TurnUnavailable)
+        self.assertEqual(len(http.calls), 10)
 
 if __name__ == "__main__":
     unittest.main()

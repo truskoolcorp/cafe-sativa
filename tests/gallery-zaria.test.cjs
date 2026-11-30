@@ -115,6 +115,21 @@ test('production voice opens only for the exact production host, database and ap
  assert.equal(selected?.audience,bridge.PRODUCTION_AUDIENCE)
  assert.ok(bridge.privateZariaMember(url,production.CS_ZARIA_PRODUCTION_USER_IDS,production))
  assert.equal(bridge.privateZariaMember(url,'30000000-0000-0000-0000-000000000000',production),null)
+ const visitor='30000000-0000-0000-0000-000000000000'
+ assert.equal(bridge.zariaMemberAllowed(selected,visitor),false)
+ const expansion={...production,CS_ZARIA_AUTHENTICATED_PUBLIC_VOICE:'true',CS_HOST_EVENT_ACCESS_ENABLED:'true'}
+ assert.equal(bridge.zariaMemberAllowed(bridge.privateZariaConfig(url,expansion),visitor),true)
+ assert.equal(bridge.zariaVoiceHistoryMember(url,visitor,production),null)
+ assert.equal(bridge.zariaVoiceHistoryMember(url,visitor,expansion)?.environment,'production')
+ assert.equal(bridge.privateZariaMember(url,visitor,expansion),null) // no QA quota exemption
+ assert.equal(bridge.zariaVoiceHistoryMember(url,null,expansion),null)
+ assert.equal(bridge.zariaVoiceHistoryMember(url,visitor,{...expansion,CS_HOST_EVENT_ACCESS_ENABLED:'false'}),null)
+ assert.equal(bridge.zariaVoiceHistoryMember(origin,visitor,{...cfg,CS_ZARIA_AUTHENTICATED_PUBLIC_VOICE:'true',CS_HOST_EVENT_ACCESS_ENABLED:'true'}),null)
+ assert.equal(bridge.zariaVoiceHistoryMember(origin,cfg.CS_ZARIA_PREVIEW_QA_USER_IDS,cfg)?.environment,'preview')
+ assert.equal(bridge.zariaMemberAllowed(bridge.privateZariaConfig(url,expansion),null),false)
+ assert.equal(bridge.zariaMemberAllowed(bridge.privateZariaConfig(url,expansion),'not-a-uuid'),false)
+ assert.equal(bridge.zariaMemberAllowed(bridge.privateZariaConfig(url,{...expansion,CS_HOST_EVENT_ACCESS_ENABLED:'false'}),visitor),false)
+ assert.equal(bridge.zariaMemberAllowed(bridge.privateZariaConfig(origin,{...cfg,CS_ZARIA_AUTHENTICATED_PUBLIC_VOICE:'true',CS_HOST_EVENT_ACCESS_ENABLED:'true'}),visitor),false)
  for(const broken of [{VERCEL_ENV:'preview'},{CS_ZARIA_PRODUCTION_EXPECTED_HOST:'cafe-sativa.com'},
   {CS_ZARIA_PRODUCTION_USER_IDS:''},{NEXT_PUBLIC_SUPABASE_URL:'https://isolated.supabase.co'},
   {CS_ZARIA_PRODUCTION_LIVEKIT_URL:'wss://shared-hosts.livekit.cloud'}])
@@ -142,7 +157,8 @@ test('admit HTTP checks ownership and room with no model or database turn mutati
   '@/lib/content/concierge-canon':{canonicalConciergeHost:async()=>({voiceId:policy.ZARIA_VOICE.id})},
   '@/lib/concierge/history':{},'@/lib/concierge/personas':{},'@/lib/concierge/response-engine':{},
   '@/lib/events/stage-host-availability':{stageHostIsPerforming:()=>false},
-  './zaria-answer':{},'./zaria':policy,'./zaria-voice-v1':{...bridge,privateZariaConfig:url=>availability?bridge.privateZariaConfig(url,cfg):null},
+  '@/lib/events/host-interaction-authority':{hostEventPolicyEnabled:()=>false,resolveHostInteraction:async()=>{throw Error('Event registry must be opt-in')}},
+  './zaria-answer':{},'./zaria':policy,'./zaria-guest-identity':{guestVoiceGrantSecret:()=>null},'./zaria-voice-v1':{...bridge,privateZariaConfig:url=>availability?bridge.privateZariaConfig(url,cfg):null},
  })
  const token=bridge.signZariaGrant({...grant,iat:now,exp:now+180000},cfg.CS_ZARIA_PREVIEW_BRIDGE_SECRET)
  const req=(body={},headers={})=>new Request(origin+'/api/concierge/zaria/voice-v1/admit',{method:'POST',
@@ -186,7 +202,7 @@ test('session endpoint signs Zaria admission only with the isolated key and choo
  }
  class Config{constructor(v){Object.assign(this,v)}}
  const session=compile('app/api/concierge/livekit/session/route.ts',{
-  '@/lib/gallery/zaria':policy,'@/lib/gallery/zaria-voice-v1':bridge,'@/lib/gallery/zaria-answer':{zariaGrounding:async()=>({links:[]})},
+  '@/lib/gallery/zaria':policy,'@/lib/gallery/zaria-voice-v1':bridge,'@/lib/gallery/zaria-guest-identity':{guestVoiceGrantSecret:()=>null},'@/lib/gallery/zaria-answer':{zariaGrounding:async()=>({links:[]})},
   'livekit-server-sdk':{AccessToken:Token,RoomConfiguration:Config,RoomAgentDispatch:Config,TrackSource:{MICROPHONE:1}},
   '@/lib/supabase/server':{createClient:()=>({auth:{getUser:async()=>({data:{user}})}})},
   '@/lib/supabase/admin':{createAdminClient:()=>({from:()=>({select(){return this},eq(){return this},async maybeSingle(){return{data:{user_id:grant.userId,session_id:null,host_agent:selectedHost,ended_at:null}}}})})},
@@ -194,6 +210,7 @@ test('session endpoint signs Zaria admission only with the isolated key and choo
   '@/lib/concierge/conversation-access':compile('lib/concierge/conversation-access.ts'),
   '@/lib/concierge/livekit-session':grants,
   '@/lib/events/stage-host-availability':{stageHostIsPerforming:()=>false},
+  '@/lib/events/host-interaction-authority':{hostEventPolicyEnabled:()=>false,resolveHostInteraction:async()=>{throw Error('Event registry must be opt-in')}},
  })
  const makeRequest=()=>new Request(origin+'/api/concierge/livekit/session',{method:'POST',
   headers:{origin,'content-type':'application/json'},body:JSON.stringify({host:selectedHost,conversation_id:grant.conversationId})})
@@ -250,6 +267,177 @@ test('Zaria merges text and voice history without pending reservations or revers
  ])
  assert.deepEqual(result.map(m=>m.content),['first voice question','first voice answer','text question','text answer','new voice question','new voice answer'])
  assert.deepEqual(result.map(m=>m.role),['user','assistant','user','assistant','user','assistant'])
- assert.match(fs.readFileSync('lib/gallery/zaria-voice-v1-handler.ts','utf8'),/loadZariaVoiceHistory\(db,config.environment,grant.userId,grant.conversationId\)/)
- assert.match(fs.readFileSync('app/api/concierge/route.ts','utf8'),/loadZariaVoiceHistory\(admin, privateZariaQa.environment, userId, conversationId!\)/)
+ assert.match(fs.readFileSync('lib/gallery/zaria-voice-v1-handler.ts','utf8'),/loadZariaVoiceHistory\(db,config.environment,member!\.userId,grant.conversationId\)/)
+ assert.match(fs.readFileSync('app/api/concierge/route.ts','utf8'),/loadZariaVoiceHistory\(admin, voiceHistoryMember.environment, userId, conversationId!\)/)
+ assert.match(fs.readFileSync('app/api/concierge/route.ts','utf8'),/!userData\?\.user\?\.is_anonymous\s*\? zariaVoiceHistoryMember\(req.url,userId\) : null/)
+})
+
+
+const guestIdentity=compile('lib/gallery/zaria-guest-identity.ts',{'./zaria-voice-v1':bridge,'./zaria':policy})
+test('guest identities are separately signed, random, host-scoped and expire',()=>{
+ const secret='guest-test-only-secret-not-used-for-bridge'
+ const first=guestIdentity.issueGuestIdentity(secret,1000)
+ const second=guestIdentity.issueGuestIdentity(secret,1000)
+ assert.notEqual(first.identity.sessionId,second.identity.sessionId)
+ assert.deepEqual(guestIdentity.verifyGuestIdentity(first.token,secret,1000),first.identity)
+ assert.equal(guestIdentity.verifyGuestIdentity(first.token,secret,999),null)
+ assert.equal(guestIdentity.verifyGuestIdentity(first.token,secret,first.identity.exp),null)
+ assert.equal(guestIdentity.verifyGuestIdentity(first.token+'x',secret,1001),null)
+ assert.equal(guestIdentity.verifyGuestIdentity(first.token,'another-secret-that-is-long-enough',1001),null)
+ assert.equal(guestIdentity.verifyGuestIdentity(bridge.signZariaGrant(grant,secret),secret,1001),null)
+ const header=guestIdentity.guestCookieHeader(first.token,guestIdentity.GUEST_TTL_MS)
+ assert.ok(header.startsWith('__Host-cs-zaria-guest='))
+ assert.match(header,/; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=900$/)
+ assert.throws(()=>guestIdentity.guestCookieHeader(first.token,guestIdentity.GUEST_TTL_MS+1))
+})
+test('guest identity remains disabled by default, in previews and without separate event authority',()=>{
+ const key='guest-test-only-secret-not-used-for-bridge'
+ const env={VERCEL_ENV:'production',CS_ZARIA_GUEST_VOICE_ENABLED:'true',CS_HOST_EVENT_ACCESS_ENABLED:'true',CS_ZARIA_GUEST_IDENTITY_SECRET:key}
+ assert.equal(guestIdentity.guestIdentitySecret(env),key)
+ for(const changes of [{VERCEL_ENV:'preview'},{CS_ZARIA_GUEST_VOICE_ENABLED:'false'},{CS_HOST_EVENT_ACCESS_ENABLED:'false'},{CS_ZARIA_GUEST_IDENTITY_SECRET:'short'},{CS_ZARIA_PRODUCTION_BRIDGE_SECRET:key},{CS_ZARIA_PREVIEW_BRIDGE_SECRET:key},{CS_LIVEKIT_BRIDGE_SECRET:key}])assert.equal(guestIdentity.guestIdentitySecret({...env,...changes}),null)
+ assert.equal(guestIdentity.guestIdentitySecret({}),null)
+})
+
+test('guest bootstrap requires exact same production origin and an unambiguous signed cookie',()=>{
+ const secret='guest-test-only-secret-not-used-for-bridge'
+ const {identity,token}=guestIdentity.issueGuestIdentity(secret,1000)
+ const req=(cookie,origin='https://www.cafe-sativa.com',url='https://www.cafe-sativa.com/api/concierge/zaria/guest')=>new Request(url,{headers:{cookie,origin}})
+ const name=guestIdentity.GUEST_COOKIE
+ assert.equal(guestIdentity.guestRequestOriginAllowed(req(name+'='+token)),true)
+ assert.equal(guestIdentity.guestRequestOriginAllowed(req('', 'https://elsewhere.test')),false)
+ assert.equal(guestIdentity.guestRequestOriginAllowed(req('', 'https://www.cafe-sativa.com','https://other.vercel.app')),false)
+ assert.equal(guestIdentity.guestRequestOriginAllowed(new Request('https://www.cafe-sativa.com')),false)
+ assert.deepEqual(guestIdentity.readGuestIdentity(req('other=1; '+name+'='+token),secret,1001),identity)
+ for(const cookie of ['',name+'=invalid',name+'='+token+'; '+name+'='+token,name+'='+token+'; other='+'x'.repeat(17000)])assert.equal(guestIdentity.readGuestIdentity(req(cookie),secret,1001),null)
+ assert.equal(guestIdentity.readGuestIdentity(req(name+'='+token),secret,identity.exp),null)
+})
+
+test('guest bootstrap remains off without explicit production canary and guest gates; event denial issues no identity',async()=>{
+ let authCalls=0, decisionCalls=0, user=null, authError=null, enabled=false, allowed=true, configured=true
+ const secret='guest-test-only-secret-not-used-for-bridge'
+ const route=compile('app/api/concierge/zaria/guest/route.ts',{
+  '@/lib/supabase/server':{createClient:()=>({auth:{getUser:async()=>{authCalls++;return {data:{user},error:authError}}}})},
+  '@/lib/events/host-interaction-authority':{resolveHostInteraction:async(host,signedIn)=>{decisionCalls++;assert.equal(host,'zaria');assert.equal(signedIn,false);return allowed?{allowed:true}:{allowed:false,status:401,code:'host_event_sign_in',message:'Busy',offerSignIn:true}}},
+  '@/lib/gallery/zaria-guest-identity':{...guestIdentity,guestIdentitySecret:()=>enabled?secret:null},
+  '@/lib/gallery/zaria-voice-v1':{privateZariaConfig:()=>configured?{}:null}
+ })
+ const req=(cookie='',origin='https://www.cafe-sativa.com')=>new Request('https://www.cafe-sativa.com/api/concierge/zaria/guest',{method:'POST',headers:{origin,cookie}})
+ assert.equal((await route.POST(req('', 'https://other.test'))).status,403)
+ assert.equal((await route.POST(req())).status,404)
+ assert.equal(authCalls,0)
+ enabled=true;configured=false
+ assert.equal((await route.POST(req())).status,404)
+ assert.equal(authCalls,0)
+ configured=true;authError={name:'OtherAuthError'}
+ assert.equal((await route.POST(req())).status,503)
+ authError=null;user={id:'member'}
+ assert.equal((await route.POST(req())).status,409)
+ user=null;allowed=false
+ const denied=await route.POST(req())
+ assert.equal(denied.status,401)
+ assert.equal(denied.headers.get('set-cookie'),null)
+ assert.equal((await denied.json()).code,'host_event_sign_in')
+ allowed=true
+ const created=await route.POST(req())
+ assert.equal(created.status,201)
+ const cookie=created.headers.get('set-cookie').split(';')[0]
+ const identity=await created.json()
+ assert.equal(guestIdentity.readGuestIdentity(req(cookie),secret).sessionId,identity.session_id)
+ const resumed=await route.POST(req(cookie))
+ assert.equal(resumed.status,200)
+ assert.equal(resumed.headers.get('set-cookie'),null)
+ assert.deepEqual(await resumed.json(),identity)
+ allowed=false
+ assert.equal((await route.POST(req(cookie))).status,401)
+ assert.equal(decisionCalls,4)
+})
+
+test('guest browser IDs are not database owner IDs and cookie-bound ownership cannot be spoofed',()=>{
+ const secret='guest-test-only-secret-not-used-for-bridge'
+ const a=guestIdentity.issueGuestIdentity(secret,1000)
+ const b=guestIdentity.issueGuestIdentity(secret,1000)
+ const req=(token,origin='https://www.cafe-sativa.com')=>new Request('https://www.cafe-sativa.com/api/concierge',{method:'POST',headers:{origin,cookie:guestIdentity.GUEST_COOKIE+'='+token}})
+ const owner=guestIdentity.guestConversationOwner(a.identity,secret)
+ assert.match(owner,/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+ assert.notEqual(owner,a.identity.sessionId)
+ assert.notEqual(owner,guestIdentity.guestConversationOwner(b.identity,secret))
+ assert.notEqual(owner,guestIdentity.guestConversationOwner(a.identity,'another-secret-that-is-long-enough'))
+ assert.equal(guestIdentity.resolveGuestConversationOwner(req(a.token),a.identity.sessionId,secret,1001),owner)
+ for(const id of [owner,b.identity.sessionId,undefined])assert.equal(guestIdentity.resolveGuestConversationOwner(req(a.token),id,secret,1001),null)
+ assert.equal(guestIdentity.resolveGuestConversationOwner(req(b.token),a.identity.sessionId,secret,1001),null)
+ assert.equal(guestIdentity.resolveGuestConversationOwner(req(a.token,'https://other.test'),a.identity.sessionId,secret,1001),null)
+ assert.equal(guestIdentity.resolveGuestConversationOwner(req(a.token),a.identity.sessionId,secret,a.identity.exp),null)
+})
+
+
+test('guest room bearer is independently scoped, expires with its cookie and cannot authenticate as member',()=>{
+ const secret='guest-test-only-secret-not-used-for-bridge'
+ const a=guestIdentity.issueGuestIdentity(secret,1000)
+ const input={room:grant.room,participantIdentity:grant.participantIdentity,conversationId:grant.conversationId,nonce:grant.nonce,galleryWork:null}
+ const issued=guestIdentity.issueGuestVoiceGrant(a.identity,secret,input,a.identity.exp-2000)
+ const verify=(token=issued.token,now=a.identity.exp-1000,scope='www.cafe-sativa.com',audience=bridge.PRODUCTION_AUDIENCE)=>guestIdentity.verifyGuestVoiceGrant(token,secret,scope,audience,now)
+ assert.equal(issued.grant.exp,a.identity.exp)
+ assert.equal(issued.grant.ownerId,guestIdentity.guestConversationOwner(a.identity,secret))
+ assert.equal('userId' in issued.grant,false)
+ assert.deepEqual(verify(),issued.grant)
+ assert.equal(verify(issued.token,a.identity.exp),null)
+ assert.equal(verify(issued.token,a.identity.exp-2001),null)
+ assert.equal(verify(issued.token+'x'),null)
+ assert.equal(verify(a.token),null)
+ assert.equal(verify(issued.token,a.identity.exp-1000,'preview.vercel.app'),null)
+ assert.equal(verify(issued.token,a.identity.exp-1000,'www.cafe-sativa.com',bridge.PREVIEW_AUDIENCE),null)
+ assert.equal(bridge.verifyZariaGrant(issued.token,secret,'www.cafe-sativa.com',bridge.PRODUCTION_AUDIENCE,a.identity.exp-1000),null)
+ assert.equal(guestIdentity.verifyGuestIdentity(issued.token,secret,a.identity.exp-1000),null)
+ assert.throws(()=>guestIdentity.issueGuestVoiceGrant(a.identity,secret,input,a.identity.exp))
+ assert.throws(()=>guestIdentity.issueGuestVoiceGrant(a.identity,secret,{...input,room:'invalid'},1001))
+ assert.equal(guestIdentity.issueGuestVoiceGrant(a.identity,secret,input,1001).grant.exp,1001+bridge.TTL_MS)
+})
+test('guest room bearer requires separate explicit admission switch and never accepts preview',()=>{
+ const secret='guest-test-only-secret-not-used-for-bridge'
+ const env={VERCEL_ENV:'production',CS_ZARIA_GUEST_VOICE_ENABLED:'true',CS_HOST_EVENT_ACCESS_ENABLED:'true',CS_ZARIA_GUEST_IDENTITY_SECRET:secret}
+ assert.equal(guestIdentity.guestVoiceGrantSecret(env),null)
+ assert.equal(guestIdentity.guestVoiceGrantSecret({...env,CS_ZARIA_GUEST_ROOM_ADMISSION:'true'}),secret)
+ assert.equal(guestIdentity.guestVoiceGrantSecret({...env,CS_ZARIA_GUEST_ROOM_ADMISSION:'true',VERCEL_ENV:'preview'}),null)
+ assert.equal(guestIdentity.guestVoiceGrantSecret({...env,CS_ZARIA_GUEST_ROOM_ADMISSION:'true',CS_HOST_EVENT_ACCESS_ENABLED:'false'}),null)
+})
+
+
+test('guest bridge verifies reservation and event access before admitting, and rechecks at turn entry',async()=>{
+ const secret='guest-test-only-secret-not-used-for-bridge'
+ const now=Date.now()
+ const {identity}=guestIdentity.issueGuestIdentity(secret,now)
+ const issued=guestIdentity.issueGuestVoiceGrant(identity,secret,{room:grant.room,participantIdentity:grant.participantIdentity,conversationId:grant.conversationId,nonce:grant.nonce,galleryWork:null},now)
+ const owner=issued.grant.ownerId
+ let roomActive=true,owned=true,eventAllowed=true,gate=true,model=0,rpc=0
+ const handler=compile('lib/gallery/zaria-voice-v1-handler.ts',{
+  '@anthropic-ai/sdk':{default:class{constructor(){model++;throw Error('No provider allowed')}}},
+  '@/lib/supabase/admin':{createAdminClient:()=>({from(table){
+    const checks={}
+    return {select(){return this},eq(k,v){checks[k]=v;return this},is(){return this},gt(){return this},async maybeSingle(){
+      if(table==='host_conversations')return {data:{user_id:null,session_id:owned?owner:'other',host_agent:'zaria',ended_at:null}}
+      assert.equal(table,'zaria_guest_voice_rooms')
+      assert.equal(checks.nonce,grant.nonce);assert.equal(checks.guest_session_id,owner);assert.equal(checks.conversation_id,grant.conversationId)
+      return {data:roomActive?{nonce:grant.nonce}:null}
+    }}
+  },rpc(){rpc++;throw Error('No reservation expected')}})},
+  '@/lib/concierge/conversation-access':compile('lib/concierge/conversation-access.ts'),
+  '@/lib/content/concierge-canon':{canonicalConciergeHost:async()=>({voiceId:policy.ZARIA_VOICE.id})},
+  '@/lib/concierge/history':{},'@/lib/concierge/personas':{},'@/lib/concierge/response-engine':{},
+  '@/lib/events/stage-host-availability':{stageHostIsPerforming:()=>false},
+  '@/lib/events/host-interaction-authority':{hostEventPolicyEnabled:()=>true,resolveHostInteraction:async(host,signedIn)=>{assert.equal(host,'zaria');assert.equal(signedIn,false);return eventAllowed?{allowed:true}:{allowed:false,code:'host_event_sign_in',status:401}}},
+  './zaria-answer':{},'./zaria':policy,'./zaria-guest-identity':{...guestIdentity,guestVoiceGrantSecret:()=>gate?secret:null},
+  './zaria-voice-v1':{...bridge,privateZariaConfig:()=>({environment:'production',secret:'separate-member-grant-signing-secret',scope:'www.cafe-sativa.com',audience:bridge.PRODUCTION_AUDIENCE,members:[]})}
+ })
+ const req=(op='admit')=>new Request('https://www.cafe-sativa.com/api/concierge/zaria/voice-v1/'+op,{method:'POST',headers:{authorization:'Bearer '+issued.token,'content-type':'application/json'},body:JSON.stringify({version:bridge.VERSION,room:grant.room,...(op==='turn'?{event_id:grant.nonce,utterance:'Show me a painting'}:{})})})
+ assert.equal((await handler.zariaBridge(req(),'admit')).status,200)
+ roomActive=false
+ assert.equal((await handler.zariaBridge(req(),'admit')).status,403)
+ roomActive=true;owned=false
+ assert.equal((await handler.zariaBridge(req(),'admit')).status,403)
+ owned=true;eventAllowed=false
+ const denied=await handler.zariaBridge(req('turn'),'turn')
+ assert.equal(denied.status,401);assert.equal((await denied.json()).code,'host_event_sign_in')
+ gate=false
+ assert.equal((await handler.zariaBridge(req(),'admit')).status,401)
+ assert.equal(model,0);assert.equal(rpc,0)
 })

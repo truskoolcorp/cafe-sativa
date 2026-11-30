@@ -4,7 +4,7 @@ from contextlib import aclosing, asynccontextmanager
 import json
 import os
 
-from core import AGENT, TURN_TIMEOUT_SEC, Bridge, Settings, Unavailable, parse_job
+from core import AGENT, TURN_TIMEOUT_SEC, AdmissionUnavailable, Bridge, Settings, Unavailable, parse_job
 from dialogue import pcm_frames, SAMPLE_RATE
 from turns import Turns
 
@@ -53,23 +53,34 @@ async def entrypoint(ctx):
                 session.interrupt()
 
         async def play(reply):
-            # Recheck admission after inference/link delivery, immediately before TTS.
-            if await bridge.admit() != guest:
-                raise Unavailable("Private Gallery admission changed")
+            # Fail closed on a lost or unverified admission, including before TTS.
+            try:
+                if await bridge.admit() != guest:
+                    raise AdmissionUnavailable("Private Gallery admission changed")
+            except Exception:
+                raise AdmissionUnavailable("Private Gallery admission unavailable") from None
+            audio_failed = False
+
             async def frames():
-                async with aclosing(pcm_frames(connect, cfg.tts_key, reply)) as stream:
-                    try:
+                nonlocal audio_failed
+                try:
+                    async with aclosing(pcm_frames(connect, cfg.tts_key, reply)) as stream:
                         async for data in stream:
                             yield rtc.AudioFrame(data=data, sample_rate=SAMPLE_RATE, num_channels=1,
                                                  samples_per_channel=len(data) // 2)
-                    except Exception:
-                        stopped.set()
-                        raise
+                except Exception:
+                    # The SDK consumes audio in its own task. Expose failure
+                    # to this turn even if it only logs the source exception.
+                    audio_failed = True
+                    raise
+
             # No TTS object/LLM is passed to the SDK: every utterance streams
             # an explicitly supplied exact-model audio iterable from above.
             handle = session.say(reply, audio=frames(), allow_interruptions=True,
                                  add_to_chat_ctx=False)
             await handle.wait_for_playout()
+            if audio_failed:
+                raise Unavailable("Exact voice playback unavailable")
 
         class Curator(Agent):
             async def on_user_turn_completed(self, turn_ctx, new_message):

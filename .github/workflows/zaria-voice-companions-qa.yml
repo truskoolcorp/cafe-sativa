@@ -14,6 +14,7 @@ on:
       - 'supabase/migrations/20261129202000_zaria_guest_voice_capacity.sql'
       - 'app/api/concierge/route.ts'
       - 'lib/gallery/zaria-voice-v1-handler.ts'
+      - 'lib/gallery/zaria-voice-v1.ts'
       - 'tests/gallery-zaria.test.cjs'
       - 'tests/host-interaction-policy.test.cjs'
       - '.github/workflows/zaria-voice-companions-qa.yml'
@@ -54,14 +55,20 @@ jobs:
           insert into public.events values ('00000000-0000-4000-8000-000000000001','scheduled');
           insert into public.host_conversations values
             ('00000000-0000-4000-8000-000000000010',null,'00000000-0000-8000-8000-000000000020','zaria',null),
-            ('00000000-0000-4000-8000-000000000011',null,'00000000-0000-8000-8000-000000000021','zaria',null);
+            ('00000000-0000-4000-8000-000000000011',null,'00000000-0000-8000-8000-000000000021','zaria',null),
+            ('00000000-0000-4000-8000-000000000012','00000000-0000-4000-8000-000000000022',null,'zaria',null);
           SQL
           sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d zaria_fixture < supabase/migrations/20261129174000_host_event_assignments.sql
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d zaria_fixture < supabase/migrations/20261125210000_zaria_approved_voice_turns.sql
           sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d zaria_fixture < supabase/migrations/20261129202000_zaria_guest_voice_capacity.sql
           sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d zaria_fixture <<'SQL'
           do $$
           begin
             assert not has_table_privilege('anon','public.zaria_guest_voice_rooms','SELECT');
+            assert not has_table_privilege('authenticated','public.zaria_member_voice_rooms','SELECT');
+            assert not has_table_privilege('authenticated','public.zaria_member_voice_budget','SELECT');
+            assert not has_function_privilege('authenticated','public.reserve_zaria_member_voice_room(uuid,uuid,uuid,timestamptz)','EXECUTE');
+            assert not has_function_privilege('anon','public.reserve_zaria_member_voice_turn(uuid,uuid,uuid,uuid,text)','EXECUTE');
             assert not has_table_privilege('authenticated','public.zaria_guest_voice_turns','SELECT');
             assert not has_table_privilege('anon','public.host_event_assignments','INSERT');
             assert not has_table_privilege('anon','public.zaria_guest_text_reservations','SELECT');
@@ -124,6 +131,38 @@ jobs:
             select nonce into n from public.zaria_guest_voice_rooms where guest_session_id=s and revoked_at is null;
             assert public.reserve_zaria_guest_voice_turn(n,s,c,gen_random_uuid(),'combined cap')->>'status'='limited';
           end $$;
+          do $
+          declare n uuid:=gen_random_uuid(); c uuid:='00000000-0000-4000-8000-000000000012'; u uuid:='00000000-0000-4000-8000-000000000022';
+          begin
+            assert public.reserve_zaria_member_voice_room(n,gen_random_uuid(),c,clock_timestamp()+interval '4 minutes')='forbidden';
+            assert public.reserve_zaria_member_voice_room(n,u,c,clock_timestamp()+interval '4 minutes')='reserved';
+            assert public.reserve_zaria_member_voice_room(gen_random_uuid(),u,c,clock_timestamp()+interval '4 minutes')='limited';
+            assert public.reserve_zaria_member_voice_turn(n,gen_random_uuid(),u,c,'shared exhausted')->>'status'='limited';
+          end $;
+          reset role;
+          -- Fixture-only cleanup to exercise the reverse shared-budget direction.
+          delete from public.zaria_guest_text_reservations;
+          delete from public.zaria_guest_voice_turns;
+          set role service_role;
+          do $
+          declare m record; g record; e uuid:=gen_random_uuid();
+          begin
+            select * into m from public.zaria_member_voice_rooms limit 1;
+            assert public.reserve_zaria_member_voice_turn(m.nonce,e,gen_random_uuid(),m.conversation_id,'cross user')->>'status'='forbidden';
+            assert public.reserve_zaria_member_voice_turn(m.nonce,e,m.user_id,m.conversation_id,'hello')->>'status'='reserved';
+            assert public.reserve_zaria_member_voice_turn(m.nonce,e,m.user_id,m.conversation_id,'hello')->>'status'='pending';
+            for i in 1..3 loop
+              assert public.reserve_zaria_member_voice_turn(m.nonce,gen_random_uuid(),m.user_id,m.conversation_id,'next')->>'status'='reserved';
+            end loop;
+            assert public.reserve_zaria_member_voice_turn(m.nonce,gen_random_uuid(),m.user_id,m.conversation_id,'over')->>'status'='limited';
+            for g in select * from public.host_conversations where user_id is null loop
+              for i in 1..10 loop
+                assert public.reserve_zaria_guest_text_turn(g.session_id::uuid,g.id)='reserved';
+              end loop;
+            end loop;
+            select * into g from public.zaria_guest_voice_rooms where revoked_at is null limit 1;
+            assert public.reserve_zaria_guest_voice_turn(g.nonce,g.guest_session_id,g.conversation_id,gen_random_uuid(),'shared cap')->>'status'='limited';
+          end $;
           reset role;
           -- Ended conversations cannot be admitted even with an unexpired room.
           update public.host_conversations set ended_at=clock_timestamp();

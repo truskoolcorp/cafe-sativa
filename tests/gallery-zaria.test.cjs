@@ -115,6 +115,14 @@ test('production voice opens only for the exact production host, database and ap
  assert.equal(selected?.audience,bridge.PRODUCTION_AUDIENCE)
  assert.ok(bridge.privateZariaMember(url,production.CS_ZARIA_PRODUCTION_USER_IDS,production))
  assert.equal(bridge.privateZariaMember(url,'30000000-0000-0000-0000-000000000000',production),null)
+ const visitor='30000000-0000-0000-0000-000000000000'
+ assert.equal(bridge.zariaMemberAllowed(selected,visitor),false)
+ const expansion={...production,CS_ZARIA_AUTHENTICATED_PUBLIC_VOICE:'true',CS_HOST_EVENT_ACCESS_ENABLED:'true'}
+ assert.equal(bridge.zariaMemberAllowed(bridge.privateZariaConfig(url,expansion),visitor),true)
+ assert.equal(bridge.zariaMemberAllowed(bridge.privateZariaConfig(url,expansion),null),false)
+ assert.equal(bridge.zariaMemberAllowed(bridge.privateZariaConfig(url,expansion),'not-a-uuid'),false)
+ assert.equal(bridge.zariaMemberAllowed(bridge.privateZariaConfig(url,{...expansion,CS_HOST_EVENT_ACCESS_ENABLED:'false'}),visitor),false)
+ assert.equal(bridge.zariaMemberAllowed(bridge.privateZariaConfig(origin,{...cfg,CS_ZARIA_AUTHENTICATED_PUBLIC_VOICE:'true',CS_HOST_EVENT_ACCESS_ENABLED:'true'}),visitor),false)
  for(const broken of [{VERCEL_ENV:'preview'},{CS_ZARIA_PRODUCTION_EXPECTED_HOST:'cafe-sativa.com'},
   {CS_ZARIA_PRODUCTION_USER_IDS:''},{NEXT_PUBLIC_SUPABASE_URL:'https://isolated.supabase.co'},
   {CS_ZARIA_PRODUCTION_LIVEKIT_URL:'wss://shared-hosts.livekit.cloud'}])

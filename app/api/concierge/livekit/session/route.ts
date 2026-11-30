@@ -1,5 +1,5 @@
 import {galleryWorkSlug,ZARIA_VOICE,zariaVoiceAgent} from '@/lib/gallery/zaria'
-import {VERSION,TTL_MS,privateZariaConfig,signZariaGrant} from '@/lib/gallery/zaria-voice-v1'
+import {VERSION,TTL_MS,privateZariaConfig,signZariaGrant,zariaMemberAllowed} from '@/lib/gallery/zaria-voice-v1'
 import {guestVoiceGrantSecret,guestRequestOriginAllowed,readGuestIdentity,guestConversationOwner,issueGuestVoiceGrant} from '@/lib/gallery/zaria-guest-identity'
 import {zariaGrounding} from '@/lib/gallery/zaria-answer'
 import {randomUUID} from 'node:crypto'
@@ -27,7 +27,7 @@ export async function GET(req:Request) {
     if(!decision.allowed)return response({available:false,code:decision.code,message:decision.message,offerSignIn:decision.offerSignIn})
    }
    if(!data.user)return response({available:cfg.environment==='production'&&Boolean(guestVoiceGrantSecret())})
-   if(data.user.is_anonymous||!cfg.members.includes(data.user.id))return response({available:false})
+   if(data.user.is_anonymous||!zariaMemberAllowed(cfg,data.user.id))return response({available:false})
    return response({available:true})
   } catch {return response({available:false})}
  }
@@ -60,7 +60,7 @@ export async function POST(req:Request) {
   const guestSecret=preview?.environment==='production'&&!auth.user?guestVoiceGrantSecret():null
   const guest=guestSecret&&guestRequestOriginAllowed(req)?readGuestIdentity(req,guestSecret):null
   if(!auth.user&&(!guest||!guestSecret||body.session_id!==guest.sessionId))return response({error:'Sign in or start a new guest conversation.'},401)
-  if(preview&&auth.user&&(auth.user.is_anonymous||!preview.members.includes(auth.user.id)))return response({error:'Private preview only.'},403)
+  if(preview&&auth.user&&(auth.user.is_anonymous||!zariaMemberAllowed(preview,auth.user.id)))return response({error:'Private preview only.'},403)
   const owner=guest&&guestSecret?guestConversationOwner(guest,guestSecret):null
   const db=createAdminClient()
   const row=await db.from('host_conversations').select('user_id,session_id,host_agent,ended_at').eq('id',body.conversation_id).maybeSingle()
@@ -79,6 +79,11 @@ export async function POST(req:Request) {
    const reservation=await db.rpc('reserve_zaria_guest_voice_room',{p_nonce:nonce,p_session:guestGrant.grant.ownerId,p_conversation:body.conversation_id,p_expires:new Date(guestGrant.grant.exp).toISOString()})
    if(reservation.error)return response({error:'Guest voice is temporarily unavailable.'},503)
    if(reservation.data!=='reserved')return response({error:'Guest voice capacity is unavailable. Please continue by text.'},reservation.data==='limited'?429:403)
+  }
+  if(preview?.publicMembers&&auth.user){
+   const reservation=await db.rpc('reserve_zaria_member_voice_room',{p_nonce:nonce,p_user:auth.user.id,p_conversation:body.conversation_id,p_expires:new Date(issued+TTL_MS).toISOString()})
+   if(reservation.error)return response({error:'Live voice capacity is temporarily unavailable.'},503)
+   if(reservation.data!=='reserved')return response({error:'Live voice capacity is unavailable. Please continue by text.'},reservation.data==='limited'?429:403)
   }
   const grant=guestGrant?guestGrant.token:preview?signZariaGrant({version:VERSION,audience:preview.audience,host:'zaria',scope:preview.scope,room,participantIdentity:identity,conversationId:body.conversation_id,userId:auth.user!.id,iat:issued,exp:issued+TTL_MS,nonce,galleryWork:verifiedWork},preview.secret):signVoiceSession({conversationId:body.conversation_id,host:body.host,userId:auth.user!.id,expires:issued+1800000},bridge!)
   const ttl=guestGrant?Math.floor((guestGrant.grant.exp-Date.now())/1000):300

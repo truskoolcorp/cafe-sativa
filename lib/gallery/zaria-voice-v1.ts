@@ -9,7 +9,7 @@ export const TTL_MS = 300_000
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export const ROOM = /^cs-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export type Grant = {audience:ZariaAudience;version:typeof VERSION;host:'zaria';room:string;participantIdentity:string;userId:string;conversationId:string;nonce:string;scope:string;iat:number;exp:number;galleryWork:string|null}
-type ZariaRuntimeConfig={scope:string;secret:string;members:string[];audience:ZariaAudience;environment:'preview'|'production';livekit:{url:string;key:string;secret:string}}
+type ZariaRuntimeConfig={scope:string;secret:string;members:string[];audience:ZariaAudience;environment:'preview'|'production';publicMembers:boolean;livekit:{url:string;key:string;secret:string}}
 export function privateZariaConfig(url: string, env:NodeJS.ProcessEnv=process.env):ZariaRuntimeConfig|null {
   // Use the exact Git branch alias only when Vercel confirms the isolated project
   // and branch. Unlike VERCEL_URL, that alias survives an env-config rebuild.
@@ -46,9 +46,15 @@ export function privateZariaConfig(url: string, env:NodeJS.ProcessEnv=process.en
       target.port||target.username||target.password||target.pathname!=='/'||target.search||target.hash||
       shared?.hostname===target.hostname)return null
   }catch{return null}
-  return {scope,secret,members,audience:production?PRODUCTION_AUDIENCE:PREVIEW_AUDIENCE,environment:production?'production':'preview',livekit:{url:livekitUrl,key:livekitKey,secret:livekitSecret}}
+  const publicMembers=production&&env.CS_ZARIA_AUTHENTICATED_PUBLIC_VOICE==='true'&&env.CS_HOST_EVENT_ACCESS_ENABLED==='true'
+  return {scope,secret,members,publicMembers,audience:production?PRODUCTION_AUDIENCE:PREVIEW_AUDIENCE,environment:production?'production':'preview',livekit:{url:livekitUrl,key:livekitKey,secret:livekitSecret}}
 }
 
+// Public authenticated expansion is opt-in, production-only and requires the
+// scoped event authority. The private QA allowlist remains mandatory and intact.
+export function zariaMemberAllowed(config:ZariaRuntimeConfig,userId:string|null) {
+ return Boolean(userId&&UUID.test(userId)&&(config.members.includes(userId)||config.publicMembers))
+}
 export function privateZariaMember(url:string,userId:string|null,env:NodeJS.ProcessEnv=process.env) {
   const config=privateZariaConfig(url,env)
   return config&&userId&&config.members.includes(userId)?config:null

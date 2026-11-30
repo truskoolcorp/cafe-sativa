@@ -257,7 +257,7 @@ test('Zaria merges text and voice history without pending reservations or revers
 })
 
 
-const guestIdentity=compile('lib/gallery/zaria-guest-identity.ts',{'./zaria-voice-v1':bridge})
+const guestIdentity=compile('lib/gallery/zaria-guest-identity.ts',{'./zaria-voice-v1':bridge,'./zaria':policy})
 test('guest identities are separately signed, random, host-scoped and expire',()=>{
  const secret='guest-test-only-secret-not-used-for-bridge'
  const first=guestIdentity.issueGuestIdentity(secret,1000)
@@ -351,4 +351,36 @@ test('guest browser IDs are not database owner IDs and cookie-bound ownership ca
  assert.equal(guestIdentity.resolveGuestConversationOwner(req(b.token),a.identity.sessionId,secret,1001),null)
  assert.equal(guestIdentity.resolveGuestConversationOwner(req(a.token,'https://other.test'),a.identity.sessionId,secret,1001),null)
  assert.equal(guestIdentity.resolveGuestConversationOwner(req(a.token),a.identity.sessionId,secret,a.identity.exp),null)
+})
+
+
+test('guest room bearer is independently scoped, expires with its cookie and cannot authenticate as member',()=>{
+ const secret='guest-test-only-secret-not-used-for-bridge'
+ const a=guestIdentity.issueGuestIdentity(secret,1000)
+ const input={room:grant.room,participantIdentity:grant.participantIdentity,conversationId:grant.conversationId,nonce:grant.nonce,galleryWork:null}
+ const issued=guestIdentity.issueGuestVoiceGrant(a.identity,secret,input,a.identity.exp-2000)
+ const verify=(token=issued.token,now=a.identity.exp-1000,scope='www.cafe-sativa.com',audience=bridge.PRODUCTION_AUDIENCE)=>guestIdentity.verifyGuestVoiceGrant(token,secret,scope,audience,now)
+ assert.equal(issued.grant.exp,a.identity.exp)
+ assert.equal(issued.grant.ownerId,guestIdentity.guestConversationOwner(a.identity,secret))
+ assert.equal('userId' in issued.grant,false)
+ assert.deepEqual(verify(),issued.grant)
+ assert.equal(verify(issued.token,a.identity.exp),null)
+ assert.equal(verify(issued.token,a.identity.exp-2001),null)
+ assert.equal(verify(issued.token+'x'),null)
+ assert.equal(verify(a.token),null)
+ assert.equal(verify(issued.token,a.identity.exp-1000,'preview.vercel.app'),null)
+ assert.equal(verify(issued.token,a.identity.exp-1000,'www.cafe-sativa.com',bridge.PREVIEW_AUDIENCE),null)
+ assert.equal(bridge.verifyZariaGrant(issued.token,secret,'www.cafe-sativa.com',bridge.PRODUCTION_AUDIENCE,a.identity.exp-1000),null)
+ assert.equal(guestIdentity.verifyGuestIdentity(issued.token,secret,a.identity.exp-1000),null)
+ assert.throws(()=>guestIdentity.issueGuestVoiceGrant(a.identity,secret,input,a.identity.exp))
+ assert.throws(()=>guestIdentity.issueGuestVoiceGrant(a.identity,secret,{...input,room:'invalid'},1001))
+ assert.equal(guestIdentity.issueGuestVoiceGrant(a.identity,secret,input,1001).grant.exp,1001+bridge.TTL_MS)
+})
+test('guest room bearer requires separate explicit admission switch and never accepts preview',()=>{
+ const secret='guest-test-only-secret-not-used-for-bridge'
+ const env={VERCEL_ENV:'production',CS_ZARIA_GUEST_VOICE_ENABLED:'true',CS_HOST_EVENT_ACCESS_ENABLED:'true',CS_ZARIA_GUEST_IDENTITY_SECRET:secret}
+ assert.equal(guestIdentity.guestVoiceGrantSecret(env),null)
+ assert.equal(guestIdentity.guestVoiceGrantSecret({...env,CS_ZARIA_GUEST_ROOM_ADMISSION:'true'}),secret)
+ assert.equal(guestIdentity.guestVoiceGrantSecret({...env,CS_ZARIA_GUEST_ROOM_ADMISSION:'true',VERCEL_ENV:'preview'}),null)
+ assert.equal(guestIdentity.guestVoiceGrantSecret({...env,CS_ZARIA_GUEST_ROOM_ADMISSION:'true',CS_HOST_EVENT_ACCESS_ENABLED:'false'}),null)
 })

@@ -1,6 +1,5 @@
-import { debutWork } from './debut-work'
-import ZariaPortrait from './ZariaPortrait'
-import {zariaChatEnabled,zariaGalleryHref} from '@/lib/gallery/zaria'
+import { ZariaPortrait } from "./ZariaPortrait"
+import { zariaChatEnabled, zariaGalleryHref } from '@/lib/gallery/zaria'
 import { approvedVenueCovers } from '@/lib/content/venue-covers'
 import type { Metadata } from 'next'
 import Link from 'next/link'
@@ -9,18 +8,13 @@ import { Package } from 'lucide-react'
 import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import { Badge } from '@/components/ui/badge'
+import { debutWork } from './debut-work'
 
 /**
  * /gallery
  *
- * Server component. Lists every published product from every approved
- * artist. SSRs the full HTML so the gallery grid is in the initial
- * page load (good for SEO + share previews).
- *
- * Empty state matters here: for the first week or two post-launch
- * there will be zero products. The empty state leans into "coming
- * soon" energy with the artist CTA, rather than showing a sad empty
- * box.
+ * The approved editorial debut is always display-only. Published physical
+ * and digital works from approved artists can appear beside it.
  *
  * Data source: gallery_v, the denormalized view that joins products
  * with their artist and only returns status='published' on approved
@@ -89,6 +83,7 @@ export default async function GalleryPage({ searchParams }: { searchParams: { ki
   const [products, covers] = await Promise.all([loadGallery(), approvedVenueCovers()])
 
   const kind = ['physical', 'digital'].includes(searchParams.kind || '') ? searchParams.kind : undefined
+  // Keep this exact editorial work browse-only even if a matching inventory row appears.
   const collection = [debutWork, ...products.filter(p => p.slug !== debutWork.slug)]
   const visibleProducts = kind ? collection.filter(p => p.kind === kind) : collection
   return (
@@ -141,9 +136,7 @@ export default async function GalleryPage({ searchParams }: { searchParams: { ki
             <Link key={label} href={value ? '/gallery?kind='+value : '/gallery'} aria-current={(kind || '') === value ? 'page' : undefined} className={'rounded-full border px-4 py-2 text-sm '+((kind || '') === value ? 'border-primary text-primary' : 'border-border text-muted-foreground')}>{label}</Link>
           ))}
         </nav>
-        {collection.length === 0 ? (
-          <EmptyGallery />
-        ) : visibleProducts.length === 0 ? (
+        {visibleProducts.length === 0 ? (
           <p role="status" className="text-muted-foreground py-8">No published work in this category yet. <Link href="/gallery" className="underline">Browse all work.</Link></p>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
@@ -226,11 +219,4 @@ function GalleryCard({ row }: { row: GalleryRow | typeof debutWork }) {
       </div>
     </Link>
   )
-}
-
-function EmptyGallery() {
-  return <div className="grid md:grid-cols-2 gap-6 border-t border-border pt-8">
-    <article className="bg-card p-6 md:p-8"><p className="text-xs uppercase tracking-widest text-primary">Curator’s note</p><h3 className="font-heading text-3xl mt-3">The first collection is taking shape.</h3><p className="mt-4 text-muted-foreground leading-relaxed">No approved artwork is on display just yet. Take a look around and meet the Gallery’s curator.</p><a href="#curator-heading" className="inline-block mt-6 underline text-primary">Meet the curator</a></article>
-    <article className="border border-border p-6 md:p-8"><p className="text-xs uppercase tracking-widest text-primary">Collector’s guide</p><h3 className="font-heading text-3xl mt-3">Find your medium.</h3><p className="mt-4 text-muted-foreground leading-relaxed">Physical works and digital editions have different ownership and delivery terms. Explore the work without a sales commitment.</p><Link href="/events" className="inline-block mt-6 underline text-primary">Browse venue programming</Link></article>
-  </div>
 }

@@ -1,4 +1,3 @@
-import {zariaChatEnabled,zariaGalleryHref} from '@/lib/gallery/zaria'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
@@ -7,6 +6,7 @@ import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import { Badge } from '@/components/ui/badge'
 import { debutWork } from '../debut-work'
+import { zariaChatEnabled, zariaGalleryHref } from '@/lib/gallery/zaria'
 
 /** Read-only detail for published, approved physical and digital artwork. */
 
@@ -151,8 +151,8 @@ export default async function ProductDetailPage({ params }: Params) {
               </p>
             </div>
 
-
             {zariaChatEnabled() && <Link href={zariaGalleryHref(product.slug)} className="inline-flex text-primary underline underline-offset-4">Ask Zaria about this work</Link>}
+
 
             {/* Price card */}
             <div className="rounded-xl border border-primary/40 bg-card p-5">

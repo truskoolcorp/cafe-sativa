@@ -23,6 +23,7 @@ type Room = {
   eyebrow: string
   description: string
   image: string
+  imagePosition?: string
 }
 
 const ROOMS: Room[] = [
@@ -45,7 +46,8 @@ const ROOMS: Room[] = [
     title: 'Cigar Lounge',
     eyebrow: 'Tastings & talks',
     description: 'Guided flights, blind comparisons, master blender Q&As.',
-    image: '/rooms/cigar_lounge.webp',
+    image: '/rooms/cigar-lounge-aurelio.webp',
+    imagePosition: '23% center',
   },
   {
     href: '/gallery',
@@ -100,6 +102,7 @@ export async function ExploreVenue() {
               {<Image
                 src={room.image}
                 alt=""
+                style={{ objectPosition: room.imagePosition }}
                 fill
                 sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
                 className="object-cover transition-transform duration-700 group-hover:scale-105"

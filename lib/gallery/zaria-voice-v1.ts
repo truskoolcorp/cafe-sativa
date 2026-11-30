@@ -59,6 +59,12 @@ export function privateZariaMember(url:string,userId:string|null,env:NodeJS.Proc
   const config=privateZariaConfig(url,env)
   return config&&userId&&config.members.includes(userId)?config:null
 }
+// Voice-to-text continuity is for every currently admitted authenticated
+// Zaria visitor; it must not confer the private QA rate-limit exemption.
+export function zariaVoiceHistoryMember(url:string,userId:string|null,env:NodeJS.ProcessEnv=process.env) {
+  const config=privateZariaConfig(url,env)
+  return config&&zariaMemberAllowed(config,userId)?config:null
+}
 function mac(payload:string,secret:string) {
  return createHmac('sha256',secret).update(VERSION+'\0'+payload).digest()
 }

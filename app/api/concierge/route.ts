@@ -1,6 +1,6 @@
 import {zariaGrounding,loadZariaVoiceHistory,mergeZariaVoiceHistory} from '@/lib/gallery/zaria-answer'
 import {zariaChatEnabled} from '@/lib/gallery/zaria'
-import {privateZariaMember} from '@/lib/gallery/zaria-voice-v1'
+import {privateZariaMember,zariaVoiceHistoryMember} from '@/lib/gallery/zaria-voice-v1'
 import {guestIdentitySecret,resolveGuestConversationOwner} from '@/lib/gallery/zaria-guest-identity'
 import { canonicalConciergeHost } from '@/lib/content/concierge-canon'
 import { getSiteContent } from '@/lib/content/site'
@@ -271,9 +271,12 @@ async function handlePost(req: Request) {
 
   if (historyError) return jsonWithCors({ error: 'Conversation history is temporarily unavailable.' }, { status: 503, request: req })
   let currentMessages = chronologicalMessages(currentConvMessages ?? [])
-  // Only admitted signed-in Zaria users use the mode-specific ledger.
-  if (privateZariaQa && userId) {
-    const voice = await loadZariaVoiceHistory(admin, privateZariaQa.environment, userId, conversationId!)
+  // Public authenticated Zaria voice users also need text continuation.
+  // Keep the private QA rate-limit exemption separate from history admission.
+  const voiceHistoryMember = host.id === 'zaria' && userId && !userData?.user?.is_anonymous
+    ? zariaVoiceHistoryMember(req.url,userId) : null
+  if (voiceHistoryMember && userId) {
+    const voice = await loadZariaVoiceHistory(admin, voiceHistoryMember.environment, userId, conversationId!)
     if (voice.error) return jsonWithCors({error:'Conversation history is temporarily unavailable.'},{status:503,request:req,noStore:true})
     currentMessages = mergeZariaVoiceHistory(currentMessages, voice.data ?? [])
   } else if (guestPilot && sessionId && process.env.CS_ZARIA_GUEST_ROOM_ADMISSION === 'true') {

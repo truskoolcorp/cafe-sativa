@@ -119,6 +119,13 @@ test('production voice opens only for the exact production host, database and ap
  assert.equal(bridge.zariaMemberAllowed(selected,visitor),false)
  const expansion={...production,CS_ZARIA_AUTHENTICATED_PUBLIC_VOICE:'true',CS_HOST_EVENT_ACCESS_ENABLED:'true'}
  assert.equal(bridge.zariaMemberAllowed(bridge.privateZariaConfig(url,expansion),visitor),true)
+ assert.equal(bridge.zariaVoiceHistoryMember(url,visitor,production),null)
+ assert.equal(bridge.zariaVoiceHistoryMember(url,visitor,expansion)?.environment,'production')
+ assert.equal(bridge.privateZariaMember(url,visitor,expansion),null) // no QA quota exemption
+ assert.equal(bridge.zariaVoiceHistoryMember(url,null,expansion),null)
+ assert.equal(bridge.zariaVoiceHistoryMember(url,visitor,{...expansion,CS_HOST_EVENT_ACCESS_ENABLED:'false'}),null)
+ assert.equal(bridge.zariaVoiceHistoryMember(origin,visitor,{...cfg,CS_ZARIA_AUTHENTICATED_PUBLIC_VOICE:'true',CS_HOST_EVENT_ACCESS_ENABLED:'true'}),null)
+ assert.equal(bridge.zariaVoiceHistoryMember(origin,cfg.CS_ZARIA_PREVIEW_QA_USER_IDS,cfg)?.environment,'preview')
  assert.equal(bridge.zariaMemberAllowed(bridge.privateZariaConfig(url,expansion),null),false)
  assert.equal(bridge.zariaMemberAllowed(bridge.privateZariaConfig(url,expansion),'not-a-uuid'),false)
  assert.equal(bridge.zariaMemberAllowed(bridge.privateZariaConfig(url,{...expansion,CS_HOST_EVENT_ACCESS_ENABLED:'false'}),visitor),false)
@@ -261,7 +268,8 @@ test('Zaria merges text and voice history without pending reservations or revers
  assert.deepEqual(result.map(m=>m.content),['first voice question','first voice answer','text question','text answer','new voice question','new voice answer'])
  assert.deepEqual(result.map(m=>m.role),['user','assistant','user','assistant','user','assistant'])
  assert.match(fs.readFileSync('lib/gallery/zaria-voice-v1-handler.ts','utf8'),/loadZariaVoiceHistory\(db,config.environment,member!\.userId,grant.conversationId\)/)
- assert.match(fs.readFileSync('app/api/concierge/route.ts','utf8'),/loadZariaVoiceHistory\(admin, privateZariaQa.environment, userId, conversationId!\)/)
+ assert.match(fs.readFileSync('app/api/concierge/route.ts','utf8'),/loadZariaVoiceHistory\(admin, voiceHistoryMember.environment, userId, conversationId!\)/)
+ assert.match(fs.readFileSync('app/api/concierge/route.ts','utf8'),/!userData\?\.user\?\.is_anonymous\s*\? zariaVoiceHistoryMember\(req.url,userId\) : null/))
 })
 
 

@@ -131,20 +131,20 @@ jobs:
             select nonce into n from public.zaria_guest_voice_rooms where guest_session_id=s and revoked_at is null;
             assert public.reserve_zaria_guest_voice_turn(n,s,c,gen_random_uuid(),'combined cap')->>'status'='limited';
           end $$;
-          do $
+          do $member_fixture$
           declare n uuid:=gen_random_uuid(); c uuid:='00000000-0000-4000-8000-000000000012'; u uuid:='00000000-0000-4000-8000-000000000022';
           begin
             assert public.reserve_zaria_member_voice_room(n,gen_random_uuid(),c,clock_timestamp()+interval '4 minutes')='forbidden';
             assert public.reserve_zaria_member_voice_room(n,u,c,clock_timestamp()+interval '4 minutes')='reserved';
             assert public.reserve_zaria_member_voice_room(gen_random_uuid(),u,c,clock_timestamp()+interval '4 minutes')='limited';
             assert public.reserve_zaria_member_voice_turn(n,gen_random_uuid(),u,c,'shared exhausted')->>'status'='limited';
-          end $;
+          end $member_fixture$;
           reset role;
           -- Fixture-only cleanup to exercise the reverse shared-budget direction.
           delete from public.zaria_guest_text_reservations;
           delete from public.zaria_guest_voice_turns;
           set role service_role;
-          do $
+          do $member_fixture$
           declare m record; g record; e uuid:=gen_random_uuid();
           begin
             select * into m from public.zaria_member_voice_rooms limit 1;
@@ -162,7 +162,7 @@ jobs:
             end loop;
             select * into g from public.zaria_guest_voice_rooms where revoked_at is null limit 1;
             assert public.reserve_zaria_guest_voice_turn(g.nonce,g.guest_session_id,g.conversation_id,gen_random_uuid(),'shared cap')->>'status'='limited';
-          end $;
+          end $member_fixture$;
           reset role;
           -- Ended conversations cannot be admitted even with an unexpired room.
           update public.host_conversations set ended_at=clock_timestamp();

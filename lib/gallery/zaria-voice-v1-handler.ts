@@ -41,7 +41,7 @@ export async function zariaBridge(req:Request,operation:'admit'|'turn') {
   if(!body)return fail(400)
   if(body.room!==grant.room||Date.now()>=grant.exp)return fail(403)
   const db=createAdminClient()
-  async function isOwned() {
+  const isOwned = async () => {
    const row=await db.from('host_conversations').select('user_id,session_id,host_agent,ended_at').eq('id',grant!.conversationId).maybeSingle()
    if(row.error)throw row.error
    if(!conversationMatchesRequester(row.data,{userId:member?member.userId:null,sessionId:guest?guest.ownerId:null,host:'zaria'}))return false

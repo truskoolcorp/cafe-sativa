@@ -55,6 +55,12 @@ function harness(options = {}) {
           calls.eventOptions = opts
           return (options.events ?? [event]).filter(e => !opts.futureOnly || Date.parse(e.starts_at) >= now)
         } }
+        if (name === '@/app/gallery/debut-work') return { debutWork: {
+          id: 'editorial-brass-meets-tide', slug: 'where-the-brass-meets-the-tide',
+          title: 'Where the Brass Meets the Tide', artist_name: 'Café Sativa Studio',
+          description: 'A brass saxophone at an open window, with the last light of sunset on the water.',
+          kind: 'digital', primary_image_url: '/gallery/where-the-brass-meets-the-tide-display.webp',
+        } }
         if (name.endsWith('/supabase/server')) return { createClient: () => ({ auth: { getUser: async () => {
           calls.auth++
           return { data: { user: options.userId ? { id: options.userId } : null } }

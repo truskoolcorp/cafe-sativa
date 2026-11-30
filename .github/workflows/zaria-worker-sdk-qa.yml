@@ -69,13 +69,13 @@ jobs:
               "CS_ZARIA_WORKER_ENABLED":"true", "CS_ZARIA_WORKER_ENV":"private-staging",
               "CS_ZARIA_BRIDGE_ORIGIN":"https://bridge.example.com",
               "CS_ZARIA_APPROVED_BRIDGE_HOST":"bridge.example.com",
-              "CS_ZARIA_APPROVED_LIVEKIT_HOST":"qa.example.com",
+              "CS_ZARIA_APPROVED_LIVEKIT_HOST":"qa.livekit.cloud",
               "CS_ZARIA_ELEVENLABS_KEY":"fixture-tts", "CS_ZARIA_DEEPGRAM_KEY":"fixture-stt",
-              "LIVEKIT_URL":"wss://qa.example.com", "LIVEKIT_API_KEY":"fixture-public",
+              "LIVEKIT_URL":"wss://qa.livekit.cloud", "LIVEKIT_API_KEY":"fixture-public",
               "LIVEKIT_API_SECRET":"fixture-secret"
           }
           mode={"CS_ZARIA_LIVEKIT_CREDENTIALS":"cloud-injected"}
-          assert Settings.read(common|mode).room_url == "wss://qa.example.com"
+          assert Settings.read(common|mode).room_url == "wss://qa.livekit.cloud"
           for invalid in [common, common|mode|{"CS_ZARIA_LIVEKIT_KEY":"conflict"},
                           common|mode|{"LIVEKIT_URL":"wss://other.example.com"},
                           common|mode|{"LIVEKIT_API_KEY":""},

@@ -53,6 +53,9 @@ async def entrypoint(ctx):
                 session.interrupt()
 
         async def play(reply):
+            # Recheck admission after inference/link delivery, immediately before TTS.
+            if await bridge.admit() != guest:
+                raise Unavailable("Private Gallery admission changed")
             async def frames():
                 async with aclosing(pcm_frames(connect, cfg.tts_key, reply)) as stream:
                     try:
@@ -101,6 +104,19 @@ async def entrypoint(ctx):
         def on_close(_):
             stopped.set()
 
+        async def watch_admission():
+            # The bridge uses a 40-second pre-performance buffer. A 30-second
+            # poll plus the 5-second admission deadline fits within it.
+            while not stopped.is_set():
+                await asyncio.sleep(30)
+                try:
+                    if await bridge.admit() != guest:
+                        raise Unavailable("Private Gallery admission changed")
+                except Exception:
+                    stopped.set()
+                    return
+
+        monitor = asyncio.create_task(watch_admission())
         try:
             async with asyncio.timeout(12):
                 await ctx.connect()
@@ -116,6 +132,8 @@ async def entrypoint(ctx):
         except TimeoutError:
             pass
         finally:
+            monitor.cancel()
+            await asyncio.gather(monitor, return_exceptions=True)
             await turns.close()
             try:
                 await asyncio.wait_for(session.aclose(), timeout=3)

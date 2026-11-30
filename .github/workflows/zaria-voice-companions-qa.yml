@@ -64,6 +64,8 @@ jobs:
             assert not has_table_privilege('anon','public.zaria_guest_voice_rooms','SELECT');
             assert not has_table_privilege('authenticated','public.zaria_guest_voice_turns','SELECT');
             assert not has_table_privilege('anon','public.host_event_assignments','INSERT');
+            assert not has_table_privilege('anon','public.zaria_guest_text_reservations','SELECT');
+            assert not has_function_privilege('authenticated','public.reserve_zaria_guest_text_turn(uuid,uuid)','EXECUTE');
             assert not has_function_privilege('anon','public.reserve_zaria_guest_voice_room(uuid,uuid,uuid,timestamptz)','EXECUTE');
             assert not has_function_privilege('authenticated','public.reserve_zaria_guest_voice_turn(uuid,uuid,uuid,uuid,text)','EXECUTE');
           end $$;
@@ -109,7 +111,19 @@ jobs:
             assert not public.complete_zaria_guest_voice_turn(n,s,c,e,'hello','late');
             assert public.reserve_zaria_guest_voice_room(gen_random_uuid(),s,c,clock_timestamp()+interval '4 minutes')='reserved';
             assert public.reserve_zaria_guest_voice_room(gen_random_uuid(),s,c,clock_timestamp()+interval '4 minutes')='limited';
-          end $$;
+            assert public.reserve_zaria_guest_text_turn(other_s,c)='forbidden';
+            for i in 1..10 loop
+              assert public.reserve_zaria_guest_text_turn(s,c)='reserved';
+            end loop;
+            assert public.reserve_zaria_guest_text_turn(s,c)='limited';
+            for i in 1..10 loop
+              assert public.reserve_zaria_guest_text_turn(other_s,other_c)='reserved';
+            end loop;
+            -- Four prior voice turns plus twenty text reservations exhaust
+            -- the shared rolling budget, even for a new guest voice room.
+            select nonce into n from public.zaria_guest_voice_rooms where guest_session_id=s and revoked_at is null;
+            assert public.reserve_zaria_guest_voice_turn(n,s,c,gen_random_uuid(),'combined cap')->>'status'='limited';
+          end $;
           reset role;
           -- Ended conversations cannot be admitted even with an unexpired room.
           update public.host_conversations set ended_at=clock_timestamp();

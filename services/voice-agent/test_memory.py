@@ -1,3 +1,4 @@
+import json
 import asyncio
 import unittest
 from memory import MemoryClient, MemoryUnavailable, dispatch, validate_context, turn
@@ -19,6 +20,14 @@ class Http:
 
 
 class Tests(unittest.IsolatedAsyncioTestCase):
+    def test_room_hosts_accept_only_their_signed_canon(self):
+        for name in ('aurelio', 'andromeda'):
+            meta = dispatch(json.dumps({**META, 'host': name}))
+            data = {'host': name, 'canonical': {'voiceId': 'approved-voice', 'context': 'Canon'}, 'messages': []}
+            self.assertEqual(validate_context(data, meta), ('Canon', []))
+            with self.assertRaises(MemoryUnavailable):
+                validate_context({**data, 'host': 'laviche'}, meta)
+
     def test_canon_fail_closed(self):
         with self.assertRaises(MemoryUnavailable): dispatch('{"site":"anya"}')
         data = {"host": "laviche", "canonical": {"context": "Approved", "voiceId": "wrong"}, "messages": []}

@@ -44,6 +44,9 @@ export default async function CigarLoungePage() {
       </div>
       <div className="flex-1" />
       <Button size="sm" asChild>
+        <Link href="/ask?host=aurelio">Talk to Don Aurelio</Link>
+      </Button>
+      <Button size="sm" asChild>
         <Link href="/membership">View membership tiers</Link>
       </Button>
     </div>

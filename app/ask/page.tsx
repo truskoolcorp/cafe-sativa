@@ -10,6 +10,8 @@ import {
   Send,
   Rose,
   Compass,
+  Armchair,
+  ChefHat,
   Sparkles,
   AlertCircle,
   Info,
@@ -61,7 +63,7 @@ import LiveVoiceConversation from '@/components/LiveVoiceConversation'
  *     style consistent with the rest of the site
  */
 
-type HostId = 'laviche' | 'ginger' | 'ahnika' | 'zaria'
+import type { HostId } from '@/lib/concierge/host-ids'
 
 type HostMeta = {
   id: HostId
@@ -122,6 +124,19 @@ const HOSTS: HostMeta[] = [
     icon: Sparkles, avatar: ZARIA_DISPLAY_PORTRAIT,
     suggestions: ['What can I see in the Gallery?', 'Where should I go next?', 'Tell me about the work on display.'],
   }] : []),
+  {
+    id: 'aurelio', displayName: 'Don Aurelio', role: 'Cigar Lounge host',
+    tagline: 'Cigar culture, pairing traditions, and conversation.',
+    icon: Armchair, avatar: '/api/hosts/portrait?host=aurelio',
+    suggestions: ['What’s coming up in the Lounge?', 'Tell me about What Are You Smoking?', 'How do tasting events work?'],
+  },
+  {
+    id: 'andromeda', displayName: 'Andromeda', role: 'The Kitchen host',
+    tagline: 'Cooking techniques, flavor pairings, and what’s on in The Kitchen.',
+    icon: ChefHat, avatar: '/api/hosts/portrait?host=andromeda',
+    suggestions: ['What’s coming up in The Kitchen?', 'Suggest a Mediterranean flavor pairing.', 'What’s a useful technique for weeknight cooking?'],
+  },
+
 ]
 
 type Message = {

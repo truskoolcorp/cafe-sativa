@@ -51,6 +51,7 @@ function client({ blockedStorage = false } = {}) {
       if (name.endsWith('/LiveVoiceConversation')) return { __esModule: true, default: 'LiveVoiceConversation' }
       if (name === '@/lib/concierge/browser-session') return load('lib/concierge/browser-session.ts')
       if (name === '@/lib/gallery/zaria') return load('lib/gallery/zaria.ts')
+      if (name === './host-ids') return load('lib/concierge/host-ids.ts')
       if (name === './request') return load('lib/concierge/request.ts')
       throw Error(name)
     } }
@@ -158,4 +159,20 @@ test('origin 403 preserves conversation; only a conversation-specific 403 clears
   const fresh = h.send()
   assert.equal(JSON.parse(h.requests.at(-1).init.body).conversation_id, null)
   h.respond(); await fresh
+})
+
+test('room hosts have separate buttons, prompts and guest request identities', async () => {
+  const h = client()
+  await h.flush()
+  for (const [host,label] of [['aurelio','Don Aurelio'],['andromeda','Andromeda']]) {
+    h.switchHost(host)
+    await h.flush()
+    assert.ok(h.text().includes(label))
+    h.type('What can you tell me about your room?')
+    const result = h.send()
+    assert.equal(JSON.parse(h.requests.at(-1).init.body).host, host)
+    assert.equal(JSON.parse(h.requests.at(-1).init.body).conversation_id, null)
+    h.respond(200,{message:'A room-specific answer',conversation_id:CONVERSATION})
+    await result; await h.flush()
+  }
 })

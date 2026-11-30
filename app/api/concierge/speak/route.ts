@@ -1,3 +1,4 @@
+import { isHostId, type HostId } from '@/lib/concierge/host-ids'
 import { canonicalConciergeHost } from '@/lib/content/concierge-canon'
 import { corsHeaders, preflight, jsonWithCors, resolveAllowedOrigin } from '@/lib/cors'
 import { stageHostIsPerforming, STAGE_HOST_ON_STAGE } from '@/lib/events/stage-host-availability'
@@ -27,7 +28,8 @@ export const maxDuration = 60
 
 type Body = { host?: string; text?: string }
 
-type Host = 'laviche' | 'ginger' | 'ahnika'
+type Host = Exclude<HostId, 'zaria'>
+const canSpeak = (host:unknown): host is Host => isHostId(host) && host!=='zaria'
 
 // host -> ElevenLabs voice ID. Env override: ELEVENLABS_VOICE_<HOST>.
 function voiceIdFor(host: Host): string {
@@ -37,6 +39,8 @@ function voiceIdFor(host: Host): string {
     ginger: 'hROPTUoViDvDwonZteKF',
     ahnika: 'v0r5L5uDA6ocN9hjTPYK',
     laviche: 'oNYzGfXKQJfjG1yEuJe9',
+    aurelio: 'MmAvbJL37FUTkJSyCtnI',
+    andromeda: '9I3zeSiEilh5b2sSFWdK',
   }
   return defaults[host]
 }
@@ -50,7 +54,7 @@ const MAX_TTS_CHARS = 2000
 
 export async function GET(req:Request) {
   const host=new URL(req.url).searchParams.get('host')
-  if(!host || !['laviche','ginger','ahnika'].includes(host))return jsonWithCors({error:'Unknown host'},{status:400,request:req})
+  if(!canSpeak(host))return jsonWithCors({error:'Unknown host'},{status:400,request:req})
   try {
     const canonical=await canonicalConciergeHost(host)
     return Response.json({configured:Boolean(process.env.ELEVENLABS_API_KEY),canonicalMatches:Boolean(canonical && canonical.voiceId===voiceIdFor(host as Host))},{headers:{'Cache-Control':'no-store'}})
@@ -66,7 +70,7 @@ export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as Body | null
 
   const host = body?.host
-  if (host !== 'laviche' && host !== 'ginger' && host !== 'ahnika') {
+  if (!canSpeak(host)) {
     return jsonWithCors({ error: 'Unknown host.' }, { status: 400, request: req })
   }
   const performing = () => jsonWithCors({ error: STAGE_HOST_ON_STAGE, code: 'host_performing' }, { status: 409, request: req, noStore: true })

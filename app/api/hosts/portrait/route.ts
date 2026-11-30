@@ -1,3 +1,4 @@
+import { isRoomHost } from '@/lib/concierge/host-ids'
 import { createElement } from 'react'
 import { ImageResponse } from 'next/og'
 import { NextRequest,NextResponse } from 'next/server'
@@ -11,7 +12,7 @@ export async function GET(req:NextRequest) {
     const portrait=await approvedHostPortrait(host)
     if(!portrait)return NextResponse.json({error:'Approved host portrait unavailable'},{status:404,headers})
     // Never serve the canonical master directly for Zaria. Render only resized, metadata-free display pixels.
-    if(host==='zaria') {
+    if(host==='zaria'||isRoomHost(host)) {
       const image = createElement('div',{style:{display:'flex',width:'100%',height:'100%',backgroundColor:'#17120f'}},
         createElement('img',{src:`data:${portrait.mime};base64,${portrait.bytes.toString('base64')}`,width:448,height:560,style:{objectFit:'contain'}}))
       return new ImageResponse(image,{width:448,height:560,headers})

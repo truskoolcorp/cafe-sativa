@@ -4,7 +4,8 @@ const ID = '12345678-1234-1234-1234-123456789abc'
 function load(file, admin) {
   const context = { exports: {}, Map, Date, Number, console: { error() {} }, require(name) {
     if (name.endsWith('/supabase/admin')) return { createAdminClient: () => admin }
-    if (name === './request') return load('lib/concierge/request.ts')
+    if (name === './host-ids') return load('lib/concierge/host-ids.ts')
+      if (name === './request') return load('lib/concierge/request.ts')
     if (name === './history') return load('lib/concierge/history.ts')
     throw new Error(name)
   } }

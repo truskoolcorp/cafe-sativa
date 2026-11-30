@@ -43,7 +43,7 @@ export async function Hero({ featured }: { featured: EventRow | null }) {
           viewport; object-position slightly low so the faces/lights
           sit in the upper third. */}
       {<Image
-        src="/rooms/venue.webp"
+        src="/rooms/venue-laviche.webp"
         alt=""
         fill
         priority

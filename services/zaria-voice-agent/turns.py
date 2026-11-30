@@ -1,6 +1,12 @@
 """Own exactly one cancellable answer/playout task in an interruptible private room."""
 import asyncio
 import uuid
+import logging
+
+from core import TurnUnavailable
+
+PLAYBACK_TIMEOUT_SEC = 40
+logger = logging.getLogger(__name__)
 
 class Turns:
     def __init__(self, bridge, play, interrupt, fail, publish=None):
@@ -38,22 +44,42 @@ class Turns:
         self.active.add_done_callback(self.tasks.discard)
 
     async def _run(self, generation, utterance):
+        def current():
+            return self.generation == generation and not self.closed
+
+        event_id = str(uuid.uuid4())
         try:
-            async with asyncio.timeout(25):
-                event_id = str(uuid.uuid4())
-                if self.publish is not None:
-                    reply, links = await self.bridge.answer_turn(utterance, event_id)
-                    if self.generation == generation and not self.closed:
-                        await self.publish(generation * 2 + 1, links)
-                else:
-                    reply = await self.bridge.answer(utterance, event_id)
-                if self.generation == generation and not self.closed:
-                    await self.play(reply)
+            if self.publish is not None:
+                reply, links = await self.bridge.answer_turn(utterance, event_id)
+            else:
+                reply = await self.bridge.answer(utterance, event_id)
+        except TurnUnavailable:
+            if current():
+                logger.warning("zaria_voice_turn_unavailable phase=answer")
+            return
         except Exception:
-            if self.generation == generation and not self.closed:
+            if current():
+                logger.warning("zaria_voice_turn_unavailable phase=bridge_rejected")
                 self.closed = True
                 self.interrupt()
                 self.fail()
+            return
+
+        if not current():
+            return
+        if self.publish is not None:
+            await self.publish(generation * 2 + 1, links)
+        if not current():
+            return
+        try:
+            # The bridge already enforces its own deadline. Playback gets a
+            # separate budget so a slow answer cannot consume speaking time.
+            async with asyncio.timeout(PLAYBACK_TIMEOUT_SEC):
+                await self.play(reply)
+        except Exception:
+            if current():
+                logger.warning("zaria_voice_turn_unavailable phase=playback")
+                self.interrupt()
 
     async def close(self):
         self.closed = True

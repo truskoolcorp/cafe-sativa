@@ -22,6 +22,9 @@ ROOM = re.compile(r"^[\w-]{1,120}$", re.ASCII)
 class Unavailable(Exception):
     """Safe generic diagnostic. Do not show underlying provider or payload errors."""
 
+class TurnUnavailable(Unavailable):
+    """A turn did not complete; a new utterance may be independently authorized."""
+
 def origin(raw, scheme):
     try:
         u = urlsplit(raw)
@@ -148,12 +151,15 @@ class Bridge:
             async with asyncio.timeout(limit):
                 return await self._request(action, extra)
         except TimeoutError:
-            raise Unavailable("Private Gallery bridge deadline exceeded") from None
+            error = TurnUnavailable if action == "turn" else Unavailable
+            raise error("Private Gallery bridge deadline exceeded") from None
 
     async def _request(self, action, extra):
         payload = {"version": PROTOCOL, "room": self.room, **extra}
         async with self.http.post(self.url + "/" + action, json=payload,
                                   headers=self.headers, allow_redirects=False) as resp:
+            if action == "turn" and resp.status in {502, 503, 504}:
+                raise TurnUnavailable("Private Gallery turn temporarily unavailable")
             if resp.status != 200 or resp.content_type != "application/json":
                 raise Unavailable("Private Gallery bridge not ready")
             body = bytearray()

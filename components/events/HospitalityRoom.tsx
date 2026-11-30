@@ -1,4 +1,3 @@
-import Image from 'next/image'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 
@@ -13,7 +12,7 @@ export type RoomRecipe = {
 }
 
 export function RoomHost({
-  id, name, buttonLabel, description, scheduleLabel, recipeLabel,
+  id, name, buttonLabel, description, scheduleLabel, recipeLabel, roleLabel = 'Meet your host',
 }: {
   id: 'andromeda' | 'laviche'
   name: string
@@ -21,19 +20,11 @@ export function RoomHost({
   description: string
   scheduleLabel: string
   recipeLabel?: string
+  roleLabel?: string
 }) {
   return (
-    <div className="grid items-center gap-6 sm:grid-cols-[8rem_1fr]">
-      <Image
-        src={`/api/hosts/portrait?host=${id}`}
-        alt={name}
-        width={128}
-        height={160}
-        unoptimized
-        className="h-40 w-32 rounded-xl border border-border bg-background object-contain"
-      />
-      <div>
-        <p className="text-xs font-semibold uppercase tracking-widest text-primary">Meet your host</p>
+    <div>
+        <p className="text-xs font-semibold uppercase tracking-widest text-primary">{roleLabel}</p>
         <h2 className="mt-2 font-heading text-3xl font-bold">{name}</h2>
         <p className="mt-3 max-w-2xl leading-relaxed text-muted-foreground">{description}</p>
         <div className="mt-5 flex flex-wrap gap-3">
@@ -41,7 +32,6 @@ export function RoomHost({
           <Button asChild variant="outline"><Link href="#room-schedule">{scheduleLabel}</Link></Button>
           {recipeLabel && <Button asChild variant="ghost"><Link href="#recipes">{recipeLabel}</Link></Button>}
         </div>
-      </div>
     </div>
   )
 }

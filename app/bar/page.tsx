@@ -22,7 +22,7 @@ export default async function BarPage() {
       tagline="A good drink starts with balance."
       description="Pull up a seat with Laviche. Learn how citrus, herbs and bubbles work together, find a drink to make at home, or check the calendar for mixology classes and tastings."
       heroImage="/rooms/bar.webp"
-      useRoomCoverFallback
+      editorialHero={{ src: '/rooms/laviche-bar-host.webp', alt: 'Laviche Cárdenas welcomes guests from behind The Bar in the black Concrete Rose signature corset dress.' }}
       events={events}
       scheduleTitle="Mixology classes and tastings"
       emptySchedule="There are no Bar classes or tastings on the calendar yet. Start with an alcohol-free recipe below."

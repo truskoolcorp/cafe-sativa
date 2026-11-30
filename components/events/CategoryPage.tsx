@@ -32,6 +32,7 @@ type CategoryPageProps = {
   /** Hero image URL (full-bleed top band). */
   heroImage: string
   useRoomCoverFallback?: boolean
+  editorialHero?: { src: string; alt: string }
   scheduleTitle?: string
   emptySchedule?: string
   /** Upcoming events already filtered by this category. */
@@ -55,6 +56,7 @@ export async function CategoryPage({
   description,
   heroImage,
   useRoomCoverFallback = false,
+  editorialHero,
   scheduleTitle,
   emptySchedule,
   events,
@@ -62,12 +64,23 @@ export async function CategoryPage({
   intro,
   afterContent,
 }: CategoryPageProps) {
-  const covers=await approvedVenueCovers()
+  const covers = editorialHero ? {} : await approvedVenueCovers()
   const approvedHero = covers[category] || (useRoomCoverFallback ? heroImage : undefined)
   return (
     <>
       {/* Hero band */}
-      <section className="relative h-[60vh] min-h-[440px] w-full overflow-hidden">
+      {editorialHero ? (
+        <section className="mx-auto grid max-w-7xl items-center gap-7 px-4 pb-9 pt-24 sm:px-6 md:grid-cols-[2fr_3fr] md:gap-9 md:pt-28 lg:px-8 lg:pb-14">
+          <div className="md:py-4">
+            <p className="mb-3 font-body text-xs font-semibold uppercase tracking-widest text-primary">{title}</p>
+            <h1 className="font-heading text-4xl font-bold leading-tight sm:text-5xl">{tagline}</h1>
+            <p className="mt-4 font-body text-base leading-relaxed text-muted-foreground">{description}</p>
+          </div>
+          <div className="relative aspect-video overflow-hidden rounded-2xl border border-border bg-card">
+            <Image src={editorialHero.src} alt={editorialHero.alt} fill priority sizes="(min-width: 1280px) 720px, (min-width: 768px) 58vw, 100vw" className="object-contain" />
+          </div>
+        </section>
+      ) : <section className="relative h-[60vh] min-h-[440px] w-full overflow-hidden">
         {approvedHero && <Image
           src={approvedHero}
           alt=""
@@ -92,7 +105,7 @@ export async function CategoryPage({
             </div>
           </div>
         </div>
-      </section>
+      </section>}
 
       {/* Optional intro block (e.g. "Join VIP for full access") */}
       {intro && (

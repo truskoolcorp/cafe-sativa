@@ -22,7 +22,7 @@ export default async function KitchenPage() {
       tagline="From our Kitchen to yours."
       description="Start with Mediterranean flavors, then see where your appetite takes you. Try a recipe at home, ask Andromeda for a pairing, or check the calendar for cooking classes and visiting chefs."
       heroImage="/rooms/kitchen.webp"
-      useRoomCoverFallback
+      editorialHero={{ src: '/rooms/andromeda-kitchen-host.webp', alt: 'Andromeda Zouganelis in her black chef wrap plating a dish at the Café Sativa Kitchen.' }}
       events={events}
       scheduleTitle="Cooking classes and guest chefs"
       emptySchedule="No Kitchen sessions are on the calendar yet. Find a recipe below or ask Andromeda what to cook next."

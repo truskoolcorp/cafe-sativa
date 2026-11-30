@@ -40,3 +40,14 @@ test('all starter recipes have unique slugs, ingredients, methods and serving no
   }
   for (const recipe of BAR_RECIPES) assert.match(recipe.yield, /alcohol-free/)
 })
+
+test('hospitality uses three distinct accessible editorial photos without changing the common hero policy', () => {
+  const paths = { kitchen: 'andromeda-kitchen-host', bar: 'laviche-bar-host', 'at-the-table': 'keith-laviche-table-hosts' }
+  for (const [route, asset] of Object.entries(paths)) {
+    const source = fs.readFileSync(`app/${route}/page.tsx`, 'utf8')
+    assert.ok(source.includes(`editorialHero={{ src: '/rooms/${asset}.webp', alt: '`))
+    assert.ok(fs.statSync(`public/rooms/${asset}.webp`).size < 250000)
+  }
+  assert.ok(!fs.readFileSync('components/events/HospitalityRoom.tsx', 'utf8').includes('/api/hosts/portrait'))
+  assert.match(fs.readFileSync('app/at-the-table/page.tsx', 'utf8'), /led by founder Keith Ingram, with Laviche Cárdenas as co-host/)
+})

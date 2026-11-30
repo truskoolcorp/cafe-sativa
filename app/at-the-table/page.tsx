@@ -19,12 +19,13 @@ export default async function AtTheTablePage() {
       category="community"
       title="At the Table"
       tagline="There’s a seat for you at the long table."
-      description="At the Table is Café Sativa’s conversation series with founder Keith Ingram and Laviche Cárdenas. Come for the stories behind the venue, stay for the people and perspectives around the table."
+      description="At the Table is Café Sativa’s conversation series led by founder Keith Ingram, with Laviche Cárdenas as co-host. Come for the stories behind the venue, stay for the people and perspectives around the table."
       heroImage="/rooms/community.webp"
+      editorialHero={{ src: '/rooms/keith-laviche-table-hosts.webp', alt: 'Keith Ingram leads a conversation at the long table, with co-host Laviche Cárdenas seated beside him.' }}
       events={events}
       scheduleTitle="Upcoming gatherings"
       emptySchedule="The next gathering isn’t on the calendar yet. Check back for the date and how to join."
-      intro={<RoomHost id="laviche" name="Laviche Cárdenas" buttonLabel="Talk to Laviche" description="Curious about At the Table or the Café Sativa story? Start a conversation with Laviche while you’re here." scheduleLabel="See Table gatherings" />}
+      intro={<RoomHost id="laviche" name="Keith Ingram & Laviche Cárdenas" roleLabel="Host and co-host" buttonLabel="Ask Laviche about the series" description="Keith leads the conversation around the long table. Laviche co-hosts and can answer questions about the series." scheduleLabel="See Table gatherings" />}
     />
   )
 }

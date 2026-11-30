@@ -1,5 +1,7 @@
 import {createHmac,randomUUID,timingSafeEqual} from 'node:crypto'
-import {UUID} from './zaria-voice-v1'
+import {UUID,ROOM,VERSION,PRODUCTION_AUDIENCE,TTL_MS} from './zaria-voice-v1'
+import type {Grant} from './zaria-voice-v1'
+import {galleryWorkSlug} from './zaria'
 
 // Separate from member grants: never turn a caller-supplied text session ID
 // into an authenticated identity. Cookie issuance/ledger wiring are separate
@@ -83,4 +85,50 @@ export function resolveGuestConversationOwner(req:Request,sessionId:unknown,secr
  const identity=readGuestIdentity(req,secret,now)
  if(!identity||sessionId!==identity.sessionId)return null
  return guestConversationOwner(identity,secret)
+}
+
+
+// Separate guest bearer purpose: cannot be accepted by verifyZariaGrant or
+// reused as a browser identity cookie. The existing worker transports it as
+// opaque memoryGrant; the bridge must explicitly validate guest capacity.
+const GUEST_GRANT_PURPOSE='zaria-guest-voice-grant-v1'
+export type GuestVoiceGrant=Omit<Grant,'userId'|'audience'> & {
+ purpose:typeof GUEST_GRANT_PURPOSE; audience:typeof PRODUCTION_AUDIENCE; ownerId:string
+}
+const OWNER_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+function guestGrantMac(payload:string,secret:string) {
+ return createHmac('sha256',secret).update(GUEST_GRANT_PURPOSE+'\0'+payload).digest()
+}
+/** Extra fail-closed switch: do not issue or accept guest rooms when only
+ * the identity/text bootstrap is enabled. */
+export function guestVoiceGrantSecret(env:NodeJS.ProcessEnv=process.env):string|null {
+ return env.CS_ZARIA_GUEST_ROOM_ADMISSION==='true'?guestIdentitySecret(env):null
+}
+export function issueGuestVoiceGrant(identity:GuestIdentity,secret:string,
+ input:{room:string;participantIdentity:string;conversationId:string;nonce:string;galleryWork:string|null},
+ now=Date.now()) {
+ if(!Number.isSafeInteger(now)||identity.iat>now||identity.exp<=now||
+   !ROOM.test(input.room)||![input.participantIdentity,input.conversationId,input.nonce].every(v=>UUID.test(v))||
+   !(input.galleryWork===null||galleryWorkSlug(input.galleryWork)===input.galleryWork))throw new Error('Invalid guest voice grant')
+ const grant:GuestVoiceGrant={...input,purpose:GUEST_GRANT_PURPOSE,version:VERSION,audience:PRODUCTION_AUDIENCE,
+   host:'zaria',scope:'www.cafe-sativa.com',ownerId:guestConversationOwner(identity,secret),iat:now,
+   exp:Math.min(identity.exp,now+TTL_MS)}
+ const payload=Buffer.from(JSON.stringify(grant)).toString('base64url')
+ return {grant,token:payload+'.'+guestGrantMac(payload,secret).toString('base64url')}
+}
+export function verifyGuestVoiceGrant(token:string,secret:string,scope:string,audience:string,now=Date.now()):GuestVoiceGrant|null {
+ try {
+  if(secret.length<32||scope!=='www.cafe-sativa.com'||audience!==PRODUCTION_AUDIENCE||
+     !Number.isSafeInteger(now)||token.length>2048||!/^\w[\w-]*\.[\w-]+$/.test(token))return null
+  const [payload,sig]=token.split('.')
+  const actual=Buffer.from(sig,'base64url'),expected=guestGrantMac(payload,secret)
+  if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return null
+  const v=JSON.parse(Buffer.from(payload,'base64url').toString())
+  if(v.purpose!==GUEST_GRANT_PURPOSE||v.version!==VERSION||v.audience!==audience||v.host!=='zaria'||v.scope!==scope||
+     'userId' in v||typeof v.ownerId!=='string'||!OWNER_UUID.test(v.ownerId)||typeof v.room!=='string'||!ROOM.test(v.room)||
+     ![v.participantIdentity,v.conversationId,v.nonce].every(x=>typeof x==='string'&&UUID.test(x))||
+     !Number.isSafeInteger(v.iat)||!Number.isSafeInteger(v.exp)||v.iat>now||v.exp<=now||
+     v.exp-v.iat>TTL_MS||!(v.galleryWork===null||galleryWorkSlug(v.galleryWork)===v.galleryWork))return null
+  return v
+ }catch{return null}
 }

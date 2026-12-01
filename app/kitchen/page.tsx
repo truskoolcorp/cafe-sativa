@@ -1,3 +1,4 @@
+import { KitchenBarSeries } from '@/components/events/KitchenBarSeries'
 import type { Metadata } from 'next'
 import { CategoryPage } from '@/components/events/CategoryPage'
 import { RoomHost, RoomRecipes } from '@/components/events/HospitalityRoom'
@@ -27,6 +28,7 @@ export default async function KitchenPage() {
       scheduleTitle="Cooking classes and guest chefs"
       emptySchedule="No Kitchen sessions are on the calendar yet. Find a recipe below or ask Andromeda what to cook next."
       intro={<RoomHost id="andromeda" name="Andromeda Zouganelis" buttonLabel="Talk to Andromeda" description="Ask about Greek and Mediterranean cooking, ingredient swaps or what to serve together." scheduleLabel="See Kitchen events" recipeLabel="Find a recipe" />}
+      recurringProgram={<KitchenBarSeries compact />}
       afterContent={<RoomRecipes title="Recipes from The Kitchen" recipes={KITCHEN_RECIPES} library />}
     />
   )

@@ -46,6 +46,7 @@ type CategoryPageProps = {
   /** Called-out extra section above the grid, optional. */
   intro?: React.ReactNode
   /** Optional section rendered after the event grid (e.g. a podcast band). */
+  recurringProgram?: React.ReactNode
   afterContent?: React.ReactNode
 }
 
@@ -62,6 +63,7 @@ export async function CategoryPage({
   events,
   vipGateEnabled = false,
   intro,
+  recurringProgram,
   afterContent,
 }: CategoryPageProps) {
   const covers = editorialHero ? {} : await approvedVenueCovers()
@@ -85,7 +87,8 @@ export async function CategoryPage({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           {!scheduleTitle && <><SiteFeatures category={category} /><div className="mt-12" /></>}
           {scheduleTitle && <h2 id="room-schedule" className="mb-7 scroll-mt-24 font-heading text-3xl font-bold">{scheduleTitle}</h2>}
-          {events.length === 0 ? (
+          {recurringProgram && <div className="mb-8">{recurringProgram}</div>}
+          {events.length === 0 ? (recurringProgram ? null : (
             <div className="border border-border rounded-xl p-12 text-center max-w-2xl mx-auto">
               <Calendar className="w-8 h-8 text-primary mx-auto mb-4" />
               <p className="font-heading text-xl text-foreground mb-2">
@@ -100,7 +103,7 @@ export async function CategoryPage({
                 </Button>
               </div>
             </div>
-          ) : (
+          )) : (
             <>
               <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-10">
                 {!scheduleTitle && <h2 className="font-heading text-3xl font-bold text-foreground">Upcoming</h2>}

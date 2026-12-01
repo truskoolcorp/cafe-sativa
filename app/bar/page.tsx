@@ -1,3 +1,4 @@
+import { KitchenBarSeries } from '@/components/events/KitchenBarSeries'
 import type { Metadata } from 'next'
 import { CategoryPage } from '@/components/events/CategoryPage'
 import { RoomHost, RoomRecipes } from '@/components/events/HospitalityRoom'
@@ -27,6 +28,7 @@ export default async function BarPage() {
       scheduleTitle="Mixology classes and tastings"
       emptySchedule="There are no Bar classes or tastings on the calendar yet. Start with an alcohol-free recipe below."
       intro={<RoomHost id="laviche" name="Laviche Cárdenas" buttonLabel="Talk to Laviche" description="Ask Café Sativa’s lead host about drink pairings, alcohol-free swaps, or how to get the balance right in your glass." scheduleLabel="See Bar events" recipeLabel="Try a drink recipe" />}
+      recurringProgram={<KitchenBarSeries compact />}
       afterContent={<RoomRecipes title="Alcohol-free drinks to make at home" recipes={BAR_RECIPES} />}
     />
   )

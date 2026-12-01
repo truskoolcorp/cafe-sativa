@@ -3,6 +3,7 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import { Calendar } from 'lucide-react'
 import { EventCard } from '@/components/events/EventCard'
+import { KitchenBarSeries } from '@/components/events/KitchenBarSeries'
 import { Button } from '@/components/ui/button'
 import { getUpcomingEvents, type EventRow } from '@/lib/events'
 import { cn } from '@/lib/utils'
@@ -12,7 +13,7 @@ export const dynamic = 'force-dynamic'
 export const metadata: Metadata = {
   title: 'Events',
   description:
-    'Every upcoming event at Café Sativa — stage, kitchen, cigar lounge, and bar. Members included free, everyone welcome.',
+    'Explore Café Sativa’s upcoming events and recurring programs across the Stage, Kitchen, Gallery, and more.',
 }
 
 /**
@@ -83,6 +84,7 @@ export default async function EventsPage({
     : filter === 'community' ? { href: '/at-the-table', label: 'Explore At the Table' }
     : null
 
+  const showKitchenBar = filter === null || filter === 'kitchen' || filter === 'bar'
   const activeValue: EventRow['category'] | 'all' = filter ?? 'all'
 
   return (
@@ -124,9 +126,11 @@ export default async function EventsPage({
 
         {roomLink && <div className="mt-5 text-center"><Link href={roomLink.href} className="font-semibold text-primary hover:underline">{roomLink.label} →</Link></div>}
 
+        {showKitchenBar && <div className="mx-auto mt-10 max-w-5xl"><KitchenBarSeries /></div>}
+
         {/* Results */}
         <div className="mt-16">
-          {events.length === 0 ? (
+          {events.length === 0 ? (showKitchenBar ? null : (
             <div className="border border-border rounded-xl p-12 text-center max-w-2xl mx-auto">
               <Calendar className="w-8 h-8 text-primary mx-auto mb-4" />
               <p className="font-heading text-xl text-foreground mb-2">
@@ -153,7 +157,7 @@ export default async function EventsPage({
                 </div>
               )}
             </div>
-          ) : (
+          )) : (
             <>
               <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-8">
                 <p className="text-sm text-muted-foreground font-body">

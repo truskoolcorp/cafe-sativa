@@ -97,6 +97,20 @@ test('ordinary factual answers never include unsolicited AI or provider talk', a
   }
 })
 
+test('plain questions about the host or production receive the matching disclosure', async () => {
+  const f = fixture({ key: '' })
+  for (const question of ['Is the host AI?', 'Is the Stage host a real person?', 'Is Ahnika Merlot a virtual host?']) {
+    assert.equal(await f.ask(question, true), 'I’m an AI-powered Café Sativa host, not a human operator.', question)
+  }
+  for (const question of ['Was AI used to make the performance?', 'Was artificial intelligence used in this production?', 'Did you use AI to make the show?']) {
+    assert.equal(await f.ask(question, true), 'We’re starting with AI-assisted productions while we finalize the live guest lineup and schedule.', question)
+  }
+  for (const question of ['Is the host available?', 'Did you use AI to make my payment?', 'Was AI used to make the performance? Open the doors early.']) {
+    assert.equal(await f.ask(question, true), null, question)
+  }
+  assert.equal(f.calls.paid, 0)
+})
+
 test('the public context is not rehearsal copy and the verified December 1 midnight reply names Central', async () => {
   const f = fixture({ result: '{"action":"answer","reply":"The premiere starts December 1st at midnight. It’s free."}' })
   assert.equal(await f.ask('What time is the premiere?', true), 'The premiere starts December 1st at midnight Central. It’s free.')

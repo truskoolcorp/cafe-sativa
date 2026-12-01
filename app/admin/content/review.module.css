@@ -17,3 +17,14 @@
 .checklist{border-top:1px solid #786044;padding-top:18px;scroll-margin-top:100px}.checklist legend{font-size:1.15rem;font-weight:700;padding-right:12px}.check{display:flex;align-items:center;gap:14px;min-height:52px;padding:12px;border:1px solid #77634a;border-radius:8px;background:#30271c;margin:10px 0;cursor:pointer}.check:hover{border-color:#edba64}.check input{width:22px;height:22px;accent-color:#b2e4c4;flex-shrink:0}.actions{margin-top:20px}.reference{display:flex;justify-content:space-between;align-items:center;gap:16px;border:1px solid #695238;border-radius:10px;padding:18px;margin:12px 0}.reference p{margin-bottom:0}
 @media(max-width:640px){.page{padding:100px 16px 32px}.header{flex-direction:column;gap:10px}.card{padding:16px}.actions{align-items:stretch;flex-direction:column}.reference{align-items:flex-start;flex-direction:column}.nextAction{padding:14px}.header>.button{width:100%}}
 @media(prefers-reduced-motion:reduce){.button{transition:none}}
+
+.workflowLinks{display:flex;flex-wrap:wrap;gap:4px 24px;margin:0 0 24px}
+.inbox{background:#21180e;border:1px solid #927348;border-radius:12px;padding:18px 22px;margin:0 0 20px}
+.inbox h2{margin:0 0 8px}.inbox>p:last-child{margin-bottom:0}
+.queueDisclosure,.clipDisclosure{margin:12px 0;border:1px solid #695238;border-radius:9px;padding:0 14px}
+.queueDisclosure>summary,.clipDisclosure>summary{cursor:pointer;padding:12px 0;min-height:44px;color:#f5e1c4}
+.queueDisclosure>summary .meta,.clipDisclosure>summary .meta{margin-left:10px}
+.queueDisclosure>summary:focus-visible,.clipDisclosure>summary:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.clipRow{scroll-margin-top:100px}
+.clipDisclosure .card{margin-bottom:12px}
+@media(max-width:640px){.inbox{padding:14px}.workflowLinks{column-gap:16px}.clipDisclosure>summary .meta{display:block;margin-left:18px}}

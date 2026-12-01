@@ -24,7 +24,7 @@ export async function answerStageQuestion(input: {
   publicPremiere?: true
 }) {
   if (!safeStageConversationText(input.question)) return null
-  const disclosure = stageDisclosureAnswer(input.question)
+  const disclosure = stageDisclosureAnswer(input.question, input.publicPremiere === true)
   if (disclosure) return disclosure
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) {
@@ -42,7 +42,7 @@ export async function answerStageQuestion(input: {
   const provider = new Anthropic({ apiKey, timeout: 12000, maxRetries: 0 })
   const knownPremiere = input.publicPremiere === true || events.some(event => event.slug === AHNIKA_PREMIERE_SLUG && isCanonicalAhnikaPremiere(event))
   const context = input.publicPremiere
-    ? 'This is private attendee Q&A during the scheduled Stage premiere. For this verified room, Ahnika Merlot’s “Already Gone” starts Tuesday, December 1, 2026 at midnight Central. Watching is free and joining attendee chat requires signing in. The premiere and its live audience chat are distinct. Ahnika does not answer while she is on stage. Never claim to see or hear the audience or to have taken moderation actions.'
+    ? 'This is private attendee Q&A during the scheduled Stage premiere. For this verified room, Ahnika Merlot’s “Already Gone” starts Tuesday, December 1, 2026 at midnight Central. Watching is free and joining attendee chat requires signing in. The performance was recorded in advance; audience chat happens in real time when open. Only mention the recording when directly asked about the performance format. Do not imply that the performance or any staffing is live. Ahnika does not answer while she is on stage. Never claim to see or hear the audience or to have taken moderation actions.'
     : 'This is a solo rehearsal. The current viewer can start, pause and rewind their own playback without affecting the public premiere or anyone else. No moderator is on duty for this test. The rehearsal is not the scheduled public premiere.'
   try {
     const result = await generateConciergeResponse({

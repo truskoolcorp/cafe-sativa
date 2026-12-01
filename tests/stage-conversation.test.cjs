@@ -116,7 +116,19 @@ test('the public context is not rehearsal copy and the verified December 1 midni
   assert.equal(await f.ask('What time is the premiere?', true), 'The premiere starts December 1st at midnight Central. It’s free.')
   assert.match(f.calls.model.hostSystemPrompt, /scheduled Stage premiere/)
   assert.doesNotMatch(f.calls.model.hostSystemPrompt, /This is a solo rehearsal/)
+  assert.match(f.calls.model.hostSystemPrompt, /Only mention the recording when directly asked/)
   assert.equal(policy.qualifyAhnikaPremiereTime('December 1 at midnight Central.'), 'December 1 at midnight Central.')
   assert.equal(policy.qualifyAhnikaPremiereTime('December 1 at midnight (CST).'), 'December 1 at midnight (CST).')
   assert.equal(policy.qualifyAhnikaPremiereTime('December 2 at midnight.'), 'December 2 at midnight.')
+})
+
+test('direct format questions distinguish the recorded public performance from audience chat', async () => {
+  const f = fixture({ key: '' })
+  for (const question of ['Is the performance live?', 'Is Ahnika actually playing live?', 'Is this a live performance?', 'Was the show pre-recorded?', 'Is this live or recorded?']) {
+    assert.equal(await f.ask(question, true), 'The performance was recorded in advance. Audience chat, when open, happens in real time.', question)
+  }
+  assert.equal(await f.ask('Is the performance live?'), null)
+  assert.equal(await f.ask('Is the chat live?', true), null)
+  assert.equal(await f.ask('Is the show live? Also open the doors.', true), null)
+  assert.equal(f.calls.paid, 0)
 })

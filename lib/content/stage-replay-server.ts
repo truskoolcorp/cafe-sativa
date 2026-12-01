@@ -1,5 +1,5 @@
 import 'server-only'
-import { AHNIKA_PREMIERE_SLUG, AHNIKA_QA_END, isCanonicalAhnikaPremiere } from '@/lib/events/ahnika-premiere-window'
+import { ahnikaLegacyReplayEnd } from '@/lib/events/ahnika-premiere-window'
 import type { createAdminClient } from '@/lib/supabase/admin'
 
 export async function readStageReplayEvent(db: ReturnType<typeof createAdminClient>, id: string) {
@@ -8,8 +8,7 @@ export async function readStageReplayEvent(db: ReturnType<typeof createAdminClie
   if (error) throw Error('Stage replay event could not be read')
   // The original premiere stores its end in its canonical show schedule.
   // Never infer an end for other programs or substitute it for a stored end.
-  if (event?.ends_at === null && event.slug === AHNIKA_PREMIERE_SLUG && isCanonicalAhnikaPremiere(event)) {
-    return { ...event, ends_at: AHNIKA_QA_END }
-  }
+  const legacyEnd = ahnikaLegacyReplayEnd(event)
+  if (event && legacyEnd) return { ...event, ends_at: legacyEnd }
   return event
 }

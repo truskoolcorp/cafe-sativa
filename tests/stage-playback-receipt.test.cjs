@@ -54,6 +54,25 @@ test('holds conflicting, unauthenticated, partial, silent and future results', (
   assert.equal(result.performanceWindow, 'elapsed');
 });
 
+test('allows later receipt collection but not playback extending beyond the approved window', () => {
+  const laterReceipt = { ...completed, observedAt: '2026-12-01T06:03:19Z' };
+  assert.equal(reconcile(laterReceipt).distinctCompletedViewers, 1);
+  assert.equal(reconcile({ ...laterReceipt, firstFrameAt: '2026-12-01T06:01:39Z' }).distinctCompletedViewers, 0);
+  assert.equal(reconcile({ ...laterReceipt, playedMs: 99_701 }).distinctCompletedViewers, 0);
+});
+
+test('a bound unauthenticated failure contradicts a completion for the same session regardless of order', () => {
+  const failed = { ...completed, signedIn: false, viewerRef: undefined, outcome: 'failed' };
+  for (const observations of [[failed, completed], [completed, failed]]) {
+    const result = reconcile(...observations);
+    assert.equal(result.distinctCompletedViewers, 0);
+    assert.equal(result.conflictingSessionReceipts, 1);
+    assert.equal(result.signedInSessionReceipts, 1);
+  }
+  assert.equal(reconcile(failed).signedInSessionReceipts, 0);
+  assert.equal(reconcile(completed, { ...failed, sessionRef: 'session_b' }).distinctCompletedViewers, 1);
+});
+
 test('distinguishes boundaries and fails closed on unbound inputs', () => {
   assert.equal(reconcileStagePlayback(manifest, [], '2026-12-01T05:59:59Z').performanceWindow, 'upcoming');
   assert.equal(reconcileStagePlayback(manifest, [], manifest.startsAt).performanceWindow, 'open');

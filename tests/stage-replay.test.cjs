@@ -17,6 +17,7 @@ const approval = {
   eventId: '4a3eea09-16ac-478b-8519-f72aa137c316', eventSlug: 'fixture-show', title: 'Fixture show replay', description: 'Test only',
   startsAt: '2026-12-01T06:00:00.000Z', endsAt: '2026-12-01T06:16:39.700Z', releaseAt: '2026-12-01T06:17:00.000Z',
   approvedAt: '2026-11-30T06:00:00.000Z', approvalRef: 'review:01', rightsRef: 'rights:01', qaRef: 'qa:01', sha256: 'a'.repeat(64),
+  coverage: { introEndsMs: 28_000, performanceStartsMs: 30_000, performanceEndsMs: 129_700, runtimeMs: 132_000, runOfShowRef: 'run-card:01' },
 };
 const now = Date.parse(approval.releaseAt);
 const event = { id: approval.eventId, slug: approval.eventSlug, category: 'stage', status: 'scheduled', starts_at: approval.startsAt, ends_at: approval.endsAt };
@@ -41,6 +42,19 @@ test('requires explicit complete approval, legitimate exact time, and nonduplica
     [{ ...approval, startsAt: '2026-11-31T06:00:00.000Z' }], [{ ...approval, releaseAt: approval.startsAt }],
     [{ ...approval, approvedAt: '2026-12-01T07:00:00.000Z' }],
   ]) assert.throws(() => readStageReplayApprovals(JSON.stringify(bad)));
+});
+
+test('requires a reviewed intro and performance within the full export', () => {
+  for (const coverage of [undefined, { ...approval.coverage, introEndsMs: 0 },
+    { ...approval.coverage, performanceStartsMs: 20_000 },
+    { ...approval.coverage, performanceEndsMs: 30_000 },
+    { ...approval.coverage, runtimeMs: 38_000 },
+    { ...approval.coverage, runtimeMs: 132_000.1 },
+    { ...approval.coverage, runOfShowRef: '' }]) {
+    assert.throws(() => readStageReplayApprovals(JSON.stringify([{ ...approval, coverage }])), /Invalid Stage replay manifest/);
+  }
+  const noClosing = { ...approval, coverage: { ...approval.coverage, runtimeMs: approval.coverage.performanceEndsMs } };
+  assert.deepEqual(readStageReplayApprovals(JSON.stringify([noClosing])), [noClosing]);
 });
 
 test('holds before release, on event mismatch or when event changes during verification', async () => {

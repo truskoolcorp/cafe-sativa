@@ -10,6 +10,7 @@ type Approval = {
   eventId: string; eventSlug: string; title: string; description: string;
   startsAt: string; endsAt: string; releaseAt: string; approvedAt: string;
   approvalRef: string; rightsRef: string; qaRef: string; sha256: string;
+  coverage: { introEndsMs: number; performanceStartsMs: number; performanceEndsMs: number; runtimeMs: number; runOfShowRef: string };
 }
 type StageEvent = { id: string; slug: string; category: string | null; status: string; starts_at: string; ends_at: string | null }
 
@@ -27,6 +28,15 @@ function valid(value: unknown): value is Approval {
   }
   if (typeof row.title !== 'string' || !row.title.trim() || row.title.length > 240 || typeof row.description !== 'string' || row.description.length > 2500) return false
   if (!utc(row.startsAt) || !utc(row.endsAt) || !utc(row.releaseAt) || !utc(row.approvedAt)) return false
+  const c = row.coverage
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return false
+  const { introEndsMs, performanceStartsMs, performanceEndsMs, runtimeMs, runOfShowRef } = c as Record<string, unknown>
+  if (typeof runOfShowRef !== 'string' || !reference.test(runOfShowRef) ||
+      typeof introEndsMs !== 'number' || typeof performanceStartsMs !== 'number' ||
+      typeof performanceEndsMs !== 'number' || typeof runtimeMs !== 'number' ||
+      ![introEndsMs, performanceStartsMs, performanceEndsMs, runtimeMs].every(Number.isSafeInteger) ||
+      introEndsMs <= 0 || performanceStartsMs < introEndsMs ||
+      performanceEndsMs <= performanceStartsMs || runtimeMs < performanceEndsMs) return false
   return row.startsAt < row.endsAt && row.endsAt <= row.releaseAt && row.approvedAt <= row.releaseAt
 }
 

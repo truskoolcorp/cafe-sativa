@@ -4,6 +4,15 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readStageReplayApprovals, publishStageReplay, stageReplayAsset, stageReplayRow, stageReplayMatches } = require('../lib/content/stage-replay.ts');
 
+function premiereWindow() {
+  // Node's standalone TypeScript runner needs the extension Next resolves for us.
+  const hook = require('node:module').registerHooks({ resolve(specifier, context, next) {
+    if (specifier === './stage-lobby' && context.parentURL?.endsWith('/ahnika-premiere-window.ts')) return next('./stage-lobby.ts', context);
+    return next(specifier, context);
+  } });
+  try { return require('../lib/events/ahnika-premiere-window.ts'); } finally { hook.deregister(); }
+}
+
 const approval = {
   eventId: '4a3eea09-16ac-478b-8519-f72aa137c316', eventSlug: 'fixture-show', title: 'Fixture show replay', description: 'Test only',
   startsAt: '2026-12-01T06:00:00.000Z', endsAt: '2026-12-01T06:16:39.700Z', releaseAt: '2026-12-01T06:17:00.000Z',
@@ -66,4 +75,18 @@ test('cannot publish on verification failure; playback binding rejects changed o
   assert.equal(stageReplayMatches(approval, stageReplayRow(approval)), true);
   assert.equal(stageReplayMatches(approval, { ...stageReplayRow(approval), storage_path: 'wrong.mp4' }), false);
   assert.equal(stageReplayMatches(approval, { ...stageReplayRow(approval), status: 'held' }), false);
+});
+
+test('preserves the original replay cutoff for ended events without opening the premiere', () => {
+  const { ahnikaLegacyReplayEnd, isCanonicalAhnikaPremiere, AHNIKA_PREMIERE_START } = premiereWindow();
+  const original = { slug: 'ahnika-already-gone', category: 'stage', starts_at: AHNIKA_PREMIERE_START, presenter_name: 'Ahnika Merlot', ticket_price_cents: 0, ends_at: null };
+  for (const status of ['scheduled', 'ended', 'completed']) {
+    assert.equal(ahnikaLegacyReplayEnd({ ...original, status }), '2026-12-01T06:16:39.700Z');
+  }
+  assert.equal(isCanonicalAhnikaPremiere({ ...original, status: 'ended' }), false);
+  assert.equal(ahnikaLegacyReplayEnd({ ...original, status: 'live' }), null);
+  assert.equal(ahnikaLegacyReplayEnd({ ...original, status: 'cancelled' }), null);
+  for (const changed of [{ slug: 'another-show' }, { starts_at: '2026-12-02T06:00:00.000Z' }, { presenter_name: 'Another Artist' }, { ticket_price_cents: 1 }, { ends_at: '2026-12-01T06:30:00.000Z' }]) {
+    assert.equal(ahnikaLegacyReplayEnd({ ...original, status: 'ended', ...changed }), null);
+  }
 });

@@ -25,6 +25,7 @@ function reconcileStagePlayback(manifest, receipts, asOf) {
   }
   let transport = 'unverified';
   const sessions = new Map();
+  const signedInSessions = new Set();
   const conflicting = new Set();
   let ignored = 0;
   for (const receipt of receipts) {
@@ -48,17 +49,18 @@ function reconcileStagePlayback(manifest, receipts, asOf) {
     }
 
     if (receipt.kind === 'hosted-viewer' && typeof receipt.sessionRef === 'string' && opaque.test(receipt.sessionRef) &&
-        typeof receipt.viewerRef === 'string' && opaque.test(receipt.viewerRef) &&
-        receipt.signedIn === true && ['completed', 'failed', 'partial'].includes(receipt.outcome)) {
+        typeof receipt.signedIn === 'boolean' && ['completed', 'failed', 'partial'].includes(receipt.outcome)) {
       const key = receipt.sessionRef;
+      const viewerRef = receipt.signedIn && typeof receipt.viewerRef === 'string' && opaque.test(receipt.viewerRef) ? receipt.viewerRef : null;
+      if (viewerRef) signedInSessions.add(key);
       const firstFrame = timestamp(receipt.firstFrameAt);
-      const completed = receipt.outcome === 'completed' && Number.isFinite(firstFrame) && firstFrame >= start &&
-        firstFrame < end && firstFrame <= at && receipt.audioConfirmed === true && receipt.endedConfirmed === true &&
+      const completed = viewerRef !== null && receipt.outcome === 'completed' && Number.isFinite(firstFrame) &&
+        firstFrame >= start && firstFrame < end && receipt.audioConfirmed === true && receipt.endedConfirmed === true &&
         Number.isSafeInteger(receipt.playedMs) && receipt.playedMs >= end - start &&
-        at >= firstFrame + receipt.playedMs;
+        firstFrame + receipt.playedMs <= end && firstFrame + receipt.playedMs <= at;
       const previous = sessions.get(key);
-      if (previous && (previous.completed !== completed || previous.viewerRef !== receipt.viewerRef)) conflicting.add(key);
-      sessions.set(key, { completed, viewerRef: receipt.viewerRef });
+      if (previous && (previous.completed !== completed || previous.viewerRef !== viewerRef)) conflicting.add(key);
+      sessions.set(key, { completed, viewerRef });
       continue;
     }
 
@@ -73,7 +75,7 @@ function reconcileStagePlayback(manifest, receipts, asOf) {
     performanceWindow: now < start ? 'upcoming' : now < end ? 'open' : 'elapsed',
     originTransport: transport,
     distinctCompletedViewers: completedViewers.size,
-    signedInSessionReceipts: sessions.size,
+    signedInSessionReceipts: signedInSessions.size,
     conflictingSessionReceipts: conflicting.size,
     ignoredReceipts: ignored,
   };

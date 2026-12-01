@@ -8,10 +8,15 @@ import { formatEventDate } from '@/lib/events'
 import { findKitchenBar, SERIES_PATH, SERIES_TITLE, upcomingKitchenBar } from '@/lib/events/kitchen-bar-series'
 
 export const dynamic = 'force-dynamic'
-export const metadata: Metadata = {
+export function generateMetadata({ searchParams }: { searchParams: { date?: string | string[] } }): Metadata {
+  const slot = searchParams.date === undefined ? upcomingKitchenBar(new Date(), 1)[0] : findKitchenBar(searchParams.date)
+  const card = slot ? 'https://www.cafe-sativa.com' + SERIES_PATH + '/card?date=' + slot.date : null
+  return {
   title: SERIES_TITLE,
   description: 'A weekly self-guided cook-along with a Mediterranean recipe and an alcohol-free drink from Café Sativa.',
   alternates: { canonical: 'https://www.cafe-sativa.com' + SERIES_PATH },
+  ...(card ? { openGraph: { images: [{ url: card, width: 1200, height: 630, alt: 'Saturday Kitchen and Bar: a free self-guided recipe pairing' }] } } : {}),
+  }
 }
 
 export default function KitchenBarPage({ searchParams }: { searchParams: { date?: string | string[] } }) {
@@ -26,7 +31,7 @@ export default function KitchenBarPage({ searchParams }: { searchParams: { date?
   const isPast = Date.parse(slot.endsAt) <= now.getTime()
   const canSave = Date.parse(slot.startsAt) > now.getTime()
   return (
-    <main className="min-h-screen bg-background pt-24">
+    <div className="min-h-screen bg-background pt-24">
       <div className="mx-auto max-w-5xl px-4 pb-10 sm:px-6 lg:px-8">
         <Link href="/events" className="text-sm font-semibold text-primary hover:underline">← All events</Link>
         <p className="mt-8 text-xs font-semibold uppercase tracking-widest text-primary">Weekly series · Free · Self-guided</p>
@@ -45,6 +50,6 @@ export default function KitchenBarPage({ searchParams }: { searchParams: { date?
       </div>
       <RoomRecipes title="This pairing’s recipes" recipes={[dish, drink]} />
       <div className="mx-auto max-w-5xl px-4 py-12 sm:px-6 lg:px-8"><KitchenBarSeries /></div>
-    </main>
+    </div>
   )
 }

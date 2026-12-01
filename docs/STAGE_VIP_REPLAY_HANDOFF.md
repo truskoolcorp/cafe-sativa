@@ -1,0 +1,13 @@
+# Stage to VIP replay handoff
+
+The archive uses the existing VIP playback route. The Stage worker only registers recordings; registration does not certify playback, reopen an ended show, or publish a social post.
+
+1. A release operator records exact replay-specific approval, rights, and QA for the final cut. A premiere approval, probe, preview cut, or file name is not replay approval.
+2. Stage those exact bytes as an MP4 in the production application's private `cs-stage-vip-replays` bucket under `<event UUID>/<lowercase SHA-256>.mp4`. Upload without overwrite; restrict writes to the approved ingest path and never replace bytes at that key. Do not copy a production credential into preview. The existing private MP4 verifier limits this lane to 50 MiB.
+3. Configure the server-only `CS_STAGE_REPLAY_APPROVALS` JSON array. Each approval contains `eventId`, `eventSlug`, `title`, `description`, `startsAt`, `endsAt`, `releaseAt`, `approvedAt`, `approvalRef`, `rightsRef`, `qaRef`, and `sha256`. Use exact UTC ISO instants with milliseconds. The bound event must have matching start and end times and be in the Stage category. Choose `releaseAt` at or after the canonical event end, including any hosted segment. No automatic release from a partially populated or guessed manifest.
+4. After the protected hosted checks and change approval, enable `CS_STAGE_REPLAY_PUBLISH_ENABLED=true` only on the intended deployment. The existing `CRON_SECRET` guards `/api/content/stage-replay`. The worker runs every 15 minutes, verifies at most one new MP4 per run, and inserts without overwriting. Repeated and concurrent runs preserve one archive row per event. The worker reports held items as an unsuccessful check with sanitized outcome counts. Inspect the cron/runtime logs before acting on repeated holds.
+5. Verify the archive and signed playback from a real active VIP account and verify that an anonymous visitor and a signed-in non-VIP cannot play it. Keep the approved manifest entry for as long as that replay should be visible. Removing the entry from the active deployment hides the archive item and prevents new signatures; a previously issued link can remain valid until its 120-second expiry. Disabling only the publisher stops new registrations; it does not revoke a replay.
+
+The original “Already Gone” premiere does not have a database end time. The adapter uses its existing canonical Q&A cutoff only when the original premiere identity still matches and the stored end is absent. Later programs must supply their own stored end.
+
+The manifest, flags, and private storage are operational prerequisites. This PR supplies no media, schedule changes, live configuration, or approval for any show.

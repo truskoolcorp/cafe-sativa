@@ -14,10 +14,10 @@ const hook = registerHooks({ resolve(specifier, context, next) {
   }
   return next(specifier, context);
 } });
-let makeStageAsAiredReceipt, prepareRecentStageAsAiredReceipt, assertStageAsAiredSource;
+let makeStageAsAiredReceipt, prepareRecentStageAsAiredReceipt, assertStageAsAiredSource, storeStageRecorderReport;
 try {
   ({ makeStageAsAiredReceipt } = require('../lib/content/stage-replay-evidence.ts'));
-  ({ prepareRecentStageAsAiredReceipt, assertStageAsAiredSource } = require('../lib/content/stage-replay-server.ts'));
+  ({ prepareRecentStageAsAiredReceipt, assertStageAsAiredSource, storeStageRecorderReport } = require('../lib/content/stage-replay-server.ts'));
 } finally { hook.deregister(); }
 const { readStageAsAiredApproval, publishStageReplay, stageReplayAsset } = require('../lib/content/stage-replay.ts');
 
@@ -94,14 +94,15 @@ test('private worker binds handoff to both immutable sources, with no overwrite 
   const approvalPath = `locked-stage-approvals-v1/${eventId}.json`;
   const sourcePath = `production-playback-v1/${eventId}.json`;
   const outputPath = `as-aired-v1/${eventId}.json`;
-  const objects = new Map([[approvalPath, JSON.stringify(approval)], [sourcePath, JSON.stringify(evidence)]]);
+  const rawEvidence = JSON.stringify(evidence);
+  const objects = new Map([[approvalPath, JSON.stringify(approval)]]);
   let status = 'scheduled', publicBucket = false, uploads = 0;
   const storage = {
     list: async (prefix, { search } = {}) => ({ data: [...objects.entries()].filter(([key]) => key.startsWith(`${prefix}/`) && (!search || key.endsWith(`/${search}`)))
       .map(([key, value]) => ({ name: key.split('/').at(-1), id: 'test-storage-id', metadata: { size: Buffer.byteLength(value) } })) }),
     download: async (key) => ({ data: objects.has(key) ? new Blob([objects.get(key)]) : null }),
     upload: async (key, value, options) => {
-      assert.equal(key, outputPath);
+      assert.ok([outputPath, sourcePath].includes(key));
       assert.equal(options.upsert, false);
       assert.equal(objects.has(key), false);
       uploads++;
@@ -115,13 +116,19 @@ test('private worker binds handoff to both immutable sources, with no overwrite 
       id: eventId, slug: approval.eventSlug, category: 'stage', status, starts_at: approval.startsAt, ends_at: approval.endsAt,
     } }) }) }) }),
   };
-  assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, now), { prepared: 0, held: 1, capped: false });
+  const verify = async (asset) => { assert.deepEqual(asset, stageReplayAsset(approval)); return { length: 430_000 }; };
+  await assert.rejects(storeStageRecorderReport(db, eventId, rawEvidence, now, verify), /Stage event has not completed/);
+  assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, now), { prepared: 0, held: 0, capped: false });
   assert.equal(uploads, 0);
   status = 'completed';
+  await assert.rejects(storeStageRecorderReport(db, eventId, rawEvidence, now, async () => ({ length: 100 })), /size differs/);
+  assert.equal(await storeStageRecorderReport(db, eventId, rawEvidence, now, verify), 'recorded');
+  assert.equal(await storeStageRecorderReport(db, eventId, rawEvidence, now, verify), 'already_recorded');
+  await assert.rejects(storeStageRecorderReport(db, eventId, rawEvidence + ' ', now, verify), /Conflicting Stage recorder report/);
   assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, now), { prepared: 1, held: 0, capped: false });
   assert.equal((await assertStageAsAiredSource(db, eventId, now)).mediaBytes, 430_000);
   assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, now), { prepared: 0, held: 0, capped: false });
-  assert.equal(uploads, 1);
+  assert.equal(uploads, 2);
   objects.delete(sourcePath);
   await assert.rejects(assertStageAsAiredSource(db, eventId, now), /Missing Stage playback source/);
   publicBucket = true;

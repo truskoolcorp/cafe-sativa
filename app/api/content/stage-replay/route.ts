@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { cronAuthorized } from '@/lib/content/auth'
 import { verifiedMusicBytes } from '@/lib/content/music-release-server'
-import { isExistingAhnikaArchive, publishStageReplay, readStageReplayApprovals, stageReplayDue, STAGE_REPLAY_COLUMNS } from '@/lib/content/stage-replay'
-import { readRecentStageAsAiredReceipts, readStageReplayEvent } from '@/lib/content/stage-replay-server'
+import { isExistingAhnikaArchive, publishStageReplay, readStageReplayApprovals, stageReplayDue, stageReplayMatches, stageReplayRow, STAGE_REPLAY_COLUMNS } from '@/lib/content/stage-replay'
+import { assertStageAsAiredSource, prepareRecentStageAsAiredReceipt, readRecentStageAsAiredReceipts, readStageReplayEvent } from '@/lib/content/stage-replay-server'
 import { createAdminClient } from '@/lib/supabase/admin'
 
 export const dynamic = 'force-dynamic'
@@ -21,7 +21,13 @@ export async function GET(req: NextRequest) {
     try { legacy = readStageReplayApprovals(process.env.CS_STAGE_REPLAY_APPROVALS).filter(isExistingAhnikaArchive) }
     catch { outcomes.legacy_approval_unavailable = 1 }
     let asAired: typeof legacy = []
-    if (process.env.CS_STAGE_AS_AIRED_REPLAY_ENABLED === 'true') {
+    if (process.env.CS_STAGE_AS_AIRED_REPLAY_ENABLED === 'true' && process.env.VERCEL_ENV === 'production') {
+      try {
+        const prepared = await prepareRecentStageAsAiredReceipt(db, now)
+        if (prepared.prepared) outcomes.as_aired_prepared = prepared.prepared
+        if (prepared.held) outcomes.as_aired_playback_held = prepared.held
+        if (prepared.capped) outcomes.as_aired_scan_capped = 1
+      } catch { outcomes.as_aired_playback_unavailable = 1 }
       try {
         const receipts = await readRecentStageAsAiredReceipts(db)
         asAired = receipts.approvals
@@ -31,7 +37,7 @@ export async function GET(req: NextRequest) {
     }
     const due = [...legacy, ...asAired].filter(row => stageReplayDue(row, now)).sort((a, b) => a.releaseAt.localeCompare(b.releaseAt) || a.eventId.localeCompare(b.eventId))
     if (!due.length && !Object.keys(outcomes).length) return NextResponse.json({ state: 'no_due_approval' }, { headers })
-    const heldOutcome = () => Object.keys(outcomes).some(key => !['registered', 'already_registered', 'as_aired_scan_capped'].includes(key))
+    const heldOutcome = () => Object.keys(outcomes).some(key => !['registered', 'already_registered', 'as_aired_scan_capped', 'as_aired_prepared'].includes(key))
     const offset = due.length ? Math.floor(now / (15 * 60 * 1000)) % due.length : 0
     const ordered = [...due.slice(offset), ...due.slice(0, offset)]
     let mediaAttempted = false
@@ -48,7 +54,10 @@ export async function GET(req: NextRequest) {
           },
           verify: async asset => {
             mediaAttempted = true
-            await verifiedMusicBytes(db, asset)
+            const source = isExistingAhnikaArchive(approval) ? null : await assertStageAsAiredSource(db, approval.eventId, now)
+            if (source && !stageReplayMatches(source.approval, stageReplayRow(approval))) throw Error('Stage replay evidence no longer matches')
+            const bytes = await verifiedMusicBytes(db, asset)
+            if (source && bytes.length !== source.mediaBytes) throw Error('Stage replay size differs from production evidence')
           },
           insertMissing: async row => {
             const result = await db.from('cs_vip_recordings').upsert(row, { onConflict: 'id', ignoreDuplicates: true })

@@ -19,8 +19,8 @@ create unique index cookbook_one_active_order
 alter table public.cookbook_orders enable row level security;
 revoke all on public.cookbook_orders from public, anon, authenticated;
 grant select,insert,update on public.cookbook_orders to service_role;
-insert into storage.buckets (id,name,public,file_size_limit,allowed_mime_types)
-values ('cookbook-releases','cookbook-releases',false,4194304,array['application/pdf']);
+-- Provision cookbook-releases through the managed Storage API before enabling sales.
+-- This migration only installs application tables, functions and an access policy.
 -- This restriction also applies if a future policy broadly grants access to other buckets.
 create policy cookbook_no_client_storage on storage.objects as restrictive
 for all to anon,authenticated

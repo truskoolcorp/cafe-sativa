@@ -7,6 +7,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { AlertCircle, CheckCircle2 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
+import { cookbookAuthHref } from '@/lib/cookbook/auth-return'
 import { AuthCard } from '@/components/auth/AuthCard'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -21,7 +22,8 @@ import { Input } from '@/components/ui/input'
  *  - On success, shows a confirmation banner then redirects to
  *    /auth/signin after 1.2s
  *
- * Known UX gap left for later: this page does NOT preserve the
+ * Cookbook purchases preserve a narrow, allowlisted return. Other
+ * flows retain their existing behavior: this page does not preserve the
  * `redirect` query param on sign-up the way /auth/signin does. So
  * if a visitor bounces through signup from /membership?intent=vip,
  * they end up at /auth/signin and have to re-authenticate before
@@ -32,6 +34,7 @@ import { Input } from '@/components/ui/input'
 export default function SignUpPage() {
   const router = useRouter()
 
+  const [signInHref, setSignInHref] = useState('/auth/signin')
   const [mounted, setMounted] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -41,6 +44,7 @@ export default function SignUpPage() {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
+    setSignInHref(cookbookAuthHref('signin', new URLSearchParams(window.location.search).get('next')))
     setMounted(true)
   }, [])
 
@@ -87,11 +91,13 @@ export default function SignUpPage() {
       }
 
       setMessage(
-        'Account created. Check your email for a confirmation link if email verification is enabled.'
+        signInHref === '/auth/signin'
+          ? 'Account created. Check your email for a confirmation link if email verification is enabled.'
+          : 'Account created. If we sent you a confirmation email, open it and return to this tab to sign in and continue to the cookbook.'
       )
 
       setTimeout(() => {
-        router.push('/auth/signin')
+        router.push(signInHref)
       }, 1200)
     } catch (err: any) {
       setError(err?.message || 'Sign-up failed.')
@@ -111,7 +117,7 @@ export default function SignUpPage() {
         <>
           Already have an account?{' '}
           <Link
-            href="/auth/signin"
+            href={signInHref}
             className="text-primary hover:underline font-body font-semibold"
           >
             Sign in

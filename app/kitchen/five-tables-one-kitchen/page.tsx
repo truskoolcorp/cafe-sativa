@@ -2,6 +2,10 @@ import type { Metadata } from 'next'
 import Image from 'next/image'
 import Link from 'next/link'
 import { COOKBOOK_COVER, COOKBOOK_PREVIEW } from '@/components/events/KitchenCookbookCard'
+import { commerceConfig, cookbookSource } from '@/lib/cookbook/policy'
+import { cookbookRequestUrl } from '@/lib/cookbook/request-url'
+
+export const dynamic='force-dynamic'
 
 export const metadata: Metadata = {
   title: 'Five Tables, One Kitchen by Andromeda Zouganelis',
@@ -17,7 +21,9 @@ const tables = [
   ['Loma Linda', 'What the orchard brings'],
 ] as const
 
-export default function CookbookPreviewPage() {
+export default function CookbookPreviewPage({searchParams}:{searchParams:{from?:string|string[];checkout?:string}}) {
+  const c=commerceConfig(process.env,cookbookRequestUrl())
+  const source=cookbookSource(searchParams.from)
   return (
     <main className="mx-auto max-w-5xl px-4 pb-20 pt-24 sm:px-6 lg:px-8">
       <Link href="/kitchen" className="text-sm font-semibold text-primary hover:underline">← Back to The Kitchen</Link>
@@ -27,7 +33,12 @@ export default function CookbookPreviewPage() {
           <h1 className="mt-3 font-heading text-4xl font-bold sm:text-6xl">Five Tables, One Kitchen</h1>
           <p className="mt-3 text-lg font-semibold">Andromeda Zouganelis</p>
           <p className="mt-4 leading-relaxed text-muted-foreground">Twenty plant-forward recipes inspired by five food traditions, with a working pantry and two menus for good company.</p>
-          <p className="mt-3 text-sm text-muted-foreground">Free preview. The full cookbook isn’t on sale yet.</p>
+          <p className="mt-3 text-sm text-muted-foreground">{c?.sell ? (c.live ? 'Free preview. Full cookbook available as a digital PDF.' : 'Local test only. Checkout delivers a dummy PDF.') : 'Free preview. The full cookbook isn’t on sale yet.'}</p>
+          {c?.sell && <form method="post" action={'/api/cookbook/checkout?from='+source} className="mt-4">
+            <button type="submit" className="rounded-md bg-primary px-4 py-2 font-semibold text-primary-foreground">{c.live?'Buy the cookbook':'Test checkout'} · {(c.cents/100).toLocaleString('en-US',{style:'currency',currency:'USD'})}</button>
+          </form>}
+          {searchParams.checkout==='expired' && c?.sell && <p className="mt-3 text-sm">That checkout expired. You can try again.</p>}
+          {c && <Link className="mt-4 inline-block text-sm font-semibold text-primary hover:underline" href={COOKBOOK_PREVIEW+'/order'}>Find my cookbook</Link>}
         </div>
         <Image src={COOKBOOK_COVER} alt="A shared bean supper with bread, lemon and olive leaves" width={900} height={1125} className="h-auto w-full rounded-xl" />
       </div>

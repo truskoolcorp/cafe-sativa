@@ -1,0 +1,40 @@
+name: Cookbook private commerce gate
+on:
+  pull_request:
+    paths:
+      - 'app/api/cookbook/**'
+      - 'app/kitchen/five-tables-one-kitchen/**'
+      - 'lib/cookbook/**'
+      - 'supabase/migrations/*cookbook*'
+      - 'tests/cookbook-*'
+      - '.github/workflows/cookbook-private-commerce.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: cookbook_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d cookbook_fixture"
+          --health-interval 10s --health-timeout 5s --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: node --test tests/cookbook-commerce.test.cjs
+      - run: npx tsc --noEmit --incremental false
+      - name: Verify the migration on disposable Postgres
+        env:
+          PGPASSWORD: local_fixture_only
+        run: psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d cookbook_fixture -f tests/cookbook-postgres-fixture.sql -f supabase/migrations/20261202202500_cookbook_private_orders.sql -f tests/cookbook-private-orders.sql

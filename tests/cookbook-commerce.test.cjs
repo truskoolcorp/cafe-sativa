@@ -167,3 +167,20 @@ test('Saturday event source survives the sign-in return and reaches the reserved
   assert.equal(x.state.creates.length,1)
   assert.equal(new URL(x.state.creates[0][0].cancel_url).searchParams.get('from'),'saturday_kitchen_bar')
 })
+
+test('new-account links preserve only the exact cookbook return and allowed sources',()=>{
+  const {cookbookAuthHref}=load('lib/cookbook/auth-return.ts',{'./policy':policy})
+  for(const source of ['direct','kitchen','saturday_kitchen_bar']){
+    const next=policy.PATH+'?from='+source
+    const signup=new URL(cookbookAuthHref('signup',next),origin)
+    assert.equal(signup.pathname,'/auth/signup')
+    assert.equal(signup.searchParams.get('next'),next)
+    const signin=new URL(cookbookAuthHref('signin',signup.searchParams.get('next')),origin)
+    assert.equal(signin.pathname,'/auth/signin')
+    assert.equal(signin.searchParams.get('next'),next)
+  }
+  for(const next of [null,'/account',policy.PATH+'?from=other']){
+    assert.equal(cookbookAuthHref('signup',next),'/auth/signup')
+    assert.equal(cookbookAuthHref('signin',next),'/auth/signin')
+  }
+})

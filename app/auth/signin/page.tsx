@@ -7,6 +7,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { AlertCircle } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
+import { cookbookAuthHref } from '@/lib/cookbook/auth-return'
 import { AuthCard } from '@/components/auth/AuthCard'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -181,6 +182,13 @@ function SignInSkeleton() {
   )
 }
 
+function SignUpLink() {
+  const params = useSearchParams()
+  return <Link href={cookbookAuthHref('signup', params.get('next'))} className="text-primary hover:underline font-body font-semibold">
+    Sign up free
+  </Link>
+}
+
 export default function SignInPage() {
   return (
     <AuthCard
@@ -188,12 +196,9 @@ export default function SignInPage() {
       footer={
         <>
           Don&rsquo;t have an account?{' '}
-          <Link
-            href="/auth/signup"
-            className="text-primary hover:underline font-body font-semibold"
-          >
-            Sign up free
-          </Link>
+          <Suspense fallback={<Link href="/auth/signup">Sign up free</Link>}>
+            <SignUpLink />
+          </Suspense>
         </>
       }
     >

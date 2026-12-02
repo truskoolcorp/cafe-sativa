@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'app/api/cookbook/**'
+      - 'app/api/webhooks/stripe/route.ts'
       - 'app/kitchen/five-tables-one-kitchen/**'
       - 'lib/cookbook/**'
       - 'supabase/migrations/*cookbook*'

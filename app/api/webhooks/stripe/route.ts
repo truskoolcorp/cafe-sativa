@@ -18,6 +18,14 @@ export async function POST(req: Request) {
   try { event = stripe.webhooks.constructEvent(rawBody, signature, webhookSecret) }
   catch { return NextResponse.json({ error: 'Invalid signature.' }, { status: 400 }) }
 
+  // Stripe copies the PaymentIntent metadata to its Charge when created.
+  // Route only the cookbook's events, leaving every existing product unchanged.
+  if ((event.type === 'checkout.session.completed' || event.type === 'charge.refunded') &&
+      event.data.object.metadata?.kind === 'cookbook_order') {
+    const { receiveLiveCookbookEvent } = await import('@/lib/cookbook/webhook')
+    return receiveLiveCookbookEvent(event, req.url)
+  }
+
   const admin = createAdminClient()
 
   try {

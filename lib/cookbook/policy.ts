@@ -21,8 +21,8 @@ export function commerceConfig(env: NodeJS.ProcessEnv, requestUrl: string, newSa
   if(live ? dataUrl.protocol!=='https:' || dataUrl.origin!==env.COOKBOOK_SUPABASE_ORIGIN
     : dataUrl.protocol!=='http:' || !['localhost','127.0.0.1'].includes(dataUrl.hostname)) return null
   const merchant = env.COOKBOOK_STRIPE_ACCOUNT_ID ?? ''
-  const key = env.COOKBOOK_STRIPE_SECRET_KEY ?? ''
-  const secret = env.COOKBOOK_STRIPE_WEBHOOK_SECRET ?? ''
+  const key = (live ? env.STRIPE_SECRET_KEY : env.COOKBOOK_STRIPE_SECRET_KEY) ?? ''
+  const secret = (live ? env.STRIPE_WEBHOOK_SECRET : env.COOKBOOK_STRIPE_WEBHOOK_SECRET) ?? ''
   if (!/^acct_[A-Za-z0-9]+$/.test(merchant) || !key.startsWith(live ? 'sk_live_' : 'sk_test_') || !/^whsec_[A-Za-z0-9]+$/.test(secret)) return null
   const edition = env.COOKBOOK_EDITION ?? ''
   const sha256 = env.COOKBOOK_PDF_SHA256 ?? ''

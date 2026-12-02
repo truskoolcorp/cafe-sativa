@@ -50,6 +50,7 @@ function setup(opts={}){
         return true}},
     '@/lib/supabase/server':{createClient:()=>({auth:{getUser:async()=>({data:{user:state.actor?{id:state.actor}:null}})}})}
   }
+  api['@/lib/cookbook/webhook']=load('lib/cookbook/webhook.ts',api)
   const route=()=>({checkout:load('app/api/cookbook/checkout/route.ts',api,opts.env).POST,
     webhook:load('app/api/cookbook/webhook/route.ts',api,opts.env).POST,
     download:load('app/api/cookbook/download/route.ts',api,opts.env).GET})
@@ -73,7 +74,7 @@ test('production and local modes have independent, fail-closed sales settings',(
   assert.equal(policy.commerceConfig({...env,COOKBOOK_SALES_ENABLED:'false'},origin,true),null)
   assert.equal(policy.commerceConfig({...env,COOKBOOK_EDITION:'real-edition'},origin,true),null)
   const live={...env,NEXT_PUBLIC_SUPABASE_URL:'https://db.invalid',COOKBOOK_SUPABASE_ORIGIN:'https://db.invalid',VERCEL_ENV:'production',COOKBOOK_CHECKOUT_MODE:'live',COOKBOOK_EDITION:'v1',
-    COOKBOOK_STRIPE_SECRET_KEY:'sk_live_fixture',COOKBOOK_LAUNCH_APPROVED:'true',COOKBOOK_STRIPE_TAX_CODE:'txcd_12345678'}
+    STRIPE_SECRET_KEY:'sk_live_fixture',STRIPE_WEBHOOK_SECRET:'whsec_livefixture',COOKBOOK_LAUNCH_APPROVED:'true',COOKBOOK_STRIPE_TAX_CODE:'txcd_12345678'}
   assert.equal(policy.commerceConfig(live,policy.CANONICAL,true).live,true)
   assert.equal(policy.commerceConfig({...live,COOKBOOK_LAUNCH_APPROVED:'false'},policy.CANONICAL,true),null)
   assert.equal(policy.commerceConfig({...live,COOKBOOK_LAUNCH_APPROVED:'false'},policy.CANONICAL).sell,false)
@@ -183,4 +184,28 @@ test('new-account links preserve only the exact cookbook return and allowed sour
     assert.equal(cookbookAuthHref('signup',next),'/auth/signup')
     assert.equal(cookbookAuthHref('signin',next),'/auth/signin')
   }
+})
+
+test('the existing webhook verifies signatures before routing only cookbook payment or refund events',async()=>{
+  const existingSecret='whsec_shared_fixture'
+  const stripe=new Stripe('sk_test_fixture')
+  const seen=[]
+  const webhook=load('app/api/webhooks/stripe/route.ts',{
+    '@/lib/cookbook/webhook':{receiveLiveCookbookEvent:async(e,url)=>{seen.push([e.type,url]);return new Response(null,{status:204})}},
+    '@/lib/supabase/admin':{createAdminClient:()=>({})},
+    '@/lib/sync-membership':{syncCafeMembership:async()=>{}}
+  },{STRIPE_SECRET_KEY:'sk_test_fixture',STRIPE_WEBHOOK_SECRET:existingSecret}).POST
+  const path='https://www.cafe-sativa.com/api/webhooks/stripe'
+  const deliver=(type,object,secret=existingSecret)=>{
+    const payload=JSON.stringify({id:'evt_fixture',type,livemode:true,data:{object}})
+    const signature=stripe.webhooks.generateTestHeaderString({payload,secret})
+    return webhook(new Request(path,{method:'POST',body:payload,headers:{'stripe-signature':signature}}))
+  }
+  assert.equal((await deliver('checkout.session.completed',complete,'whsec_wrong')).status,400)
+  assert.equal(seen.length,0)
+  assert.equal((await deliver('checkout.session.completed',{...complete,payment_status:'unpaid',metadata:{kind:'ticket'}})).status,200)
+  assert.equal(seen.length,0)
+  assert.equal((await deliver('checkout.session.completed',complete)).status,204)
+  assert.equal((await deliver('charge.refunded',{...fullyRefunded,metadata})).status,204)
+  assert.deepEqual(seen,[['checkout.session.completed',path],['charge.refunded',path]])
 })

@@ -26,8 +26,11 @@ function assembleReport(plan, witnesses, plays, origin, observedAt) {
       !origin || origin.sha256 !== plan.sha256 || origin.totalBytes !== plan.mediaBytes) throw Error('Production identity or served master did not match');
   const iso = ms => new Date(ms).toISOString();
   const deploymentId = witnesses[0].deploymentId;
+  // Mirrors stageReplayWallClockNearRuntime; the native played range below
+  // must still cover the exact full master and the video must end naturally.
+  const minWallMs = plan.runtimeMs - Math.min(250, Math.floor(plan.runtimeMs / 20));
   const sessions = plays.map((p, i) => {
-    if (!p || p.invalid || p.runtimeMs !== plan.runtimeMs || !p.audioConfirmed || p.endedAt - p.firstFrameAt < plan.runtimeMs ||
+    if (!p || p.invalid || p.runtimeMs !== plan.runtimeMs || !p.audioConfirmed || !(p.endedAt - p.firstFrameAt >= minWallMs) ||
         !Array.isArray(p.playedRangesMs) || p.playedRangesMs.length !== 1 || p.playedRangesMs[0][0] !== 0 || p.playedRangesMs[0][1] !== plan.runtimeMs) throw Error('One or more witnesses missed part of the show');
     return { sessionRef: randomUUID(), viewerRef: witnesses[i].witness.viewerRef, signedIn: true, outcome: 'completed', deploymentId, mediaSha256: plan.sha256,
       firstFrameAt: iso(p.firstFrameAt), endedAt: iso(p.endedAt), observedAt: iso(observedAt), audioConfirmed: true, endedConfirmed: true, playedRangesMs: p.playedRangesMs };

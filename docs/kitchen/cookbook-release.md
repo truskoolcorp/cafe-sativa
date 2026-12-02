@@ -2,7 +2,7 @@
 
 ## Free preview
 
-The Kitchen and dated Kitchen × Bar pages link to the same preview. The cover and one short excerpt come from Andromeda's approved edition; the full PDF, manuscript and editable source are not website assets. The preview has no signup, checkout, promised sale date or artificial availability.
+The Kitchen and dated Kitchen × Bar pages link to the same preview. The cover and one short excerpt come from Andromeda's approved edition; the full PDF, manuscript and editable source are not website assets. The internal link uses `from` rather than campaign UTMs so it does not overwrite the marketing acquisition source. The preview has no signup, checkout, promised sale date or artificial availability.
 
 The Saturday page is self-guided and free, and its suggested start remains 11 a.m. America/Chicago. Verify the advertised date, recipes, cover, preview navigation and calendar file in a signed-out browser before changing a campaign destination. Keep the existing social queue unchanged.
 

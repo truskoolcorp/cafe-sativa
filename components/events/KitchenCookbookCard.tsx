@@ -13,7 +13,7 @@ export function KitchenCookbookCard({ source }: { source: 'kitchen' | 'saturday_
           <p className="text-xs font-semibold uppercase tracking-widest text-primary">From Andromeda’s Kitchen</p>
           <h2 id="cookbook-title" className="mt-2 font-heading text-3xl font-bold">Five Tables, One Kitchen</h2>
           <p className="mt-2 max-w-xl leading-relaxed text-muted-foreground">A bean pot from Ikaria, bread from Sardinia and three more tables to pull up a chair to. Meet Andromeda’s first cookbook: 20 plant-forward recipes, plus two menus for sharing.</p>
-          <Link className="mt-4 inline-flex rounded-md bg-primary px-4 py-2 font-semibold text-primary-foreground focus-visible:ring-2 focus-visible:ring-primary" href={{ pathname: COOKBOOK_PREVIEW, query: { utm_source: 'cafe_sativa', utm_medium: 'internal', utm_campaign: 'five_tables_one_kitchen', utm_content: source } }}>Preview the cookbook</Link>
+          <Link className="mt-4 inline-flex rounded-md bg-primary px-4 py-2 font-semibold text-primary-foreground focus-visible:ring-2 focus-visible:ring-primary" href={{ pathname: COOKBOOK_PREVIEW, query: { from: source } }}>Preview the cookbook</Link>
         </div>
       </div>
     </section>

@@ -31,6 +31,7 @@ const NAV_LINKS = [
   { href: '/events', label: 'Events' },
   { href: '/stage', label: 'The Stage' },
   { href: '/kitchen', label: 'The Kitchen' },
+  { href: '/bar', label: 'The Bar' },
   { href: '/cigar-lounge', label: 'Cigar Lounge' },
   { href: '/gallery', label: 'The Gallery' },
   { href: '/ask', label: 'Ask' },

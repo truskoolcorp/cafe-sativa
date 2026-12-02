@@ -1,3 +1,4 @@
+import { KitchenBarSeries } from '@/components/events/KitchenBarSeries'
 import { SiteFeatures } from '@/components/events/SiteFeatures'
 import type { Metadata } from 'next'
 import Link from 'next/link'
@@ -115,6 +116,8 @@ export default async function EventsPage({
             )
           })}
         </div>
+
+        {(!filter || filter === "kitchen" || filter === "bar") && <div className="mt-12"><KitchenBarSeries /></div>}
 
         {/* Results */}
         <div className="mt-16">

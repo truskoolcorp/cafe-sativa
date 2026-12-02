@@ -41,6 +41,10 @@ type CategoryPageProps = {
   vipGateEnabled?: boolean
   /** Called-out extra section above the grid, optional. */
   intro?: React.ReactNode
+  editorialHero?: { src: string; alt: string }
+  recurringProgram?: React.ReactNode
+  scheduleTitle?: string
+  emptySchedule?: string
   /** Optional section rendered after the event grid (e.g. a podcast band). */
   afterContent?: React.ReactNode
 }
@@ -55,16 +59,20 @@ export async function CategoryPage({
   vipGateEnabled = false,
   intro,
   afterContent,
+  editorialHero,
+  recurringProgram,
+  scheduleTitle,
+  emptySchedule,
 }: CategoryPageProps) {
   const covers=await approvedVenueCovers()
-  const approvedHero=covers[category]
+  const approvedHero = editorialHero?.src ?? covers[category]
   return (
     <>
       {/* Hero band */}
       <section className="relative h-[60vh] min-h-[440px] w-full overflow-hidden">
         {approvedHero && <Image
           src={approvedHero}
-          alt=""
+          alt={editorialHero?.alt ?? ""}
           fill
           priority
           className="object-cover"
@@ -98,8 +106,9 @@ export async function CategoryPage({
       )}
 
       {/* Event grid */}
-      <section className="py-16 md:py-24 bg-background">
+      <section id="room-schedule" className="scroll-mt-24 py-16 md:py-24 bg-background">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          {recurringProgram && <div className="mb-12">{recurringProgram}</div>}
           <SiteFeatures category={category} />
           <div className="mt-12"/>
           {events.length === 0 ? (
@@ -109,8 +118,7 @@ export async function CategoryPage({
                 New programming coming soon
               </p>
               <p className="text-sm text-muted-foreground font-body max-w-md mx-auto">
-                Confirmed virtual sessions will appear here when ready. The physical
-                venue is planned for 2027; the opening date is still to be confirmed.
+                {emptySchedule ?? 'Confirmed virtual sessions will appear here when ready. The physical venue is planned for 2027; the opening date is still to be confirmed.'}
               </p>
               <div className="mt-6">
                 <Button variant="outline" asChild>
@@ -122,7 +130,7 @@ export async function CategoryPage({
             <>
               <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-10">
                 <h2 className="font-heading text-3xl font-bold text-foreground">
-                  Upcoming
+                  {scheduleTitle ?? "Upcoming"}
                 </h2>
                 <p className="text-sm text-muted-foreground font-body">
                   {events.length} {events.length === 1 ? 'show' : 'shows'} scheduled

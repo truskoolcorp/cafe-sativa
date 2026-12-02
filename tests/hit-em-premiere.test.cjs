@@ -285,6 +285,7 @@ test('private fixture reads no database or identity and does not weaken public l
 function eventIndexFixture(events){
   const calls=[]
   const page=load('app/events/page.tsx',{
+    '@/components/events/KitchenBarSeries':{KitchenBarSeries:()=>React.createElement('span',null,'KITCHEN_BAR_SERIES')},
     'next/link':({children,...props})=>React.createElement('a',props,children),
     'lucide-react':{Calendar:()=>React.createElement('span',null,'Calendar')},
     '@/components/events/EventCard':{EventCard:({event})=>React.createElement('a',{href:'/events/'+event.slug},event.title)},

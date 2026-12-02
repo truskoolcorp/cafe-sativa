@@ -2,6 +2,26 @@
 
 The archive uses the existing VIP playback route. The Stage worker only registers recordings; registration does not certify playback, reopen an ended show, or publish a social post.
 
+## Future shows: use the master that actually aired
+
+For locked, prerecorded premieres, the Stage and VIP Archive must use the same immutable full-show master. Lock and review the intro, transition, entire set and approved close together before the show. A reference clip, partial audition, rehearsal click cue, or a separately reassembled cut is not the as-aired master. For live-origin shows and shows with separate live host cues, hold automatic publication until the production capture and its exact handoff are verified; the locked-master receipt described here is not a substitute.
+
+The authorized production pipeline must produce a completion receipt after its real production run, and the calendar event must have an explicit end and an `ended` or `completed` status. No preview, interrupted run, ingest operator assertion by itself, or inference from a scheduled end can satisfy that gate.
+
+The verified ingest writer stages the exact master at `<event UUID>/<SHA-256>.mp4`, then writes `as-aired-v1/<event UUID>.json` in the same private bucket. Never use a public upload, client credential, production secret in preview, user-supplied receipt, or overwrite. The v1 receipt contains:
+
+- `version: 1`, and `approval` with the review, rights, QA, show timestamps, content digest and numeric coverage described below.
+- `production.environment: "production"`, `mode: "locked_premiere_master"`, `state: "completed"`, `startedAt`, `endedAt`, and `sourceReceiptRef` pointing to the independent finished production playback record. The full runtime must fit in the observed run, within the bound Stage event.
+- `production.approvedMasterSha256` and `servedMasterSha256`, both the same digest as the reviewed archive file. `production.rundownRef` must match the reviewed rundown. `production.timeline` must cover contiguous `intro`, `handoff`, `performance` and any `closing` intervals from exactly zero to the approved runtime. Each segment has `kind`, `startMs`, `endMs` and `source: "production_master"`. Segment boundaries must match `approval.coverage`. This gate compares evidence; the trusted upstream producer still must measure these values and review the exact material.
+
+The private receipt is the handoff to the existing 15-minute archive worker. There is no per-show environment edit or deploy. One verified new cut can register per run, without overwriting. The current bounded scan inspects the newest 25 receipts and logs when capped; investigate overdue unpublished events and capped or invalid scans. Playback requires the matching receipt, private media and existing VIP entitlement. Record actual hosted replay and unauthorized denial independently of worker registration. The legacy archive below remains separate.
+
+The archive consumer is gated by `CS_STAGE_AS_AIRED_REPLAY_ENABLED` (off by default). Do not enable it until the authorized production playback/completion writer is integrated and a future eligible show passes protected end-to-end checks. This change does not install a producer, fabricate a completion event, or approve any new show. Removing a new receipt or turning off the as-aired flag hides its entry and stops new playback links; existing links expire after 120 seconds.
+
+## Existing “Already Gone” replay
+
+The previously published archive remains unchanged by request. Its existing replay is allowed precisely by event ID, slug and content digest; this exception is not available to later shows. The original process, with its review fields, is documented here for maintenance of that one release.
+
 1. A release operator records exact replay-specific approval, rights, and QA for the final cut. A premiere approval, probe, preview cut, or file name is not replay approval.
    The standard is the full Stage show: the host's introduction, the handoff, the complete performance, and any closing segment approved for replay. Check the exported MP4 against the approved run of show from first frame to last; confirm speech, audio continuity, captions where applicable, the full set, and no private guest material or third-party watermark. Do not list isolated performance clips, intro demos, or partial handoff auditions as full replays.
 2. Stage those exact bytes as an MP4 in the production application's private `cs-stage-vip-replays` bucket under `<event UUID>/<lowercase SHA-256>.mp4`. Upload without overwrite; restrict writes to the approved ingest path and never replace bytes at that key. Do not copy a production credential into preview. The existing private MP4 verifier limits this lane to 50 MiB.
@@ -12,4 +32,4 @@ The archive uses the existing VIP playback route. The Stage worker only register
 
 The original “Already Gone” premiere does not have a database end time. The adapter uses its existing canonical Q&A cutoff only when the original premiere identity still matches and the stored end is absent. Later programs must supply their own stored end.
 
-The manifest, flags, and private storage are operational prerequisites. This PR supplies no media, schedule changes, live configuration, or approval for any show.
+The manifest, flags, and private storage are operational prerequisites. This change supplies no media, schedule changes, live configuration, or approval for any show.

@@ -55,7 +55,17 @@ test('independent evidence produces a deterministic private receipt, with no vie
 test('rejects preview, interrupted, mismatched and relay-only evidence', () => {
   for (const change of [ { environment: 'preview' }, { state: 'interrupted' }, { servedMasterSha256: 'b'.repeat(64) }, { deploymentId: 'dpl_OtherFixture' },
     { origin: { ...evidence.origin, contentType: 'application/json' } }, { origin: { ...evidence.origin, contentRange: 'bytes 0-199/999999' } },
-    { timeline: timeline.toReversed() }, { endedAt: '2026-12-03T07:02:11.999Z' } ]) assert.throws(() => derive({ ...evidence, ...change }));
+    { timeline: timeline.toReversed() }, { endedAt: '2026-12-03T07:02:11.749Z' } ]) assert.throws(() => derive({ ...evidence, ...change }));
+});
+
+test('accepts small browser dispatch lag only with exact full playback inside the booked window', () => {
+  const shortWallEnd = '2026-12-03T07:02:11.750Z';
+  const full = n => ({ ...session(n), firstFrameAt: approval.startsAt, endedAt: shortWallEnd });
+  const observed = { ...evidence, endedAt: shortWallEnd, sessions: [full(1), full(2)] };
+  assert.equal(derive(observed).approval.sha256, approval.sha256);
+  assert.throws(() => derive({ ...observed, sessions: [full(1), { ...full(2), endedAt: '2026-12-03T07:02:11.749Z' }] }));
+  assert.throws(() => derive({ ...observed, sessions: [full(1), { ...full(2), playedRangesMs: [[0, 131_999]] }] }));
+  assert.throws(() => derive({ ...observed, startedAt: '2026-12-03T06:59:59.999Z' }));
 });
 
 test('requires two separate signed-in viewers with real-time continuous full audio/video playback', () => {

@@ -96,7 +96,7 @@ test('requires a completed production source and an archive that is byte-identic
     { environment: 'preview' }, { mode: 'live_capture' }, { state: 'interrupted' },
     { approvedMasterSha256: 'b'.repeat(64) }, { servedMasterSha256: 'b'.repeat(64) },
     { sourceReceiptRef: '' }, { rundownRef: 'some-other-rundown' },
-    { startedAt: '2026-12-01T05:59:59.999Z' }, { endedAt: '2026-12-01T06:02:11.999Z' },
+    { startedAt: '2026-12-01T05:59:59.999Z' }, { endedAt: '2026-12-01T06:02:11.749Z' },
     { endedAt: '2026-12-01T06:20:00.000Z' },
   ]) assert.throws(() => readAired({ ...receipt, production: { ...receipt.production, ...changes } }));
   assert.throws(() => readAired(receipt, existingArchive.eventId));

@@ -14,7 +14,7 @@ const id='cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 const origin='http://127.0.0.1:3210'
 const env={NEXT_PUBLIC_SUPABASE_URL:'http://127.0.0.1:54321',COOKBOOK_CHECKOUT_MODE:'test',COOKBOOK_SALES_ENABLED:'true',COOKBOOK_STRIPE_ACCOUNT_ID:'acct_fixture',
   COOKBOOK_STRIPE_SECRET_KEY:'sk_test_fixture',COOKBOOK_STRIPE_WEBHOOK_SECRET:'whsec_fixture',COOKBOOK_EDITION:'test-v1',
-  COOKBOOK_PRICE_CENTS:'1400',COOKBOOK_PDF_SHA256:sha}
+  COOKBOOK_PRICE_CENTS:'1195',COOKBOOK_PDF_SHA256:sha}
 function load(path, imports={}, environment=env){
   const abs=resolve(__dirname,'..',path)
   const m={exports:{}}
@@ -24,10 +24,10 @@ function load(path, imports={}, environment=env){
 }
 const policy=load('lib/cookbook/policy.ts')
 const metadata={kind:'cookbook_order',sku:policy.SKU,edition:'test-v1',order_id:id}
-const template={id,buyer_id:buyer,merchant_id:'acct_fixture',livemode:false,edition:'test-v1',state:'pending',price_cents:1400,
+const template={id,buyer_id:buyer,merchant_id:'acct_fixture',livemode:false,edition:'test-v1',state:'pending',price_cents:1195,
   pdf_sha256:sha,source:'kitchen',stripe_session_id:null,stripe_payment_id:null,created_at:new Date().toISOString()}
-const baseSession={id:'cs_test_fixture',client_reference_id:id,mode:'payment',livemode:false,currency:'usd',amount_subtotal:1400,amount_total:1400,metadata}
-const intent={id:'pi_fixture',metadata,livemode:false,currency:'usd',status:'succeeded',amount_received:1400}
+const baseSession={id:'cs_test_fixture',client_reference_id:id,mode:'payment',livemode:false,currency:'usd',amount_subtotal:1195,amount_total:1195,metadata}
+const intent={id:'pi_fixture',metadata,livemode:false,currency:'usd',status:'succeeded',amount_received:1195}
 function setup(opts={}){
   const state={o:{...template,...opts.order},session:opts.session,actor:opts.actor===undefined?buyer:opts.actor,creates:[],actions:[],refundOnRead:false}
   const actual=new Stripe(env.COOKBOOK_STRIPE_SECRET_KEY)
@@ -63,7 +63,7 @@ function setup(opts={}){
 }
 const downloadReq=()=>new Request(origin+'/api/cookbook/download?id='+id)
 const complete={...baseSession,status:'complete',payment_status:'paid',payment_intent:'pi_fixture'}
-const fullyRefunded={refunded:true,amount_refunded:1400,amount:1400,currency:'usd',livemode:false,payment_intent:'pi_fixture'}
+const fullyRefunded={refunded:true,amount_refunded:1195,amount:1195,currency:'usd',livemode:false,payment_intent:'pi_fixture'}
 test('production and local modes have independent, fail-closed sales settings',()=>{
   assert.equal(policy.commerceConfig({},origin,true),null)
   assert.ok(policy.commerceConfig(env,origin,true))
@@ -88,7 +88,7 @@ test('creates once, uses a stable Stripe idempotency key and does not send buyer
   }
   assert.equal(x.state.creates.length,1)
   const [params,options]=x.state.creates[0]
-  assert.equal(params.line_items[0].price_data.unit_amount,1400)
+  assert.equal(params.line_items[0].price_data.unit_amount,1195)
   assert.equal(params.line_items[0].price_data.product_data.name,'Sandbox fixture (not the cookbook)')
   assert.equal(options.idempotencyKey,'cookbook-'+id)
   assert.equal(params.customer_email,undefined)

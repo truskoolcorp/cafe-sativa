@@ -4,7 +4,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { verifiedMusicBytes } from '@/lib/content/music-release-server'
 import { approvedRelease } from '@/lib/content/music-release-contract'
 import { isExistingAhnikaArchive, readStageReplayApprovals, stageReplayAsset, stageReplayDue, stageReplayEventMatches, stageReplayMatches, STAGE_REPLAY_BUCKET, STAGE_REPLAY_COLUMNS } from '@/lib/content/stage-replay'
-import { readStageAsAiredReceipts, readStageReplayEvent } from '@/lib/content/stage-replay-server'
+import { assertStageAsAiredSource, readStageAsAiredReceipts, readStageReplayEvent } from '@/lib/content/stage-replay-server'
 import { loungeMembershipTier } from '@/lib/lounge-membership'
 
 export const dynamic = 'force-dynamic'
@@ -45,10 +45,10 @@ export async function GET(req:NextRequest) {
       if(!approval)return NextResponse.json({error:'Replay unavailable'},{status:404,headers:noStore})
       try{
         if(!stageReplayEventMatches(approval,await readStageReplayEvent(db,approval.eventId)))return NextResponse.json({error:'Replay unavailable'},{status:404,headers:noStore})
-        await verifiedMusicBytes(db,stageReplayAsset(approval))
+        const bytes=await verifiedMusicBytes(db,stageReplayAsset(approval))
         if(!isExistingAhnikaArchive(approval)){
-          const [current]=await readStageAsAiredReceipts(db,[approval.eventId])
-          if(!current||!stageReplayDue(current,Date.now())||!stageReplayMatches(current,result.data))return NextResponse.json({error:'Replay unavailable'},{status:404,headers:noStore})
+          const current=await assertStageAsAiredSource(db,approval.eventId,Date.now())
+          if(!stageReplayMatches(current.approval,result.data)||bytes.length!==current.mediaBytes)return NextResponse.json({error:'Replay unavailable'},{status:404,headers:noStore})
         }
       }catch{return NextResponse.json({error:'Reviewed recording unavailable'},{status:503,headers:noStore})}
     }else{

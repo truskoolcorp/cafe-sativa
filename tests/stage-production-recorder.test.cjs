@@ -56,3 +56,10 @@ test('rejects altered, expired or cross-release witness handles', () => {
   assert.throws(() => validateStageRecorderSubmission({ ...packet, witnesses: [{ ...packet.witnesses[0], proof: '0'.repeat(64) }, packet.witnesses[1]] }, key, deploymentId, now));
   assert.throws(() => validateStageRecorderSubmission({ ...packet, report: { ...packet.report, eventId: '11111111-2222-3333-4444-555555555555' } }, key, deploymentId, now));
 });
+
+test('naturally ended, full-range playback tolerates at most 250 ms of observer dispatch lag', () => {
+  const near = { ...plays[0], endedAt: plays[0].endedAt - 250 };
+  assert.equal(assembleReport(plan, witnesses, [near, plays[1]], origin, now).report.sessions.length, 2);
+  assert.throws(() => assembleReport(plan, witnesses, [{ ...near, endedAt: near.endedAt - 1 }, plays[1]], origin, now));
+  assert.throws(() => assembleReport(plan, witnesses, [{ ...near, playedRangesMs: [[0, runtimeMs - 1]] }, plays[1]], origin, now));
+});

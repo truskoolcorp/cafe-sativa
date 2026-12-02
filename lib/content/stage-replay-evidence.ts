@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readStageAsAiredApproval, readStageReplayApprovals, stageReplayDue } from './stage-replay'
+import { readStageAsAiredApproval, readStageReplayApprovals, stageReplayDue, stageReplayWallClockNearRuntime } from './stage-replay'
 
 export const STAGE_LOCKED_APPROVAL_PREFIX = 'locked-stage-approvals-v1'
 export const STAGE_PRODUCTION_PLAYBACK_PREFIX = 'production-playback-v1'
@@ -38,7 +38,7 @@ export function makeStageAsAiredReceipt(rawApproval: string, rawEvidence: string
 
   const started = iso(evidence.startedAt), ended = iso(evidence.endedAt)
   const runtime = approval.coverage.runtimeMs
-  if (!(iso(approval.startsAt) <= started && ended <= iso(approval.endsAt) && ended <= now && ended - started >= runtime) ||
+  if (!(iso(approval.startsAt) <= started && ended <= iso(approval.endsAt) && ended <= now && stageReplayWallClockNearRuntime(ended - started, runtime)) ||
       !verifiedOrigin(record(evidence.origin), evidence.mediaBytes, started, ended)) throw Error('Incomplete Stage delivery')
 
   const seenSessions = new Set<string>()
@@ -52,7 +52,7 @@ export function makeStageAsAiredReceipt(rawApproval: string, rawEvidence: string
     const first = iso(s.firstFrameAt), last = iso(s.endedAt), observed = iso(s.observedAt)
     if (s.signedIn !== true || typeof s.viewerRef !== 'string' || !opaque.test(s.viewerRef) ||
         s.audioConfirmed !== true || s.endedConfirmed !== true ||
-        !(started <= first && last <= ended && last - first >= runtime && last <= observed && observed <= now) ||
+        !(started <= first && last <= ended && stageReplayWallClockNearRuntime(last - first, runtime) && last <= observed && observed <= now) ||
         !(Array.isArray(s.playedRangesMs) && s.playedRangesMs.length === 1 && Array.isArray(s.playedRangesMs[0]) &&
           s.playedRangesMs[0].length === 2 && s.playedRangesMs[0][0] === 0 && s.playedRangesMs[0][1] === runtime)) throw Error('Incomplete Stage viewer playback')
     completeViewers.add(s.viewerRef)

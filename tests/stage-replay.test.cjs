@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { readStageReplayApprovals, publishStageReplay, stageReplayAsset, stageReplayRow, stageReplayMatches } = require('../lib/content/stage-replay.ts');
+const { isExistingAhnikaArchive, readStageAsAiredApproval, readStageReplayApprovals, publishStageReplay, stageReplayAsset, stageReplayRow, stageReplayMatches } = require('../lib/content/stage-replay.ts');
 
 function premiereWindow() {
   // Node's standalone TypeScript runner needs the extension Next resolves for us.
@@ -20,7 +20,26 @@ const approval = {
   coverage: { introEndsMs: 28_000, performanceStartsMs: 30_000, performanceEndsMs: 129_700, runtimeMs: 132_000, runOfShowRef: 'run-card:01' },
 };
 const now = Date.parse(approval.releaseAt);
-const event = { id: approval.eventId, slug: approval.eventSlug, category: 'stage', status: 'scheduled', starts_at: approval.startsAt, ends_at: approval.endsAt };
+const event = { id: approval.eventId, slug: approval.eventSlug, category: 'stage', status: 'completed', starts_at: approval.startsAt, ends_at: approval.endsAt };
+const existingArchive = { ...approval, eventId: '5a840b1f-3f80-45c5-a701-815827feb73b', eventSlug: 'ahnika-already-gone', sha256: 'b3966a83bf96e14833821a467681e1e97b644d87b85083f5a297b9c5e596abb8' };
+const receipt = {
+  version: 1,
+  approval,
+  production: {
+    environment: 'production', mode: 'locked_premiere_master', state: 'completed',
+    approvedMasterSha256: approval.sha256, servedMasterSha256: approval.sha256,
+    sourceReceiptRef: 'hosted-run:01', rundownRef: approval.coverage.runOfShowRef,
+    startedAt: approval.startsAt, endedAt: '2026-12-01T06:02:12.000Z',
+    timeline: [
+      { kind: 'intro', startMs: 0, endMs: 28_000, source: 'production_master' },
+      { kind: 'handoff', startMs: 28_000, endMs: 30_000, source: 'production_master' },
+      { kind: 'performance', startMs: 30_000, endMs: 129_700, source: 'production_master' },
+      { kind: 'closing', startMs: 129_700, endMs: 132_000, source: 'production_master' },
+    ],
+  },
+};
+
+const readAired = (value, id = approval.eventId) => readStageAsAiredApproval(JSON.stringify(value), id);
 
 function fixture(initial = null, events = [event]) {
   let row = initial;
@@ -61,7 +80,7 @@ test('holds before release, on event mismatch or when event changes during verif
   const early = fixture();
   assert.equal(await publishStageReplay(approval, now - 1, early.store), 'not_due');
   assert.deepEqual(early.counts, { verify: 0, insert: 0, saved: 0 });
-  for (const incorrect of [null, { ...event, status: 'cancelled' }, { ...event, status: 'live' }, { ...event, ends_at: null }, { ...event, category: 'gallery' }, { ...event, slug: 'other-show' }]) {
+  for (const incorrect of [null, { ...event, status: 'cancelled' }, { ...event, status: 'live' }, { ...event, status: 'scheduled' }, { ...event, ends_at: null }, { ...event, category: 'gallery' }, { ...event, slug: 'other-show' }]) {
     const target = fixture(null, [incorrect]);
     assert.equal(await publishStageReplay(approval, now, target.store), 'event_held');
     assert.equal(target.counts.insert, 0);
@@ -69,6 +88,40 @@ test('holds before release, on event mismatch or when event changes during verif
   const changed = fixture(null, [event, { ...event, status: 'cancelled' }]);
   assert.equal(await publishStageReplay(approval, now, changed.store), 'event_held');
   assert.equal(changed.counts.insert, 0);
+});
+
+test('requires a completed production source and an archive that is byte-identical to both reviewed and served master', () => {
+  assert.deepEqual(readAired(receipt), approval);
+  for (const changes of [
+    { environment: 'preview' }, { mode: 'live_capture' }, { state: 'interrupted' },
+    { approvedMasterSha256: 'b'.repeat(64) }, { servedMasterSha256: 'b'.repeat(64) },
+    { sourceReceiptRef: '' }, { rundownRef: 'some-other-rundown' },
+    { startedAt: '2026-12-01T05:59:59.999Z' }, { endedAt: '2026-12-01T06:02:11.999Z' },
+    { endedAt: '2026-12-01T06:20:00.000Z' },
+  ]) assert.throws(() => readAired({ ...receipt, production: { ...receipt.production, ...changes } }));
+  assert.throws(() => readAired(receipt, existingArchive.eventId));
+  assert.throws(() => readAired(approval));
+});
+
+test('rejects rehearsal cues, skipped transitions, abbreviated sets, and a missing approved close', () => {
+  const { timeline } = receipt.production;
+  for (const incomplete of [
+    [{ ...timeline[0], source: 'rehearsal' }, ...timeline.slice(1)],
+    [timeline[0], ...timeline.slice(2)],
+    [timeline[0], timeline[1], { ...timeline[2], endMs: 48_000 }, timeline[3]],
+    timeline.slice(0, -1),
+    timeline.toReversed(),
+  ]) assert.throws(() => readAired({ ...receipt, production: { ...receipt.production, timeline: incomplete } }), /Incomplete Stage as-aired timeline/);
+  const noClosing = { ...receipt, approval: { ...approval, coverage: { ...approval.coverage, runtimeMs: 129_700 } }, production: { ...receipt.production, timeline: timeline.slice(0, -1) } };
+  assert.deepEqual(readAired(noClosing), noClosing.approval);
+});
+
+test('keeps only the exact existing archive on the older review path', () => {
+  assert.equal(isExistingAhnikaArchive(existingArchive), true);
+  assert.equal(isExistingAhnikaArchive(approval), false);
+  assert.equal(isExistingAhnikaArchive({ ...existingArchive, sha256: approval.sha256 }), false);
+  assert.equal(isExistingAhnikaArchive({ ...existingArchive, eventId: approval.eventId }), false);
+  assert.throws(() => readAired({ ...receipt, approval: existingArchive }, existingArchive.eventId));
 });
 
 test('registers once on concurrent or repeated runs and never overwrites an existing conflict', async () => {

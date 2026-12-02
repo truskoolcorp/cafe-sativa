@@ -1,0 +1,58 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { assembleReport, parsePlan } = require('../scripts/stage-production-recorder.cjs');
+const { issueStageWitness, recorderConfiguration, validateStageRecorderSubmission } = require('../lib/content/stage-recorder.ts');
+
+const eventId = '1682b666-1c2a-4540-8d75-9b62540e2ab6';
+const sha256 = 'a'.repeat(64), mediaBytes = 430_000, runtimeMs = 132_000;
+const deploymentId = 'dpl_RecorderFixture', key = 'fixture-key-not-used-in-production-123';
+const eventStart = Date.parse('2026-12-03T07:00:00.000Z'), releaseAt = '2026-12-03T07:10:00.000Z';
+const now = Date.parse(releaseAt) + 60_000;
+const timeline = [['intro', 0, 28_000], ['handoff', 28_000, 30_000], ['performance', 30_000, 129_700], ['closing', 129_700, runtimeMs]]
+  .map(([kind, startMs, endMs]) => ({ kind, startMs, endMs, source: 'production_master' }));
+const plan = parsePlan({ eventId, eventSlug: 'future-locked-stage-fixture', mediaPath: '/api/events/future-locked-stage-fixture/watch', sha256, mediaBytes, runtimeMs, releaseAt, rundownRef: 'run-card:01', timeline });
+const bound = uid => ({ eventId, deploymentId, mediaSha256: sha256, witness: issueStageWitness(key, eventId, deploymentId, uid, eventStart - 1000) });
+const witnesses = [bound('fixture-user-1'), bound('fixture-user-2')];
+const plays = [0, 500].map(delta => ({ firstFrameAt: eventStart + delta, endedAt: eventStart + runtimeMs + delta, invalid: false, runtimeMs, audioConfirmed: true, playedRangesMs: [[0, runtimeMs]] }));
+const origin = { observedAt: eventStart + 10, sha256, totalBytes: mediaBytes, status: 206, bytes: 200, contentRange: 'bytes 0-199/430000' };
+
+test('only enables recorder for configured production deployment, with separate protected key', () => {
+  const env = { VERCEL_ENV: 'production', VERCEL_DEPLOYMENT_ID: deploymentId, CS_STAGE_RECORDER_ENABLED: 'true', CS_STAGE_RECORDER_KEY: key };
+  assert.deepEqual(recorderConfiguration(env), { deploymentId, key });
+  for (const change of [{ VERCEL_ENV: 'preview' }, { VERCEL_DEPLOYMENT_ID: '' }, { CS_STAGE_RECORDER_ENABLED: 'false' }, { CS_STAGE_RECORDER_KEY: 'short' }]) {
+    assert.equal(recorderConfiguration({ ...env, ...change }), null);
+  }
+});
+
+test('capture output is bound to signed-in identities and strips proofs and unneeded data before storage', () => {
+  const packet = assembleReport(plan, witnesses, plays, origin, now);
+  packet.report.sessions[0].privateUrl = 'must-not-copy';
+  packet.report.origin.testCookie = 'must-not-copy';
+  const saved = validateStageRecorderSubmission(packet, key, deploymentId, now);
+  assert.equal(saved.eventId, eventId);
+  assert.deepEqual(JSON.parse(saved.evidence).sessions.map(x => x.viewerRef), witnesses.map(w => w.witness.viewerRef));
+  assert.doesNotMatch(saved.evidence, /must-not-copy|fixture-user|issuedAt|"proof"/);
+});
+
+test('two sessions of the same account, wrong event/hash, bad capture and legacy playback are not evidence', () => {
+  assert.throws(() => parsePlan({ ...plan, eventSlug: 'ahnika-already-gone' }));
+  assert.throws(() => parsePlan({ ...plan, mediaPath: 'https://other.invalid/video.mp4' }));
+  assert.throws(() => assembleReport(plan, [witnesses[0], witnesses[0]], plays, origin, now));
+  assert.throws(() => assembleReport(plan, witnesses, plays, { ...origin, sha256: 'b'.repeat(64) }, now));
+  assert.throws(() => assembleReport(plan, witnesses, plays, { ...origin, observedAt: eventStart - 1 }, now));
+  for (const bad of [{ invalid: true }, { audioConfirmed: false }, { endedAt: eventStart + 900 }, { playedRangesMs: [[0, 129_000]] }]) {
+    assert.throws(() => assembleReport(plan, witnesses, [{ ...plays[0], ...bad }, plays[1]], origin, now));
+  }
+  assert.notEqual(issueStageWitness(key, eventId, deploymentId, 'fixture-user-1', now).viewerRef,
+    issueStageWitness(key, '11111111-2222-3333-4444-555555555555', deploymentId, 'fixture-user-1', now).viewerRef);
+});
+
+test('rejects altered, expired or cross-release witness handles', () => {
+  const packet = assembleReport(plan, witnesses, plays, origin, now);
+  assert.throws(() => validateStageRecorderSubmission(packet, key, 'dpl_AnotherFixture', now));
+  assert.throws(() => validateStageRecorderSubmission(packet, key, deploymentId, now + 24 * 60 * 60_000));
+  assert.throws(() => validateStageRecorderSubmission({ ...packet, witnesses: [{ ...packet.witnesses[0], proof: '0'.repeat(64) }, packet.witnesses[1]] }, key, deploymentId, now));
+  assert.throws(() => validateStageRecorderSubmission({ ...packet, report: { ...packet.report, eventId: '11111111-2222-3333-4444-555555555555' } }, key, deploymentId, now));
+});

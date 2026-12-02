@@ -6,12 +6,13 @@ const digest = /^[0-9a-f]{64}$/
 const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const reference = /^[A-Za-z0-9][A-Za-z0-9._:/-]{1,159}$/
 
-type Approval = {
+export type StageReplayApproval = {
   eventId: string; eventSlug: string; title: string; description: string;
   startsAt: string; endsAt: string; releaseAt: string; approvedAt: string;
   approvalRef: string; rightsRef: string; qaRef: string; sha256: string;
   coverage: { introEndsMs: number; performanceStartsMs: number; performanceEndsMs: number; runtimeMs: number; runOfShowRef: string };
 }
+type Approval = StageReplayApproval
 type StageEvent = { id: string; slug: string; category: string | null; status: string; starts_at: string; ends_at: string | null }
 
 function utc(value: unknown): value is string {
@@ -49,6 +50,53 @@ export function readStageReplayApprovals(raw: string | undefined): Approval[] {
   return parsed
 }
 
+// Grandfather only the exact archive Keith asked to leave as published. No
+// future event may use an environment approval alone as an as-aired receipt.
+const EXISTING_ARCHIVE_EVENT_ID = '5a840b1f-3f80-45c5-a701-815827feb73b'
+export function isExistingAhnikaArchive(approval: Approval) {
+  return approval.eventId === EXISTING_ARCHIVE_EVENT_ID &&
+    approval.eventSlug === 'ahnika-already-gone' &&
+    approval.sha256 === 'b3966a83bf96e14833821a467681e1e97b644d87b85083f5a297b9c5e596abb8'
+}
+
+export const STAGE_AS_AIRED_PREFIX = 'as-aired-v1'
+export const MAX_STAGE_AS_AIRED_BYTES = 16_384
+
+// Written only by the authorized production playback/review pipeline in
+// private storage. This is a gate on its evidence, not a way to create it.
+export function readStageAsAiredApproval(raw: string, eventId: string): Approval {
+  if (!uuid.test(eventId) || raw.length > MAX_STAGE_AS_AIRED_BYTES) throw Error('Invalid Stage as-aired receipt')
+  const parsed: unknown = JSON.parse(raw)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw Error('Invalid Stage as-aired receipt')
+  const { approval, production, version } = parsed as Record<string, unknown>
+  if (version !== 1 || !valid(approval) || approval.eventId !== eventId || eventId === EXISTING_ARCHIVE_EVENT_ID ||
+      !production || typeof production !== 'object' || Array.isArray(production)) throw Error('Invalid Stage as-aired receipt')
+  const { environment, mode, state, approvedMasterSha256, servedMasterSha256, sourceReceiptRef, rundownRef, startedAt, endedAt, timeline } = production as Record<string, unknown>
+  if (environment !== 'production' || mode !== 'locked_premiere_master' || state !== 'completed' ||
+      approvedMasterSha256 !== approval.sha256 || servedMasterSha256 !== approval.sha256 ||
+      typeof sourceReceiptRef !== 'string' || !reference.test(sourceReceiptRef) || rundownRef !== approval.coverage.runOfShowRef ||
+      !utc(startedAt) || !utc(endedAt) || startedAt < approval.startsAt || endedAt > approval.endsAt ||
+      Date.parse(endedAt) - Date.parse(startedAt) < approval.coverage.runtimeMs || !Array.isArray(timeline)) throw Error('Invalid Stage as-aired receipt')
+
+  // The trusted playback receipt must account for the entire approved audio-
+  // visual timeline, including the handoff and any approved closing segment.
+  const { introEndsMs, performanceStartsMs, performanceEndsMs, runtimeMs } = approval.coverage
+  if (performanceStartsMs <= introEndsMs) throw Error('Missing Stage handoff interval')
+  const expected = [
+    ['intro', 0, introEndsMs],
+    ['handoff', introEndsMs, performanceStartsMs],
+    ['performance', performanceStartsMs, performanceEndsMs],
+    ...(runtimeMs > performanceEndsMs ? [['closing', performanceEndsMs, runtimeMs]] : []),
+  ]
+  if (timeline.length !== expected.length || !expected.every(([kind, startMs, endMs], i) => {
+    const segment: unknown = timeline[i]
+    if (!segment || typeof segment !== 'object' || Array.isArray(segment)) return false
+    const actual = segment as Record<string, unknown>
+    return actual.kind === kind && actual.startMs === startMs && actual.endMs === endMs && actual.source === 'production_master'
+  })) throw Error('Incomplete Stage as-aired timeline')
+  return approval
+}
+
 export function stageReplayAsset(approval: Approval) {
   return { bucket: STAGE_REPLAY_BUCKET, path: `${approval.eventId}/${approval.sha256}.mp4`, sha256: approval.sha256 }
 }
@@ -75,7 +123,8 @@ export function stageReplayEventMatches(approval: Approval, event: StageEvent | 
   // `scheduled` is retained by legacy timed premieres after the end. Cancelled
   // and still-live rows are intentionally ineligible, even after their end time.
   return Boolean(event && event.id === approval.eventId && event.slug === approval.eventSlug && event.category === 'stage' &&
-    ['completed', 'ended', 'scheduled'].includes(event.status) && Date.parse(event.starts_at) === Date.parse(approval.startsAt) &&
+    (['completed', 'ended'].includes(event.status) || (event.status === 'scheduled' && isExistingAhnikaArchive(approval))) &&
+    Date.parse(event.starts_at) === Date.parse(approval.startsAt) &&
     event.ends_at && Date.parse(event.ends_at) === Date.parse(approval.endsAt))
 }
 

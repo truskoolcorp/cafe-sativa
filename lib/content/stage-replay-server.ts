@@ -1,7 +1,7 @@
 import 'server-only'
 import { ahnikaLegacyReplayEnd } from '@/lib/events/ahnika-premiere-window'
 import type { createAdminClient } from '@/lib/supabase/admin'
-import { MAX_STAGE_AS_AIRED_BYTES, readStageAsAiredApproval, stageReplayEventMatches, STAGE_AS_AIRED_PREFIX, STAGE_REPLAY_BUCKET, type StageReplayApproval } from '@/lib/content/stage-replay'
+import { isExistingAhnikaArchive, MAX_STAGE_AS_AIRED_BYTES, readStageAsAiredApproval, readStageReplayApprovals, stageReplayEventMatches, stageReplayAsset, STAGE_AS_AIRED_PREFIX, STAGE_REPLAY_BUCKET, type StageReplayApproval } from '@/lib/content/stage-replay'
 import { makeStageAsAiredReceipt, MAX_STAGE_PLAYBACK_EVIDENCE_BYTES, STAGE_LOCKED_APPROVAL_PREFIX, STAGE_PRODUCTION_PLAYBACK_PREFIX } from '@/lib/content/stage-replay-evidence'
 
 type Admin = ReturnType<typeof createAdminClient>
@@ -29,6 +29,38 @@ async function lookup(storage: ReceiptStorage, prefix: string, name: string) {
   const { data, error } = await storage.list(prefix, { search: name, limit: 10 })
   if (error || !data) throw Error('Stage receipt lookup failed')
   return data.find(item => item.name === name)
+}
+
+export async function readLockedStageRecorderApproval(db: Admin, id: string) {
+  const name = `${id}.json`
+  if (!receiptName.test(name)) throw Error('Invalid Stage recorder id')
+  const storage = await privateReceiptStorage(db)
+  const entry = await lookup(storage, STAGE_LOCKED_APPROVAL_PREFIX, name)
+  if (!entry) throw Error('No locked Stage recorder approval')
+  const raw = await downloadSmallJson(storage, STAGE_LOCKED_APPROVAL_PREFIX, entry, MAX_STAGE_PLAYBACK_EVIDENCE_BYTES)
+  const [approval, extra] = readStageReplayApprovals(`[${raw}]`)
+  if (!approval || extra || approval.eventId !== id || approval.approvedAt > approval.startsAt || isExistingAhnikaArchive(approval)) throw Error('Stage recorder approval unavailable')
+  return { approval, raw, storage, name }
+}
+
+export async function storeStageRecorderReport(db: Admin, id: string, evidence: string, now: number,
+  verify: (asset: ReturnType<typeof stageReplayAsset>) => Promise<{ length: number }>) {
+  const { storage, name, raw } = await readLockedStageRecorderApproval(db, id)
+  const derived = makeStageAsAiredReceipt(raw, evidence, id, now)
+  const { approval, mediaBytes } = derived
+  if (!stageReplayEventMatches(approval, await readStageReplayEvent(db, id))) throw Error('Stage event has not completed')
+  const existing = await lookup(storage, STAGE_PRODUCTION_PLAYBACK_PREFIX, name)
+  if (existing) {
+    if (await downloadSmallJson(storage, STAGE_PRODUCTION_PLAYBACK_PREFIX, existing, MAX_STAGE_PLAYBACK_EVIDENCE_BYTES) !== evidence) throw Error('Conflicting Stage recorder report')
+    return 'already_recorded'
+  }
+  if ((await verify(stageReplayAsset(approval))).length !== mediaBytes) throw Error('Stage master size differs from recorder')
+  if (!stageReplayEventMatches(approval, await readStageReplayEvent(db, id))) throw Error('Stage event has changed')
+  const { error } = await storage.upload(`${STAGE_PRODUCTION_PLAYBACK_PREFIX}/${name}`, evidence, { contentType: 'application/json', upsert: false })
+  if (!error) return 'recorded'
+  const raced = await lookup(storage, STAGE_PRODUCTION_PLAYBACK_PREFIX, name)
+  if (raced && await downloadSmallJson(storage, STAGE_PRODUCTION_PLAYBACK_PREFIX, raced, MAX_STAGE_PLAYBACK_EVIDENCE_BYTES) === evidence) return 'already_recorded'
+  throw Error('Stage recorder write not confirmed')
 }
 
 async function downloadReceipt(storage: ReceiptStorage, entry: ReceiptEntry) {

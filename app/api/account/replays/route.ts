@@ -3,8 +3,8 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { verifiedMusicBytes } from '@/lib/content/music-release-server'
 import { approvedRelease } from '@/lib/content/music-release-contract'
-import { readStageReplayApprovals, stageReplayAsset, stageReplayDue, stageReplayEventMatches, stageReplayMatches, STAGE_REPLAY_BUCKET, STAGE_REPLAY_COLUMNS } from '@/lib/content/stage-replay'
-import { readStageReplayEvent } from '@/lib/content/stage-replay-server'
+import { isExistingAhnikaArchive, readStageReplayApprovals, stageReplayAsset, stageReplayDue, stageReplayEventMatches, stageReplayMatches, STAGE_REPLAY_BUCKET, STAGE_REPLAY_COLUMNS } from '@/lib/content/stage-replay'
+import { readStageAsAiredReceipts, readStageReplayEvent } from '@/lib/content/stage-replay-server'
 import { loungeMembershipTier } from '@/lib/lounge-membership'
 
 export const dynamic = 'force-dynamic'
@@ -21,13 +21,18 @@ export async function GET(req:NextRequest) {
   const now=new Date().toISOString()
   const {data,error}=await db.from('cs_vip_recordings').select(STAGE_REPLAY_COLUMNS).eq('status','published').not('approved_at','is',null).lte('release_at',now).order('release_at',{ascending:false}).limit(50)
   if(error)return NextResponse.json({error:'Replay catalog unavailable'},{status:503,headers:noStore})
+  const id=req.nextUrl.searchParams.get('play')
   let stageApprovals: ReturnType<typeof readStageReplayApprovals> = []
-  if(data?.some(row=>row.storage_bucket===STAGE_REPLAY_BUCKET)){
-    try { stageApprovals=readStageReplayApprovals(process.env.CS_STAGE_REPLAY_APPROVALS) } catch { /* Invalid approval hides Stage rows only. */ }
+  const stageRows=(data||[]).filter(row=>row.storage_bucket===STAGE_REPLAY_BUCKET && (!id || row.id===id))
+  if(stageRows.length){
+    try { stageApprovals=readStageReplayApprovals(process.env.CS_STAGE_REPLAY_APPROVALS).filter(isExistingAhnikaArchive) } catch { /* A bad legacy manifest does not hide other replays. */ }
+    if(process.env.CS_STAGE_AS_AIRED_REPLAY_ENABLED==='true'){
+      const remaining=stageRows.filter(row=>!stageApprovals.some(approval=>approval.eventId===row.id))
+      try { stageApprovals.push(...await readStageAsAiredReceipts(db,remaining.map(row=>row.id))) } catch { /* Missing production evidence hides only newly automated replays. */ }
+    }
   }
   const stageApprovalFor=(row: NonNullable<typeof data>[number])=>stageApprovals.find(approval=>stageReplayDue(approval,Date.parse(now))&&stageReplayMatches(approval,row))
   const items=(data||[]).filter(row=>row.storage_bucket!==STAGE_REPLAY_BUCKET||stageApprovalFor(row))
-  const id=req.nextUrl.searchParams.get('play')
   if(id){
     if(!/^[0-9a-f-]{36}$/i.test(id))return NextResponse.json({error:'Invalid replay'},{status:400,headers:noStore})
     const visible=items.find(record=>record.id===id)
@@ -41,6 +46,10 @@ export async function GET(req:NextRequest) {
       try{
         if(!stageReplayEventMatches(approval,await readStageReplayEvent(db,approval.eventId)))return NextResponse.json({error:'Replay unavailable'},{status:404,headers:noStore})
         await verifiedMusicBytes(db,stageReplayAsset(approval))
+        if(!isExistingAhnikaArchive(approval)){
+          const [current]=await readStageAsAiredReceipts(db,[approval.eventId])
+          if(!current||!stageReplayDue(current,Date.now())||!stageReplayMatches(current,result.data))return NextResponse.json({error:'Replay unavailable'},{status:404,headers:noStore})
+        }
       }catch{return NextResponse.json({error:'Reviewed recording unavailable'},{status:503,headers:noStore})}
     }else{
       // Music releases bind the reviewed master bytes, not just a mutable storage path.

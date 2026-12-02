@@ -7,6 +7,8 @@ const directProductionQuestion = /^(?:(?:hi|hey|hello)[,! ]+)?(?:(?:is|was) (?:(
 const directProductionUseQuestion = /^(?:(?:hi|hey|hello)[,! ]+)?(?:(?:was|is) (?:a\.?i\.?|artificial intelligence) used|did (?:you|caf[eé] sativa) use (?:a\.?i\.?|artificial intelligence)) (?:(?:to (?:make|produce|create)|in|for) (?:this|the) (?:content|show|concert|performance|premiere|production|video))[?!.]*$/i
 const directPremiereFormatQuestion = /^(?:(?:hi|hey|hello)[,! ]+)?(?:(?:is|was) (?:(?:this|the) (?:performance|set|show|concert|premiere)|this|it) (?:actually )?(?:live(?: or (?:pre[ -]?)?recorded)?|(?:pre[ -]?)?recorded(?: in advance)?(?: or live)?|a live (?:performance|set|show|concert))|(?:is|was) (?:ahnika(?: merlot)?|she) (?:actually )?(?:singing|playing|performing) live)[?!.]*$/i
 const technologyAside = /\b(?:a\s*[.\u00b7-]?\s*i|artificial intelligence|generative technology|(?:chat)?bots?|large language models?|llms?|machine learning|chatgpt|claude|anthropic|elevenlabs|system prompt|synthetic (?:host|voice|character)|(?:digital|virtual) (?:assistant|avatar)|(?:ai|machine)[ -]generated)\b/i
+// Catch common affirmative identity claims without suppressing a referral to staff.
+const humanIdentityClaim = /\b(?:i(?:'m| am)|you(?:'re| are) (?:talking|chatting|speaking) (?:to|with)|this is)\s+(?:(?:actually|definitely|really|indeed)\s+)?(?:(?:a|the)\s+)?(?:(?:real|actual|live)\s+(?:human|person)|(?:a\s+)?human(?: being|\s+(?:host|moderator|operator))?|(?:person)\s+behind the (?:keyboard|screen))\b|\bi(?:'m| am)\s+(?:(?:actually|definitely|really|indeed)\s+)?a person\b/i
 
 export function stageDisclosureAnswer(question: string, publicPremiere = false) {
   const normalized = question.normalize('NFKC').trim().replace(/\s+/g, ' ')
@@ -41,7 +43,9 @@ export function stageConversationOutcome(text: string):
     if (data.action === 'review') return { action: 'review' }
     if (data.action !== 'answer' || !('reply' in data) || typeof data.reply !== 'string') return { action: 'invalid_output' }
     const reply = data.reply.trim()
-    return safeStageConversationText(reply) ? { action: 'answer', reply } : { action: 'unsafe_output' }
+    const identityText = reply.normalize('NFKC').replace(/[\u200b-\u200d\ufeff]/g, '').replace(/[‘’]/g, "'").replace(/\s+/g, ' ')
+    return safeStageConversationText(reply) && !humanIdentityClaim.test(identityText)
+      ? { action: 'answer', reply } : { action: 'unsafe_output' }
   } catch { return { action: 'invalid_output' } }
 }
 

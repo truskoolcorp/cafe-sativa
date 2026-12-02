@@ -97,6 +97,23 @@ test('ordinary factual answers never include unsolicited AI or provider talk', a
   }
 })
 
+test('generated Stage replies cannot claim the host is human, but may refer to human staff', async () => {
+  for (const reply of [
+    'Of course. I’m a real person.',
+    'I am definitely human.',
+    'You are speaking with a live human moderator.',
+    'This is a real person behind the keyboard.',
+    'I’m not a bot — I am a person.',
+  ]) {
+    const f = fixture({ result: JSON.stringify({ action: 'answer', reply }) })
+    assert.equal(await f.ask('Who is looking after the room?', true), null, reply)
+    assert.equal(f.calls.paid, 1)
+  }
+  const reply = 'A human moderator can review that. I’m here to help with Stage questions.'
+  const f = fixture({ result: JSON.stringify({ action: 'answer', reply }) })
+  assert.equal(await f.ask('Who is looking after the room?', true), reply)
+})
+
 test('plain questions about the host or production receive the matching disclosure', async () => {
   const f = fixture({ key: '' })
   for (const question of ['Is the host AI?', 'Is the Stage host a real person?', 'Is Ahnika Merlot a virtual host?']) {

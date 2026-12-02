@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { cronAuthorized } from '@/lib/content/auth'
 import { verifiedMusicBytes } from '@/lib/content/music-release-server'
-import { publishStageReplay, readStageReplayApprovals, stageReplayDue, STAGE_REPLAY_COLUMNS } from '@/lib/content/stage-replay'
-import { readStageReplayEvent } from '@/lib/content/stage-replay-server'
+import { isExistingAhnikaArchive, publishStageReplay, readStageReplayApprovals, stageReplayDue, STAGE_REPLAY_COLUMNS } from '@/lib/content/stage-replay'
+import { readRecentStageAsAiredReceipts, readStageReplayEvent } from '@/lib/content/stage-replay-server'
 import { createAdminClient } from '@/lib/supabase/admin'
 
 export const dynamic = 'force-dynamic'
@@ -15,13 +15,26 @@ export async function GET(req: NextRequest) {
 
   try {
     const now = Date.now()
-    const due = readStageReplayApprovals(process.env.CS_STAGE_REPLAY_APPROVALS).filter(row => stageReplayDue(row, now))
-    if (!due.length) return NextResponse.json({ state: 'no_due_approval' }, { headers })
     const db = createAdminClient()
-    const offset = Math.floor(now / (15 * 60 * 1000)) % due.length
+    const outcomes: Record<string, number> = {}
+    let legacy: ReturnType<typeof readStageReplayApprovals> = []
+    try { legacy = readStageReplayApprovals(process.env.CS_STAGE_REPLAY_APPROVALS).filter(isExistingAhnikaArchive) }
+    catch { outcomes.legacy_approval_unavailable = 1 }
+    let asAired: typeof legacy = []
+    if (process.env.CS_STAGE_AS_AIRED_REPLAY_ENABLED === 'true') {
+      try {
+        const receipts = await readRecentStageAsAiredReceipts(db)
+        asAired = receipts.approvals
+        if (receipts.invalid) outcomes.invalid_as_aired_receipt = receipts.invalid
+        if (receipts.scanCapped) outcomes.as_aired_scan_capped = 1
+      } catch { outcomes.as_aired_receipts_unavailable = 1 }
+    }
+    const due = [...legacy, ...asAired].filter(row => stageReplayDue(row, now)).sort((a, b) => a.releaseAt.localeCompare(b.releaseAt) || a.eventId.localeCompare(b.eventId))
+    if (!due.length && !Object.keys(outcomes).length) return NextResponse.json({ state: 'no_due_approval' }, { headers })
+    const heldOutcome = () => Object.keys(outcomes).some(key => !['registered', 'already_registered', 'as_aired_scan_capped'].includes(key))
+    const offset = due.length ? Math.floor(now / (15 * 60 * 1000)) % due.length : 0
     const ordered = [...due.slice(offset), ...due.slice(0, offset)]
     let mediaAttempted = false
-    const outcomes: Record<string, number> = {}
     for (const approval of ordered) {
       if (mediaAttempted) break
       let state: string
@@ -47,7 +60,7 @@ export async function GET(req: NextRequest) {
       }
       outcomes[state] = (outcomes[state] ?? 0) + 1
     }
-    const held = Boolean(outcomes.event_held || outcomes.identity_conflict || outcomes.verification_or_storage_unavailable)
+    const held = heldOutcome()
     if (held) console.warn('[stage-replay] due replay held', outcomes)
     else console.info('[stage-replay] replay check complete', outcomes)
     return NextResponse.json({ state: held ? 'held' : 'checked', outcomes }, { status: held ? 503 : 200, headers })

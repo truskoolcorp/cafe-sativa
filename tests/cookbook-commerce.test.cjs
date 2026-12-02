@@ -31,7 +31,7 @@ const intent={id:'pi_fixture',metadata,livemode:false,currency:'usd',status:'suc
 function setup(opts={}){
   const state={o:{...template,...opts.order},session:opts.session,actor:opts.actor===undefined?buyer:opts.actor,creates:[],actions:[],refundOnRead:false}
   const actual=new Stripe(env.COOKBOOK_STRIPE_SECRET_KEY)
-  const db={rpc(name,data){assert.equal(name,'cookbook_reserve');assert.equal(data.p_buyer,buyer);return {single:async()=>({data:state.o})}},
+  const db={rpc(name,data){assert.equal(name,'cookbook_reserve');assert.equal(data.p_buyer,buyer);state.reservedSource=data.p_source;state.o.source=data.p_source;return {single:async()=>({data:state.o})}},
     from(table){assert.equal(table,'cookbook_orders');const eqs={};return {select(){return this},eq(k,v){eqs[k]=v;return this},maybeSingle:async()=>({data:Object.entries(eqs).every(([k,v])=>state.o[k]===v)?{...state.o}:null})}}}
   const stripe={webhooks:actual.webhooks,checkout:{sessions:{
     create:async(x,o)=>{state.creates.push([x,o]);state.session={...baseSession,status:'open',payment_status:'unpaid',url:'https://checkout.stripe.com/c/pay/cs_test_fixture'};return state.session},
@@ -146,4 +146,24 @@ test('expired, unpaid Checkout can release checkout slot, not grant download',as
   assert.equal((await x.webhook(x.hook('checkout.session.expired',{...baseSession,status:'expired',payment_status:'unpaid',payment_intent:null}))).status,204)
   assert.equal(x.state.o.state,'expired')
   assert.equal((await x.download(downloadReq())).status,404)
+})
+
+test('Saturday event source survives the sign-in return and reaches the reserved order', async()=>{
+  const x=setup({actor:null})
+  const first=await x.checkout(x.request('saturday_kitchen_bar'))
+  assert.equal(first.status,303)
+  const login=new URL(first.headers.get('location'))
+  assert.equal(login.origin,origin)
+  assert.equal(login.pathname,'/auth/signin')
+  const back=new URL(login.searchParams.get('next'),origin)
+  assert.equal(back.pathname,policy.PATH)
+  assert.equal(back.searchParams.get('from'),'saturday_kitchen_bar')
+  assert.equal(x.state.reservedSource,undefined)
+  assert.equal(x.state.creates.length,0)
+  x.state.actor=buyer
+  const checkout=await x.checkout(x.request(back.searchParams.get('from')))
+  assert.equal(checkout.status,303)
+  assert.equal(x.state.reservedSource,'saturday_kitchen_bar')
+  assert.equal(x.state.creates.length,1)
+  assert.equal(new URL(x.state.creates[0][0].cancel_url).searchParams.get('from'),'saturday_kitchen_bar')
 })

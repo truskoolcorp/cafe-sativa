@@ -1,7 +1,8 @@
 import 'server-only'
 import { ahnikaLegacyReplayEnd } from '@/lib/events/ahnika-premiere-window'
 import type { createAdminClient } from '@/lib/supabase/admin'
-import { MAX_STAGE_AS_AIRED_BYTES, readStageAsAiredApproval, STAGE_AS_AIRED_PREFIX, STAGE_REPLAY_BUCKET, type StageReplayApproval } from '@/lib/content/stage-replay'
+import { MAX_STAGE_AS_AIRED_BYTES, readStageAsAiredApproval, stageReplayEventMatches, STAGE_AS_AIRED_PREFIX, STAGE_REPLAY_BUCKET, type StageReplayApproval } from '@/lib/content/stage-replay'
+import { makeStageAsAiredReceipt, MAX_STAGE_PLAYBACK_EVIDENCE_BYTES, STAGE_LOCKED_APPROVAL_PREFIX, STAGE_PRODUCTION_PLAYBACK_PREFIX } from '@/lib/content/stage-replay-evidence'
 
 type Admin = ReturnType<typeof createAdminClient>
 const receiptName = /^([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\.json$/
@@ -14,14 +15,78 @@ async function privateReceiptStorage(db: Admin) {
 }
 
 type ReceiptStorage = Awaited<ReturnType<typeof privateReceiptStorage>>
+type ReceiptEntry = { name: string; id: string | null; metadata: { size?: unknown } | null }
 
-async function downloadReceipt(storage: ReceiptStorage, entry: { name: string; id: string | null; metadata: { size?: unknown } | null }) {
-  const eventId = receiptName.exec(entry.name)?.[1]
+async function downloadSmallJson(storage: ReceiptStorage, prefix: string, entry: ReceiptEntry, limit: number) {
   const bytes = entry.metadata?.size
-  if (!eventId || !entry.id || typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 1 || bytes > MAX_STAGE_AS_AIRED_BYTES) throw Error('Invalid Stage receipt object')
-  const { data, error } = await storage.download(`${STAGE_AS_AIRED_PREFIX}/${entry.name}`)
+  if (!receiptName.test(entry.name) || !entry.id || typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 1 || bytes > limit) throw Error('Invalid Stage receipt object')
+  const { data, error } = await storage.download(`${prefix}/${entry.name}`)
   if (error || !data || data.size !== bytes) throw Error('Stage receipt download failed')
-  return readStageAsAiredApproval(await data.text(), eventId)
+  return data.text()
+}
+
+async function lookup(storage: ReceiptStorage, prefix: string, name: string) {
+  const { data, error } = await storage.list(prefix, { search: name, limit: 10 })
+  if (error || !data) throw Error('Stage receipt lookup failed')
+  return data.find(item => item.name === name)
+}
+
+async function downloadReceipt(storage: ReceiptStorage, entry: ReceiptEntry) {
+  const eventId = receiptName.exec(entry.name)?.[1]
+  if (!eventId) throw Error('Invalid Stage receipt name')
+  return readStageAsAiredApproval(await downloadSmallJson(storage, STAGE_AS_AIRED_PREFIX, entry, MAX_STAGE_AS_AIRED_BYTES), eventId)
+}
+
+async function deriveFromPrivateSources(storage: ReceiptStorage, evidence: ReceiptEntry, now: number) {
+  const eventId = receiptName.exec(evidence.name)?.[1]
+  if (!eventId) throw Error('Invalid Stage playback evidence name')
+  const locked = await lookup(storage, STAGE_LOCKED_APPROVAL_PREFIX, evidence.name)
+  if (!locked) throw Error('No locked Stage approval')
+  const [approval, playback] = await Promise.all([
+    downloadSmallJson(storage, STAGE_LOCKED_APPROVAL_PREFIX, locked, MAX_STAGE_PLAYBACK_EVIDENCE_BYTES),
+    downloadSmallJson(storage, STAGE_PRODUCTION_PLAYBACK_PREFIX, evidence, MAX_STAGE_PLAYBACK_EVIDENCE_BYTES),
+  ])
+  return makeStageAsAiredReceipt(approval, playback, eventId, now)
+}
+
+export async function assertStageAsAiredSource(db: Admin, id: string, now: number) {
+  const name = `${id}.json`
+  if (!receiptName.test(name)) throw Error('Invalid Stage evidence id')
+  const storage = await privateReceiptStorage(db)
+  const [proof, playback] = await Promise.all([
+    lookup(storage, STAGE_AS_AIRED_PREFIX, name), lookup(storage, STAGE_PRODUCTION_PLAYBACK_PREFIX, name),
+  ])
+  if (!proof || !playback) throw Error('Missing Stage playback source')
+  const [actual, derived] = await Promise.all([
+    downloadSmallJson(storage, STAGE_AS_AIRED_PREFIX, proof, MAX_STAGE_AS_AIRED_BYTES), deriveFromPrivateSources(storage, playback, now),
+  ])
+  if (actual !== derived.receipt) throw Error('Stage evidence changed or was not derived')
+  return derived
+}
+
+export async function prepareRecentStageAsAiredReceipt(db: Admin, now: number) {
+  const storage = await privateReceiptStorage(db)
+  const { data, error } = await storage.list(STAGE_PRODUCTION_PLAYBACK_PREFIX, { limit: scanLimit + 1, sortBy: { column: 'created_at', order: 'desc' } })
+  if (error || !data) throw Error('Stage production playback scan failed')
+  const candidates = data.slice(0, scanLimit)
+  const offset = candidates.length ? Math.floor(now / (15 * 60 * 1000)) % candidates.length : 0
+  let held = 0
+  for (const candidate of [...candidates.slice(offset), ...candidates.slice(0, offset)]) {
+    try {
+      if (!receiptName.test(candidate.name) || !candidate.id) throw Error('Invalid Stage playback object')
+      if (await lookup(storage, STAGE_AS_AIRED_PREFIX, candidate.name)) continue
+      const { approval, receipt } = await deriveFromPrivateSources(storage, candidate, now)
+      if (!stageReplayEventMatches(approval, await readStageReplayEvent(db, approval.eventId))) throw Error('Stage event not completed')
+      if (Buffer.byteLength(receipt) > MAX_STAGE_AS_AIRED_BYTES) throw Error('Stage receipt too large')
+      const { error: writeError } = await storage.upload(`${STAGE_AS_AIRED_PREFIX}/${candidate.name}`, receipt, { contentType: 'application/json', upsert: false })
+      if (writeError) {
+        const existing = await lookup(storage, STAGE_AS_AIRED_PREFIX, candidate.name)
+        if (!existing || await downloadSmallJson(storage, STAGE_AS_AIRED_PREFIX, existing, MAX_STAGE_AS_AIRED_BYTES) !== receipt) throw Error('Stage receipt write not confirmed')
+      }
+      return { prepared: 1, held, capped: data.length > scanLimit }
+    } catch { held++ }
+  }
+  return { prepared: 0, held, capped: data.length > scanLimit }
 }
 
 export async function readStageAsAiredReceipts(db: Admin, ids: string[]) {

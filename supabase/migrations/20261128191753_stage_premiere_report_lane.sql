@@ -43,7 +43,8 @@ begin
   if not found then result := 'needs_review'; end if;
   if result = 'needs_review' and pg_catalog.btrim(target.content) ~* '^https?://[^[:space:]]+$'
     and (select count(*) from public.lounge_messages m where m.room_id = p_room and m.user_id = target.user_id
-      and not m.is_staff and m.created_at >= greatest(opens, target.created_at - interval '90 seconds')
+      and not m.is_staff and m.deleted_at is null
+      and m.created_at >= greatest(opens, target.created_at - interval '90 seconds')
       and m.created_at <= least(t, target.created_at + interval '90 seconds')
       and pg_catalog.btrim(m.content) = pg_catalog.btrim(target.content)) >= 3 then
     result := 'hidden_by_laviche';

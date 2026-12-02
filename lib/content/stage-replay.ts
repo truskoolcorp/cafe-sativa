@@ -62,6 +62,14 @@ export function isExistingAhnikaArchive(approval: Approval) {
 export const STAGE_AS_AIRED_PREFIX = 'as-aired-v1'
 export const MAX_STAGE_AS_AIRED_BYTES = 16_384
 
+// Browser events can arrive a little after the media clock starts. This
+// allowance is only for elapsed observations, not the scheduled boundaries
+// or the required continuous, full-length media ranges.
+export function stageReplayWallClockNearRuntime(elapsedMs: number, runtimeMs: number) {
+  return Number.isFinite(elapsedMs) && Number.isSafeInteger(runtimeMs) && runtimeMs > 0 &&
+    elapsedMs >= runtimeMs - Math.min(250, Math.floor(runtimeMs / 20))
+}
+
 // Written only by the authorized production playback/review pipeline in
 // private storage. This is a gate on its evidence, not a way to create it.
 export function readStageAsAiredApproval(raw: string, eventId: string): Approval {
@@ -76,7 +84,7 @@ export function readStageAsAiredApproval(raw: string, eventId: string): Approval
       approvedMasterSha256 !== approval.sha256 || servedMasterSha256 !== approval.sha256 ||
       typeof sourceReceiptRef !== 'string' || !reference.test(sourceReceiptRef) || rundownRef !== approval.coverage.runOfShowRef ||
       !utc(startedAt) || !utc(endedAt) || startedAt < approval.startsAt || endedAt > approval.endsAt ||
-      Date.parse(endedAt) - Date.parse(startedAt) < approval.coverage.runtimeMs || !Array.isArray(timeline)) throw Error('Invalid Stage as-aired receipt')
+      !stageReplayWallClockNearRuntime(Date.parse(endedAt) - Date.parse(startedAt), approval.coverage.runtimeMs) || !Array.isArray(timeline)) throw Error('Invalid Stage as-aired receipt')
 
   // The trusted playback receipt must account for the entire approved audio-
   // visual timeline, including the handoff and any approved closing segment.

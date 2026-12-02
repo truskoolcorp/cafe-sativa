@@ -51,6 +51,7 @@ function readStageReceipts(bindings, observations, now = Date.now()) {
       ? Date.parse(scheduledAt) : NaN
     if (typeof postId !== 'string' || !decimal.test(postId) || typeof postUuid !== 'string' || !uuid.test(postUuid) ||
         !networks.has(network) || !/^[a-f\d]{64}$/.test(captionSha256) || !Number.isFinite(scheduled) ||
+        new Date(scheduled).toISOString() !== scheduledAt.replace('Z', '.000Z') ||
         (network === 'facebook' && (typeof expectedFacebookPageId !== 'string' || !decimal.test(expectedFacebookPageId))) ||
         typeof mediaUrl !== 'string' || !/^https:\/\/static\.metricool\.com\/planner\/\d{6}\/7605217-file-[\w.-]+$/.test(mediaUrl) ||
         seen.has(postId) || seen.has(postUuid)) throw new Error('Invalid or duplicate approved Stage post binding')

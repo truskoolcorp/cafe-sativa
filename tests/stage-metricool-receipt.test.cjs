@@ -18,6 +18,13 @@ const postFor = ({ postId, postUuid, network, mediaUrl }, provider) => ({
 })
 const at = delta => Date.parse(cue) + delta
 
+test('rejects a UTC binding that silently rolls forward to the provider slot', () => {
+  const binding = { ...fb, scheduledAt: '2026-11-31T00:00:00Z' }
+  const exportWithRealSlot = exportFor(postFor(fb))
+  assert.throws(() => readStageReceipts([binding], exportWithRealSlot, at(0)), /Invalid or duplicate/)
+  assert.equal(readStageReceipts([fb], exportWithRealSlot, at(0))[0].state, 'scheduled')
+})
+
 test('keeps Facebook and Instagram observations independent', () => {
   const publicUrl = 'https://www.facebook.com/123/posts/abc'
   const result = readStageReceipts([fb, ig], exportFor(

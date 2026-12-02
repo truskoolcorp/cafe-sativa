@@ -46,6 +46,8 @@ test('Stage suppression and the pending queue work with the existing Lounge writ
       [20,11,'https://example.invalid/spam',false],[21,11,'https://example.invalid/spam',false],[22,11,'https://example.invalid/spam',false],
       [23,11,'I enjoyed the song',false],[24,12,'https://example.invalid/spam',false],[25,11,'Welcome from staff',true],
       [26,11,'https://example.invalid/once',false],[27,11,'Author will delete this',false],
+      [28,11,'https://example.invalid/corrected-link',false],[29,11,'https://example.invalid/corrected-link',false],
+      [30,11,'https://example.invalid/corrected-link',false],
     ]) await db.query('insert into lounge_messages values ($1,$2,$3,$4,$5,$6,null,null,null,null)', [id(n),id(room),id(1),staff,message,start])
     await db.exec(writeGuard)
     await assert.rejects(db.query('update lounge_messages set deleted_at=now() where id=$1', [id(20)]), /Sign in to write Lounge messages/)
@@ -91,8 +93,15 @@ test('Stage suppression and the pending queue work with the existing Lounge writ
     assert.equal(await review(23,4,'remove'), true)
     assert.equal(await review(26,4,'dismiss'), true)
     assert.equal(await report(26,3), 'dismissed')
+    // A corrected link must not auto-hide on the strength of retracted duplicates.
+    await db.query("select set_config('test.actor',$1,false)", [id(1)])
+    for (const removed of [29,30]) await db.query('select public.soft_delete_lounge_message($1)', [id(removed)])
+    await db.query("select set_config('test.actor','',false)")
+    assert.equal(await report(28,3), 'needs_review')
+    assert.deepEqual((await state(4)).pending.map(row => row.id),[id(28)])
+    assert.equal(await review(28,4,'dismiss'), true)
     const evidence = (await db.query('select id, content, deleted_at, deleted_by from lounge_messages order by id')).rows
-    assert.deepEqual(evidence.filter(m => m.deleted_at).map(m => [m.id,m.deleted_by]), [[id(27),id(1)]])
+    assert.deepEqual(evidence.filter(m => m.deleted_at).map(m => [m.id,m.deleted_by]), [[id(27),id(1)],[id(29),id(1)],[id(30),id(1)]])
     assert.deepEqual((await state(2)).hidden.sort(),[id(20),id(23)])
     assert.deepEqual((await state(4)).pending,[])
     assert.match(evidence[0].content, /example.invalid/)

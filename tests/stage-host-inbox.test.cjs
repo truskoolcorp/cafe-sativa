@@ -4,7 +4,7 @@ const { stripTypeScriptTypes } = require('node:module')
 const { test } = require('node:test')
 const vm = require('node:vm')
 const { decideStageAutoReply } = require('../lib/events/stage-auto-reply.ts')
-const { safeStageConversationText } = require('../lib/events/stage-conversation-policy.ts')
+const { safeStageConversationText, stageDisclosureAnswer } = require('../lib/events/stage-conversation-policy.ts')
 
 const room = '5cafe000-0000-4000-8000-000000000001'
 const premiereRoom = '5cafe000-0000-4000-8000-000000000002'
@@ -59,14 +59,24 @@ function fixture() {
   const context = vm.createContext({ URL, Date, AbortSignal, process: { env }, NextResponse: { json:(body,opts)=>({body,status:opts.status}) },
     PRIVATE_STAGE_REHEARSAL_ROOM: room, AHNIKA_PREMIERE_SLUG: 'ahnika-already-gone',
     AHNIKA_AUDIENCE_SCHEDULE: { doors }, ahnikaAudiencePhase:()=>session.premierePhase,
-    privateStagePlaybackSlot:()=>({ onDemand:true, startsAt:'2026-11-22T20:03:00Z', start:0, end:session.ended ? 0 : Number.MAX_SAFE_INTEGER }), rehearsalInviteCoversCut:()=>true,
+    privateStagePlaybackSlot:()=>({ onDemand:true, startsAt:'2026-11-22T20:03:00Z', start:0, end:session.ended ? 0 : 8e15 }), rehearsalInviteCoversCut:()=>true,
+    stageStaffPreviewWindow:()=>session.staffPreviewPhase ? { phase:session.staffPreviewPhase, opens:0 } : null,
     soloStageHostTest:(slot, id, e)=>e.VERCEL_ENV==='production' && slot.onDemand && slot.startsAt===e.STAGE_PRIVATE_SOLO_HOST_STARTS_AT && id===e.STAGE_PRIVATE_SOLO_HOST_USER_ID,
-    getHost:id=>({id,system_prompt:`Persona for ${id}`}), decideStageAutoReply, safeStageConversationText,
+    getHost:id=>({id,system_prompt:`Persona for ${id}`}), decideStageAutoReply, safeStageConversationText, stageDisclosureAnswer,
     stageHostIsPerforming:host=>host==='ahnika' && session.performing, STAGE_HOST_ON_STAGE:'Ahnika is on The Stage.',
     answerStageQuestion:async input=>{observed.conversations.push(input);return answerDuring(input)},
     canonicalConciergeHost:async()=>{observed.canon++;return canonical ? {id:'verified'} : null},
     createClient:()=>({auth:{getUser:async()=>({data:{user:session.id?{id:session.id}:null}})},from:table=>builders(table,true)}),
     createAdminClient:()=>{observed.admin++;return {from:table=>builders(table),rpc:async(name,args)=>{
+      if (name==='save_stage_staff_preview_answer') {
+        assert.equal(args.p_attendee,session.id)
+        assert.equal(args.p_starts_at,'2026-11-22T20:03:00Z')
+        const question=rows.find(row=>row.id===args.p_question && row.attendee_id===session.id && row.host===args.p_host)
+        if (!session.allowStaffPreviewWrite || !question || question.answer) return {data:false}
+        question.answer=args.p_answer
+        question.answer_source='verified_host'
+        return {data:true}
+      }
       if (name==='claim_stage_premiere_conversation') {
         observed.reservations++
         assert.equal(args.p_room_id,premiereRoom)
@@ -96,6 +106,52 @@ function fixture() {
 module.exports = { fixture }
 
 if (require.main === module) {
+test('protected staff preview gives truthful direct answers without any model call or performance bypass', async () => {
+  const f = fixture()
+  Object.assign(f.env, { VERCEL_ENV: 'preview', STAGE_STAFF_REHEARSAL_ENABLED: 'true', STAGE_LAVICHE_MODERATOR_ENABLED: 'true' })
+  f.session.allowStaffPreviewWrite = true
+  f.session.staffPreviewPhase = 'performance'
+  assert.equal((await f.call('POST', { host:'ahnika',question:'Are you AI?' })).status,409)
+  const during = await f.call('POST', { host:'laviche',question:'Are you AI?' })
+  assert.match(during.body.item.answer,/AI-powered.*not a human/)
+  f.session.staffPreviewPhase = 'after'
+  const after = await f.call('POST', { id:'5cafe000-0000-4000-8000-000000000013',host:'ahnika',question:'Was AI used in the production?' })
+  assert.match(after.body.item.answer,/AI-assisted productions/)
+  const ordinary = await f.call('POST', { id:'5cafe000-0000-4000-8000-000000000014',host:'ahnika',question:'What was your favorite part?' })
+  assert.equal(ordinary.body.item.answer,null)
+  assert.equal(f.observed.conversations.length,0)
+})
+
+test('protected staff preview gates performer turns but keeps Laviche and the scoped inbox available', async () => {
+  const f = fixture()
+  Object.assign(f.env, { VERCEL_ENV: 'preview', STAGE_STAFF_REHEARSAL_ENABLED: 'true' })
+  f.session.staffPreviewPhase = 'waiting'
+  const question = 'What time is kickoff?'
+  assert.equal((await f.call('GET')).status, 404)
+  assert.equal(f.observed.admin, 0)
+  f.session.staffPreviewPhase = 'performance'
+  assert.equal((await f.call('POST', { host: 'ahnika', question })).status, 409)
+  assert.equal(f.observed.admin, 0)
+  assert.equal((await f.call('POST', { host: 'laviche', question })).status, 201)
+  f.session.staffPreviewPhase = 'before'
+  const before = await f.call('POST', { id: '5cafe000-0000-4000-8000-000000000010', host: 'ahnika', question })
+  assert.equal(before.status, 201)
+  assert.equal(before.body.item.answer, null)
+  f.session.staffPreviewPhase = 'after'
+  f.session.allowStaffPreviewWrite = true
+  const after = await f.call('POST', { id: '5cafe000-0000-4000-8000-000000000011', host: 'ahnika', question })
+  assert.equal(after.status, 201)
+  assert.equal(after.body.item.answer_source, 'verified_host')
+  assert.equal(f.observed.conversations.length, 0)
+  f.session.id = 'guest-b'
+  assert.equal((await f.call('GET')).body.mine.length, 0)
+  assert.equal((await f.call('GET')).body.pending.length, 0)
+  f.session.moderator = true
+  assert.equal((await f.call('GET')).body.pending.length, 2)
+  f.session.staffPreviewPhase = null
+  assert.equal((await f.call('GET')).status, 404)
+})
+
 test('routine question uses the verified rehearsal time and retries return one receipt', async () => {
   const f=fixture();const question='What time is kickoff?',host='ahnika'
   const result=await f.call('POST',{question,host});assert.equal(result.status,201)
@@ -241,3 +297,21 @@ test('premiere review: an ordinary guest cannot see or resolve another guest’s
   assert.equal((await f.call('GET',{roomId})).body.mine[0].answer_source,'moderator')
 })
 }
+
+test('premiere: Ahnika answers before and after, drops an answer crossing kickoff, and Laviche stays available', async () => {
+  const f=fixture(), roomId=premiereRoom
+  f.env.STAGE_PREMIERE_HOST_CHAT_ENABLED='true'
+  f.session.premierePhase='mingling'
+  const ask=(suffix, host='ahnika')=>f.call('POST',{roomId,host,id:'5cafe000-0000-4000-8000-0000000000'+suffix,question:'Tell me about tonight’s show.'})
+  f.setAnswer(()=> 'Welcome to The Stage.')
+  assert.equal((await ask('31')).body.item.answer,'Welcome to The Stage.')
+  f.setAnswer(()=>{f.session.premierePhase='hosted';f.session.performing=true;return 'This reply crossed kickoff.'})
+  assert.equal((await ask('32')).body.item.answer,null)
+  assert.equal((await ask('33')).status,409)
+  f.setAnswer(()=> 'I’m here if you need anything.')
+  assert.equal((await ask('34','laviche')).body.item.answer,'I’m here if you need anything.')
+  f.session.performing=false
+  f.setAnswer(()=> 'Thanks for listening to the set.')
+  assert.equal((await ask('35')).body.item.answer,'Thanks for listening to the set.')
+  assert.equal(f.observed.conversations.length,4)
+})

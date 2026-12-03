@@ -45,6 +45,7 @@ export default async function RevenueDashboard({searchParams}: {searchParams: {d
   const audienceRows=[...audience.instagram.rows,...audience.youtube.rows]
   const sourceNotice=(state:string)=>state==='no_rows'?'No rows reported for this window':state==='available'?'Provider data received':'Could not verify the provider data'
   const spendNotice=(state:string)=>state==='rows_returned'?'Spend rows found; currency and attribution are not verified':sourceNotice(state)
+  const tikSpend=audience.tiktok.status==='verified'?usd(audience.tiktok.cents)+' in reported campaign costs':audience.tiktok.status==='incomplete'?'Campaign rows found, but cost or currency is incomplete':sourceNotice(audience.tiktok.status)
   const decimal=(n:number|null)=>n===null?'Unavailable':new Intl.NumberFormat('en-US',{maximumFractionDigits:2}).format(n)
   return <main className={styles.main}>
     <nav aria-label="Admin navigation"><Link href="/admin">← Admin</Link><Link href="/admin/programming">Programming calendar</Link></nav>
@@ -79,7 +80,7 @@ export default async function RevenueDashboard({searchParams}: {searchParams: {d
     <div className={styles.grid}>
       <section><h3>Audience retention</h3><strong>No verified series data</strong><p>Match watch minutes and average watch duration to the exact platform item, then compare like-for-like episodes at seven days. Downloads are not unique listeners.</p><a href="https://studio.youtube.com/channel/UCmtX5NDPrW0YVDGfhJtXwLQ/analytics">Café Sativa YouTube analytics ↗</a></section>
       <section><h3>Repeat revenue</h3><strong>Not reconciled</strong><p>Match subscription invoices, renewals and refunds to actual payments before calculating collected revenue or member retention.</p><a href="https://dashboard.stripe.com/acct_1GZMxgIDc7LlvDW9/payments">Stripe payments ↗</a></section>
-      <section><h3>ROAS and ROI</h3><strong>Not measurable</strong><p>ROAS needs attributable conversion revenue and matched ad spend. ROI also needs verified production and other direct costs. Do not interpret missing data or free publishing as a return.</p><p><strong>Meta Ads:</strong> {spendNotice(audience.meta)}. <strong>Google Ads:</strong> {spendNotice(audience.google)}.</p><a href="https://app.metricool.com/planner/calendar?blogId=7605217">Café Sativa in Metricool ↗</a></section>
+      <section><h3>ROAS and ROI</h3><strong>Not measurable</strong><p>ROAS needs attributable conversion revenue and matched ad spend. ROI also needs verified production and other direct costs. Do not interpret missing data or free publishing as a return.</p><p><strong>Meta Ads:</strong> {spendNotice(audience.meta)}. <strong>Google Ads:</strong> {spendNotice(audience.google)}. <strong>TikTok Ads:</strong> {tikSpend}.</p><a href="https://app.metricool.com/planner/calendar?blogId=7605217">Café Sativa in Metricool ↗</a></section>
       <section><h3>Next controlled test</h3><strong>Measure one release</strong><p>Give the next confirmed Kitchen &amp; Bar feature a unique campaign link through checkout, record the published item, and compare seven-day listening or watch time, purchases, and matched cost. Improve the next hook or offer based on that evidence before increasing spend.</p></section>
     </div>
   </main>

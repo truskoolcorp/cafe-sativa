@@ -22,7 +22,21 @@ const localDoors = new Intl.DateTimeFormat('en-US', {
 }).format(audience.doors)
 const lobbyIntro = 'Good evening, Café Sativa! Let’s give our artist a warm welcome in the chat. Tonight on The Stage: an intimate acoustic performance of “Already Gone.” Please welcome Ahnika Merlot.'
 
-export const metadata = { title: 'Ahnika Merlot — Already Gone' }
+const canonicalUrl = `https://www.cafe-sativa.com/events/${slug}`
+const title = 'Ahnika Merlot — Already Gone'
+const description = 'Ahnika Merlot’s intimate acoustic premiere of “Already Gone” on The Stage at Café Sativa.'
+
+export const metadata = {
+  title,
+  description,
+  alternates: { canonical: canonicalUrl },
+  openGraph: {
+    title: `${title} | Café Sativa`,
+    description,
+    type: 'website' as const,
+    url: canonicalUrl,
+  },
+}
 
 export default async function AhnikaPremierePage() {
   const supabase = createClient()

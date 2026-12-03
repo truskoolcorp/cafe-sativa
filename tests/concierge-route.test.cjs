@@ -23,7 +23,7 @@ function harness(options = {}) {
       then(resolve) {
         if (table === 'memberships') return Promise.resolve(resolve({ data: options.membership ?? null, error: options.membershipError ?? null }))
         if (table === 'host_conversations') return Promise.resolve(resolve({ data: {
-          id: ID, user_id: options.conversationUser ?? null, session_id: ID, host_agent: 'laviche', ended_at: null,
+          id: ID, user_id: options.conversationUser ?? null, session_id: ID, host_agent: options.conversationHost ?? 'laviche', ended_at: null,
         }, error: options.conversationError ?? null }))
         return Promise.resolve(resolve({ data: inserting ? null : [], error: inserting ? options.persistError ?? null : options.historyError ?? null }))
       },
@@ -31,7 +31,7 @@ function harness(options = {}) {
     return query
   } }
   function load(file) {
-    const context = { exports: {}, Date: TestDate, Intl, URL, Set, console: { error() {} },
+    const context = { exports: {}, Date: TestDate, Intl, URL, Set, AbortSignal, console: { error() {} },
       process: { env: options.configured ? { ANTHROPIC_API_KEY: 'synthetic-only' } : {} },
       require(name) {
         if (name === 'next/server') return { NextResponse: class {
@@ -46,7 +46,10 @@ function harness(options = {}) {
             return { content: options.providerContent ?? [{ type: 'text', text: 'Synthetic general reply' }] }
           } }
         } }
-        if (name.endsWith('/concierge-canon')) return { canonicalConciergeHost: async () => ({ context: 'Approved identity' }) }
+        if (name.endsWith('/concierge-canon')) return {
+          canonicalConciergeHost: async () => ({ context: 'Approved identity' }),
+          canonicalRoomTextHosts: async () => options.roomTextCanon ?? {},
+        }
         if (name.endsWith('/content/site')) return { getSiteContent: async () => {
           if (options.featureError) throw new Error('Synthetic feature outage')
           return []
@@ -60,7 +63,7 @@ function harness(options = {}) {
           return { data: { user: options.userId ? { id: options.userId } : null } }
         } } }) }
         if (name.endsWith('/supabase/admin')) return { createAdminClient: () => admin }
-        if (name.endsWith('/personas')) return { getHost: host => ({ id: host, system_prompt: 'Approved host' }) }
+        if (name.endsWith('/personas')) return { ...load('lib/concierge/personas.ts'), getHost: host => ({ id: host, system_prompt: 'Approved host' }) }
         if (name.endsWith('/rate-limit')) return { checkRateLimit: async params => {
           calls.rate.push(params)
           return options.usageUnavailable ? { allowed: false, unavailable: true, message: 'Availability check failed', resetsInSeconds: 30 }
@@ -87,6 +90,23 @@ function harness(options = {}) {
     message: 'Hi Laviche. For the Hit Em premiere, when does it start in Dallas, is it free, and where do I join the shared live chat?',
     session_id: ID, surface: 'web-chat', ...body }), headers: { get: name => name === 'origin' ? options.origin ?? null : null } }) }
 }
+test('room text hosts use their own approved persona and reject another host’s conversation', async () => {
+  for (const [host,name] of [['andromeda','Andromeda Zouganelis'],['aurelio','Don Aurelio Vanté'],['zaria','Zaria Solenne']]) {
+    const options = { configured: true, roomTextCanon: { [host]: { context: `Approved context for ${name}` } } }
+    const approved = harness({ ...options, conversationHost: host })
+    assert.equal((await approved.post({ host, message: 'Tell me about your room', conversation_id: ID })).status, 200)
+    assert.ok(approved.calls.modelRequest.system.includes(name))
+    assert.ok(approved.calls.modelRequest.system.includes(`Approved context for ${name}`))
+    const wrong = harness(options)
+    assert.equal((await wrong.post({ host, message: 'Hello', conversation_id: ID })).status, 403)
+    assert.equal(wrong.calls.provider, 0)
+    assert.equal(wrong.calls.writes.length, 0)
+    const unverified = harness({ configured: true })
+    assert.equal((await unverified.post({ host, message: 'Hello' })).status, 503)
+    assert.equal(unverified.calls.provider, 0)
+    assert.equal(unverified.calls.writes.length, 0)
+  }
+})
 test('upcoming Ask replies receive no expired Hit Em event even when memory might recall it', async () => {
   const h = harness({ configured: true, now: Date.parse('2026-11-22T20:00:00Z') })
   assert.equal((await h.post({ message: 'What is coming up in the next three weeks?' })).status, 200)

@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { createChatStorage } from '@/lib/concierge/browser-session'
 import LiveVoiceConversation from '@/components/LiveVoiceConversation'
+import { isRoomTextHost, type ConciergeRequest, type RoomTextHostId } from '@/lib/concierge/request'
 import { publicRoomHostDirectory, roomDirectoryHost } from '@/lib/content/public-rooms'
 
 /**
@@ -61,7 +62,7 @@ import { publicRoomHostDirectory, roomDirectoryHost } from '@/lib/content/public
  *     style consistent with the rest of the site
  */
 
-type HostId = 'laviche' | 'ginger' | 'ahnika'
+type HostId = ConciergeRequest['host']
 
 type HostMeta = {
   id: HostId
@@ -116,6 +117,33 @@ const HOSTS: HostMeta[] = [
       'Any tips to feel grounded before a show?',
     ],
   },
+  {
+    id: 'andromeda',
+    displayName: 'Andromeda',
+    role: 'Kitchen host',
+    tagline: 'Cooking techniques, recipes, and The Kitchen.',
+    icon: Sparkles,
+    avatar: '/rooms/andromeda-kitchen-host.webp',
+    suggestions: ['What can I explore in The Kitchen?', 'How do I build flavor in a vegetable stew?'],
+  },
+  {
+    id: 'aurelio',
+    displayName: 'Don Aurelio',
+    role: 'Cigar Lounge host',
+    tagline: 'Lounge etiquette and programming.',
+    icon: Sparkles,
+    avatar: '/rooms/aurelio-cigar-lounge-host.webp',
+    suggestions: ['What’s the etiquette for visiting the Cigar Lounge?', 'What can I explore in the Lounge?'],
+  },
+  {
+    id: 'zaria',
+    displayName: 'Zaria',
+    role: 'Gallery curator',
+    tagline: 'Art, curating, and The Gallery.',
+    icon: Sparkles,
+    avatar: '/rooms/zaria-gallery-host.webp',
+    suggestions: ['How do I start looking closely at a painting?', 'What can I explore in The Gallery?'],
+  },
 ]
 
 type Message = {
@@ -163,11 +191,14 @@ function AskInner() {
   const hostParam = searchParams.get('host')
   const requestedChat = HOSTS.find(host => host.id === hostParam)
   const requestedRoomHost = roomDirectoryHost(hostParam)
+  const [roomTextHosts, setRoomTextHosts] = useState<RoomTextHostId[] | null>(null)
   const [pickedHostForParam, setPickedHostForParam] = useState<string | null>(null)
-  const needsHostChoice = hostParam !== null && !requestedChat && pickedHostForParam !== hostParam
+  const needsHostChoice = hostParam !== null && (!requestedChat ||
+    (isRoomTextHost(requestedChat.id) && !roomTextHosts?.includes(requestedChat.id))) && pickedHostForParam !== hostParam
   const initialHost: HostId = requestedChat?.id ?? 'laviche'
 
   const [activeHost, setActiveHost] = useState<HostId>(initialHost)
+  const voiceHost = isRoomTextHost(activeHost) ? null : activeHost
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
@@ -252,6 +283,17 @@ function AskInner() {
       stopListening()
       stopAudio()
     }
+  }, [])
+
+  useEffect(() => {
+    const request = new AbortController()
+    fetch('/api/concierge/room-text-hosts', { signal: request.signal })
+      .then(async res => res.ok ? await res.json() : null)
+      .then(data => {
+        if (!request.signal.aborted) setRoomTextHosts(Array.isArray(data?.hosts) ? data.hosts.filter(isRoomTextHost) : [])
+      })
+      .catch(() => { if (!request.signal.aborted) setRoomTextHosts([]) })
+    return () => request.abort()
   }, [])
 
   // Host change — clear chat view, load stored conversation id
@@ -420,7 +462,7 @@ function AskInner() {
 
   // Resolve only when playback finishes, so the microphone never transcribes the host.
   async function speak(text: string, host: HostId, ts: number) {
-    if (!voiceSupported || !text.trim()) return
+    if (isRoomTextHost(host) || !voiceSupported || !text.trim()) return
     const turn = voiceTurnRef.current
     const conversational = voiceModeRef.current
     stopListening()
@@ -569,6 +611,14 @@ function AskInner() {
   const otherChatHosts = HOSTS.filter(host => !roomHosts.some(room => room.hostId === host.id))
 
   function chooseChatHost(host: HostId) {
+    if (isRoomTextHost(host)) {
+      if (!roomTextHosts?.includes(host)) return
+      voiceModeRef.current = false
+      setVoiceMode(false)
+      setLiveActive(false)
+      stopListening()
+      stopAudio()
+    }
     setPickedHostForParam(hostParam)
     setActiveHost(host)
     window.requestAnimationFrame?.(() => document.getElementById('host-conversation')?.focus())
@@ -592,7 +642,7 @@ function AskInner() {
 
         {needsHostChoice && (
           <p role="status" className="mb-6 rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">
-            {requestedRoomHost ? (
+            {isRoomTextHost(hostParam) && roomTextHosts === null ? 'Checking chat setup for this host…' : requestedRoomHost ? (
               <>{requestedRoomHost.name} isn’t available to chat here right now. <Link href={requestedRoomHost.roomHref} className="font-semibold text-primary underline">{requestedRoomHost.label}</Link>, or choose a host below.</>
             ) : 'That host isn’t available to chat here. Choose a host below.'}
           </p>
@@ -652,7 +702,7 @@ function AskInner() {
                         <p className="text-xs tracking-widest uppercase text-primary font-body font-semibold">
                           {activeHostMeta.displayName}
                         </p>
-                        {voiceSupported && (
+                        {voiceHost && voiceSupported && (
                           <button
                             type="button"
                             disabled={liveActive}
@@ -739,16 +789,16 @@ function AskInner() {
             </div>
           )}
 
-          <div className="px-4 lg:px-6">
-            <LiveVoiceConversation key={activeHost} host={activeHost} conversationId={conversationIdRef.current}
+          {voiceHost && <div className="px-4 lg:px-6">
+            <LiveVoiceConversation key={voiceHost} host={voiceHost} conversationId={conversationIdRef.current}
               signedIn={Boolean(isSignedIn)} onActive={setLiveActive}
               onStart={() => { voiceModeRef.current = false; setVoiceMode(false); stopListening(); stopAudio() }} />
-          </div>
+          </div>}
 
           {/* Composer */}
           <div className="border-t border-border p-4 lg:p-6">
             <div className="flex items-end gap-3">
-              {sttSupported && (
+              {voiceHost && sttSupported && (
                 <button
                   type="button"
                   onClick={toggleMic}
@@ -807,7 +857,7 @@ function AskInner() {
                   ? `Signed in as ${userEmail}. ${activeHostMeta.displayName} remembers returning guests.`
                   : 'You’re chatting as a guest. Sign in so we can remember you next time.'}
               </p>
-              {voiceSupported && (
+              {voiceHost && voiceSupported && (
                 <button
                   type="button"
                   onClick={toggleVoiceMode}
@@ -836,7 +886,8 @@ function AskInner() {
           <p className="mb-4 text-sm text-muted-foreground">Visit a host’s room, or start a chat where offered.</p>
           <div className="grid gap-3 sm:grid-cols-2">
             {roomHosts.map(host => {
-              const chatHost = host.type === 'conversation' ? HOSTS.find(candidate => candidate.id === host.hostId) : undefined
+              const chatHost = HOSTS.find(candidate => candidate.id === host.hostId &&
+                (!isRoomTextHost(candidate.id) || roomTextHosts?.includes(candidate.id)))
               const active = chatHost && !needsHostChoice && chatHost.id === activeHost
               return (
                 <article key={host.hostId} className="flex items-start gap-3 rounded-xl border border-border bg-card/50 p-4">
@@ -852,7 +903,7 @@ function AskInner() {
                         <button key={chatHost.id} type="button" aria-label={`Start chat with ${host.host}`}
                           aria-pressed={active} onClick={() => chooseChatHost(chatHost.id)}
                           className="font-semibold hover:underline focus-visible:underline">
-                          Start chat
+                          {isRoomTextHost(chatHost.id) ? 'Start text chat' : 'Start chat'}
                         </button>
                       )}
                     </div>

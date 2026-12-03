@@ -7,6 +7,7 @@ import { courtyardEventPath, courtyardShareUrl } from '@/lib/events/courtyard-po
 import { courtyardAccess } from './access'
 import { changeCourtyardSeat } from './actions'
 import { ShareCourtyardEvent } from './ShareCourtyardEvent'
+import { aftershowLinks } from './aftershow/data'
 
 export const dynamic = 'force-dynamic'
 
@@ -27,6 +28,8 @@ export default async function CourtyardPage({ searchParams }: { searchParams?: {
   const access = await courtyardAccess()
   if (access.state === 'disabled') notFound()
   const isMember = access.state === 'member'
+  const aftershows = access.state === 'member' && process.env.CS_COURTYARD_AFTERSHOW_ENABLED === 'true'
+    ? await aftershowLinks(access) : []
   const upcoming = isMember ? await getUpcomingEvents({ limit: 12, futureOnly: true }) : []
   const events = upcoming.flatMap(event => {
     const path = courtyardEventPath(event.slug)
@@ -106,6 +109,15 @@ export default async function CourtyardPage({ searchParams }: { searchParams?: {
         <Link className="underline underline-offset-4" href="/stage">The Stage</Link>
         <Link className="underline underline-offset-4" href="/lounge">Member Lounge</Link>
       </nav>
+    </section>}
+    {aftershows.length > 0 && <section className="mt-9 rounded-2xl border bg-card p-6">
+      <h2 className="font-heading text-2xl">After the Show</h2>
+      <p className="mt-2 text-sm text-muted-foreground">Come back after the event and tell us what stayed with you.</p>
+      <ul className="mt-4 space-y-3">
+        {aftershows.map(thread => <li key={thread.slug}>
+          <Link className="font-medium text-primary underline" href={`/courtyard/aftershow/${thread.slug}`}>{thread.title}</Link>
+        </li>)}
+      </ul>
     </section>}
   </main>
 }

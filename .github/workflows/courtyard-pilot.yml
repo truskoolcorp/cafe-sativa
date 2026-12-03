@@ -6,6 +6,7 @@ on:
       - 'app/courtyard/**'
       - 'lib/events/courtyard-policy.ts'
       - 'supabase/migrations/*_courtyard_member_pilot.sql'
+      - 'supabase/migrations/*_courtyard_aftershow.sql'
       - 'tests/courtyard-*.test.cjs'
       - '.github/workflows/courtyard-pilot.yml'
 

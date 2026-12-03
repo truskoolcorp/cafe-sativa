@@ -12,4 +12,10 @@ The route is unlisted, noindex, and off unless `CS_COURTYARD_PILOT_ENABLED=true`
 4. On mobile and desktop, verify native sharing or clipboard fallback opens the canonical public event page without visitor identifiers. Confirm an event that is canceled or past kickoff cannot be newly saved. Check that shared links confer no access or ticket.
 5. After hosted acceptance, run the private cohort around the next approved program. Track, with consent and aggregate reporting, save-to-attendance, second visit within seven days, and eventual paid renewal. No attribution is implied by a copied link; attendance and renewal attribution are later work.
 
-First follow-up: connect post-event discussion to the approved event and add a text-only pilot with blocking/reporting, staffed review, and privacy controls before allowing member media or direct messages.
+## After the Show (separate switch)
+
+The discussion requires both pilot enrollment and `CS_COURTYARD_AFTERSHOW_ENABLED=true`. No discussion or moderator is seeded. A thread must be deliberately enabled against a canonical event with a known end time at or before the discussion opening. Canceled events and events without a verified end time do not open. In the first cohort, members can leave one short text reflection per show. Only the author and an unexpired, event-scoped moderator can see it before review.
+
+Members can withdraw their reflection, privately report a published reflection, or block/unblock another guest. Blocking hides reflections in both directions for ordinary members; assigned moderators can continue reviewing posts or reports. Moderators cannot approve their own submissions. Reports are de-duplicated and require a human decision; reporting never automatically hides a post. Moderation decisions record the actor and time.
+
+For hosted acceptance use two enrolled test viewers, one moderator with scope through the end of testing, and one uninvited or wrong-scope account. Verify submit/hold/approve, both directions of blocking, private report visibility, report review/hide, withdrawal, and closed or revoked access. Do not enable either production flag as part of this test. Media uploads and DMs remain out of scope.

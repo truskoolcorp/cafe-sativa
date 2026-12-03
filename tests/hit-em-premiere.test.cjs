@@ -121,9 +121,9 @@ test('database error is sanitized and is not mistaken for event publication',asy
   await assert.rejects(loaderFixture(null,{message:'private-database-detail'}).run(),e=>e.message==='The event listing is temporarily unavailable.')
 })
 
-function pageFixture(event) {
+function pageFixture(event, past = false) {
   const notFound=()=>{throw Error('NOT_FOUND')}
-  return load('app/events/hit-em-release-party/page.tsx',{'next/navigation':{notFound},'@/components/events/HitEmPremiere':component,'@/lib/events/load-hit-em-premiere':{loadHitEmPremiere:async()=>event}})
+  return load('app/events/hit-em-release-party/page.tsx',{'@/lib/events/past-stage-shows':{hitEmIsPast:()=>past},'next/navigation':{notFound},'@/components/events/HitEmPremiere':component,'@/lib/events/load-hit-em-premiere':{loadHitEmPremiere:async()=>event}})
 }
 test('draft/unavailable record returns not found and no announcement metadata',async()=>{
   const page=pageFixture(null)
@@ -138,6 +138,16 @@ test('ready page renders exact event without authentication or ticket checkout',
   assert.equal((await page.generateMetadata()).title,'Hit Em Release Party')
   assert.equal((await page.generateMetadata()).openGraph.url,'https://www.cafe-sativa.com/events/hit-em-release-party')
   assert.equal(page.dynamic,'force-dynamic');assert.equal(page.revalidate,0)
+})
+test('archived release detail keeps the public video without advertising chat or calendar',async()=>{
+  const page=pageFixture(policy.publicHitEmPremiere(valid()),true)
+  const element=await page.default()
+  assert.equal(element.props.event.status,'ended')
+  const output=html(element.props.event)
+  assert.match(output,/This gathering has ended/)
+  assert.match(output,/Open the video on YouTube/)
+  assert.doesNotMatch(output,/Add to my calendar|Join the conversation/)
+  assert.doesNotMatch((await page.generateMetadata()).description,/join its chat/)
 })
 test('legacy watch route redirects to the same public gathering without a session',()=>{
   const paths=[]
@@ -189,9 +199,9 @@ function listingFixture(rows,{upcomingError=false,premiereError=false,now='2026-
 }
 const listedPremiere=()=>({...valid(),category:'stage',is_featured:false})
 const laterEvent=()=>({...valid(),id:'another-event',slug:'another-event',title:'Another confirmed event',starts_at:'2026-11-12T06:00:00Z',category:'stage',is_featured:false})
-test('published premiere stays discoverable after midnight without changing status or inventing an end',async()=>{
+test('a started premiere is no longer an upcoming event',async()=>{
   const f=listingFixture([listedPremiere(),laterEvent()]),events=await f.getUpcomingEvents()
-  assert.equal(events.length,2);assert.equal(events[0].slug,config.slug);assert.equal(events[0].status,'scheduled')
+  assert.equal(events.length,1);assert.equal(events[0].slug,'another-event')
   assert.equal((await f.getFeaturedEvent()).slug,'another-event')
 })
 test('past featured Hit Em cannot displace Ahnika from Next Show',async()=>{
@@ -201,13 +211,13 @@ test('past featured Hit Em cannot displace Ahnika from Next Show',async()=>{
   assert.equal((await f.getFeaturedEvent()).slug,ahnika.slug)
   assert.equal(await listingFixture([old],{now:'2026-11-20T12:00:00Z'}).getFeaturedEvent(),null)
 })
-test('future and dedicated queries do not duplicate the premiere',async()=>{
+test('future premiere is listed once',async()=>{
   const f=listingFixture([listedPremiere(),laterEvent()],{now:'2026-11-11T05:59:00Z'})
   assert.equal((await f.getUpcomingEvents()).filter(e=>e.slug===config.slug).length,1)
 })
 test('ordinary past events are not revived and explicit featured choice is preserved',async()=>{
   const f=listingFixture([listedPremiere(),{...laterEvent(),is_featured:true},{...laterEvent(),id:'old',slug:'old',starts_at:'2026-01-01T00:00:00Z'}])
-  assert.equal((await f.getUpcomingEvents()).length,2);assert.equal((await f.getFeaturedEvent()).slug,'another-event')
+  assert.equal((await f.getUpcomingEvents()).length,1);assert.equal((await f.getFeaturedEvent()).slug,'another-event')
 })
 test('category and result limit still apply to public premiere discovery',async()=>{
   const f=listingFixture([listedPremiere(),laterEvent(),{...laterEvent(),id:'kitchen',slug:'kitchen',category:'kitchen'}])
@@ -216,14 +226,13 @@ test('category and result limit still apply to public premiere discovery',async(
 })
 test('draft, canceled, ended, paid, or replaced premiere is not rediscovered',async()=>{
   for(const patch of [{status:'draft'},{status:'canceled'},{status:'ended'},{ticket_price_cents:1},{id:'replacement'}]) {
-    const f=listingFixture([{...listedPremiere(),...patch},laterEvent()]);const events=await f.getUpcomingEvents()
+    const f=listingFixture([{...listedPremiere(),...patch},laterEvent()],{now:'2026-11-11T05:59:00Z'});const events=await f.getUpcomingEvents()
     assert.equal(events.length,1);assert.equal(events[0].slug,'another-event')
   }
 })
-test('one failed discovery query does not hide independently verified events',async()=>{
-  let f=listingFixture([listedPremiere(),laterEvent()],{premiereError:true});assert.equal((await f.getUpcomingEvents())[0].slug,'another-event')
-  f=listingFixture([listedPremiere(),laterEvent()],{upcomingError:true});assert.equal((await f.getUpcomingEvents())[0].slug,config.slug)
-  f=listingFixture([listedPremiere(),laterEvent()],{upcomingError:true,premiereError:true});assert.equal((await f.getUpcomingEvents()).length,0)
+test('a failed upcoming query does not fall back to a past premiere',async()=>{
+  const f=listingFixture([listedPremiere(),laterEvent()],{upcomingError:true})
+  assert.equal((await f.getUpcomingEvents()).length,0)
 })
 test('invalid future premiere does not starve a limited normal event result',async()=>{
   const f=listingFixture([{...listedPremiere(),ticket_price_cents:10},laterEvent()],{now:'2026-11-11T05:59:00Z'})
@@ -285,6 +294,8 @@ test('private fixture reads no database or identity and does not weaken public l
 function eventIndexFixture(events){
   const calls=[]
   const page=load('app/events/page.tsx',{
+    '@/components/events/PastStageShows':{PastStageShows:()=>React.createElement('section',{id:'past-shows'},'PAST_SHOWS')},
+    '@/lib/content/public-rooms':load('lib/content/public-rooms.ts'),
     '@/components/events/KitchenBarSeries':{KitchenBarSeries:()=>React.createElement('span',null,'KITCHEN_BAR_SERIES')},
     'next/link':({children,...props})=>React.createElement('a',props,children),
     'lucide-react':{Calendar:()=>React.createElement('span',null,'Calendar')},
@@ -299,14 +310,15 @@ function eventIndexFixture(events){
 test('confirmed event results are discoverable before concept previews',async()=>{
   const f=eventIndexFixture([{id:config.eventId,slug:config.slug,title:config.title}]),output=await f.render()
   assert.ok(output.indexOf('href="/events/hit-em-release-party"')<output.indexOf('CONCEPT_PREVIEWS'))
-  assert.match(output,/Showing 1 event/)
+  assert.match(output,/Showing 1 event/);assert.match(output,/Upcoming Events/)
 })
 test('event index keeps category filtering and empty-state privacy',async()=>{
   const f=eventIndexFixture([]),output=await f.render('stage')
   assert.equal(f.calls[0].category,'stage');assert.match(output,/data-category="stage"/)
-  assert.match(output,/No confirmed upcoming events in this category/)
-  assert.doesNotMatch(output,/Hit Em|hit-em-release-party/)
-  await f.render('unknown');assert.equal(f.calls[1].category,undefined)
+  assert.match(output,/No other dates on the calendar yet/)
+  assert.doesNotMatch(output,/Hit Em|hit-em-release-party/);assert.match(output,/PAST_SHOWS/)
+  assert.doesNotMatch(await f.render('bar'),/PAST_SHOWS/)
+  await f.render('unknown');assert.equal(f.calls[2].category,undefined)
 })
 
 function shareHarness(clipboard) {
@@ -360,4 +372,33 @@ test('copy uses only canonical URL and waits for success; overlapping clicks are
 test('canceled event has no party sharing; scheduled and ended render the same public sharing control',()=>{
   assert.doesNotMatch(html({state:'canceled'}),/Copy party link|party-share-link/)
   for(const status of ['scheduled','ended'])assert.match(html(policy.publicHitEmPremiere({...valid(),status})),/Copy party link/)
+})
+
+test('Past Shows holds the two exact editions after their publication cutoffs',()=>{
+  const policyFile=load('lib/events/past-stage-shows.ts',{
+    './ahnika-premiere-window':{
+      AHNIKA_QA_END:'2026-12-01T06:21:40.000Z',
+      AHNIKA_PREMIERE_START:'2026-12-01T06:00:00.000Z',
+    },
+    './hit-em-premiere':policy,
+  })
+  assert.equal(policyFile.pastStageShows(Date.parse('2026-11-10T00:00:00Z')).length,0)
+  assert.equal(policyFile.pastStageShows(Date.parse('2026-12-03T03:39:59Z')).length,1)
+  const now=Date.parse('2026-12-03T03:40:00Z')
+  const rows=policyFile.pastStageShows(now)
+  assert.equal(rows[0].href,'/events/ahnika-already-gone')
+  assert.equal(rows[1].href,config.path)
+  assert.equal(rows[0].vip,true)
+  const {PastStageShows}=load('components/events/PastStageShows.tsx',{
+    'next/link':({children,...props})=>React.createElement('a',props,children),
+    'next/image':()=>null,
+    '@/lib/events':{formatEventDate:()=>({date:'2026 premiere'})},
+    '@/lib/events/past-stage-shows':{pastStageShows:()=>rows},
+  })
+  const output=renderToStaticMarkup(React.createElement(PastStageShows))
+  assert.match(output,/id="past-shows"/)
+  assert.match(output,/Ahnika Merlot/)
+  assert.match(output,/Hit Em Release Party/)
+  assert.equal((output.match(/href="\/vip\/recordings"/g)||[]).length,1)
+  assert.doesNotMatch(output,/youtube|embed|\.mp4|recording_url|<video|<iframe/)
 })

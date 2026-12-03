@@ -1,4 +1,5 @@
 import { KitchenBarSeries } from '@/components/events/KitchenBarSeries'
+import { PastStageShows } from '@/components/events/PastStageShows'
 import { SiteFeatures } from '@/components/events/SiteFeatures'
 import type { Metadata } from 'next'
 import Link from 'next/link'
@@ -103,7 +104,8 @@ export default async function EventsPage({
         {(!filter || filter === "kitchen" || filter === "bar") && <div className="mt-12"><KitchenBarSeries /></div>}
 
         {/* Results */}
-        <div className="mt-16">
+        <section className="mt-16" aria-labelledby="upcoming-events-title">
+          <h2 id="upcoming-events-title" className="mb-6 font-heading text-3xl font-bold">Upcoming Events</h2>
           {events.length === 0 ? (
             <div className="border border-border rounded-xl p-12 text-center max-w-2xl mx-auto">
               <Calendar className="w-8 h-8 text-primary mx-auto mb-4" />
@@ -148,7 +150,8 @@ export default async function EventsPage({
               </div>
             </>
           )}
-        </div>
+        </section>
+        {(!filter || filter === "stage") && <PastStageShows />}
         <SiteFeatures category={filter ?? undefined} />
       </div>
     </div>

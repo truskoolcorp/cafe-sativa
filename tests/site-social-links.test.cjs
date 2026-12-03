@@ -21,6 +21,15 @@ const compiled = ts.transpileModule(source, {
 const footerModule = new Module(filename, module)
 footerModule.filename = filename
 footerModule.paths = Module._nodeModulePaths(path.dirname(filename))
+const roomFilename = path.resolve('lib/content/public-rooms.ts')
+const roomModule = new Module(roomFilename, module)
+roomModule._compile(ts.transpileModule(fs.readFileSync(roomFilename, 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS },
+}).outputText, roomFilename)
+const requireFromFooter = footerModule.require.bind(footerModule)
+footerModule.require = (name) => {
+  return name === '@/lib/content/public-rooms' ? roomModule.exports : requireFromFooter(name)
+}
 footerModule._compile(compiled.outputText, filename)
 const html = renderToStaticMarkup(React.createElement(footerModule.exports.Footer))
 const links = [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)].map(([, attributes, text]) => ({
@@ -50,7 +59,7 @@ test('footer renders all confirmed public social destinations exactly once', () 
 })
 
 test('footer keeps contact, legal and venue links in the current tab', () => {
-  for (const href of ['/contact', '/privacy', '/terms', '/stage', '/gallery', '/kitchen', '/cigar-lounge', '/events', '/ask']) {
+  for (const href of ['/contact', '/privacy', '/terms', '/stage', '/gallery', '/kitchen', '/cigar-lounge', '/bar', '/at-the-table', '/events', '/ask']) {
     const link = links.find(link => link.href === href)
     assert.ok(link, `${href} should remain available`)
     assert.doesNotMatch(link.attributes, /\btarget=/)

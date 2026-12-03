@@ -17,7 +17,7 @@ revoke all on stage_staff_preview.rehearsal_slot from public, anon, authenticate
 grant select on stage_staff_preview.rehearsal_slot to service_role;
 
 create function public.save_stage_staff_preview_answer(
-  p_question uuid, p_attendee uuid, p_starts_at timestamptz, p_ends_at timestamptz, p_answer text
+  p_question uuid, p_attendee uuid, p_starts_at timestamptz, p_ends_at timestamptz, p_answer text, p_host text
 ) returns boolean language plpgsql security invoker set search_path = '' as $$
 declare
   room constant uuid := '5cafe000-0000-4000-8000-000000000001';
@@ -26,14 +26,15 @@ declare
   asked timestamptz;
   written_at timestamptz;
 begin
-  if p_answer is null or pg_catalog.length(pg_catalog.btrim(p_answer)) not between 1 and 600 then return false; end if;
+  if p_host is null or p_host not in ('ahnika','laviche') or
+    p_answer is null or pg_catalog.length(pg_catalog.btrim(p_answer)) not between 1 and 600 then return false; end if;
   select s.starts_at - interval '15 minutes', s.ends_at + interval '15 minutes' into doors, closes
     from stage_staff_preview.rehearsal_slot s
     where s.singleton and s.starts_at = p_starts_at and s.ends_at = p_ends_at;
   if not found then return false; end if;
   select q.created_at into asked from public.stage_host_questions q
     where q.id = p_question and q.room_id = room and q.attendee_id = p_attendee
-      and q.host = 'ahnika' and q.answer is null and q.created_at >= doors
+      and q.host = p_host and q.answer is null and q.created_at >= doors
       and q.created_at < closes for update;
   if not found then return false; end if;
   if not exists (select 1 from public.stage_rehearsal_invites i
@@ -41,17 +42,17 @@ begin
   -- Read the database clock after the row lock. Do not carry a reply from one
   -- side of the performance to the other, even if the write was delayed.
   written_at := pg_catalog.clock_timestamp();
-  if written_at < asked or written_at >= closes or
+  if written_at < asked or written_at >= closes or (p_host = 'ahnika' and
     not (asked < p_starts_at and written_at < p_starts_at or
-         asked >= p_ends_at and written_at >= p_ends_at) then return false; end if;
+         asked >= p_ends_at and written_at >= p_ends_at)) then return false; end if;
   update public.stage_host_questions
     set answer = p_answer, answer_source = 'verified_host'
     where id = p_question and room_id = room and attendee_id = p_attendee and answer is null;
   return found;
 end;
 $$;
-revoke all on function public.save_stage_staff_preview_answer(uuid,uuid,timestamptz,timestamptz,text)
+revoke all on function public.save_stage_staff_preview_answer(uuid,uuid,timestamptz,timestamptz,text,text)
   from public, anon, authenticated;
-grant execute on function public.save_stage_staff_preview_answer(uuid,uuid,timestamptz,timestamptz,text)
+grant execute on function public.save_stage_staff_preview_answer(uuid,uuid,timestamptz,timestamptz,text,text)
   to service_role;
 commit;

@@ -4,7 +4,7 @@ const { stripTypeScriptTypes } = require('node:module')
 const { test } = require('node:test')
 const vm = require('node:vm')
 const { decideStageAutoReply } = require('../lib/events/stage-auto-reply.ts')
-const { safeStageConversationText } = require('../lib/events/stage-conversation-policy.ts')
+const { safeStageConversationText, stageDisclosureAnswer } = require('../lib/events/stage-conversation-policy.ts')
 
 const room = '5cafe000-0000-4000-8000-000000000001'
 const premiereRoom = '5cafe000-0000-4000-8000-000000000002'
@@ -62,7 +62,7 @@ function fixture() {
     privateStagePlaybackSlot:()=>({ onDemand:true, startsAt:'2026-11-22T20:03:00Z', start:0, end:session.ended ? 0 : 8e15 }), rehearsalInviteCoversCut:()=>true,
     stageStaffPreviewWindow:()=>session.staffPreviewPhase ? { phase:session.staffPreviewPhase, opens:0 } : null,
     soloStageHostTest:(slot, id, e)=>e.VERCEL_ENV==='production' && slot.onDemand && slot.startsAt===e.STAGE_PRIVATE_SOLO_HOST_STARTS_AT && id===e.STAGE_PRIVATE_SOLO_HOST_USER_ID,
-    getHost:id=>({id,system_prompt:`Persona for ${id}`}), decideStageAutoReply, safeStageConversationText,
+    getHost:id=>({id,system_prompt:`Persona for ${id}`}), decideStageAutoReply, safeStageConversationText, stageDisclosureAnswer,
     stageHostIsPerforming:host=>host==='ahnika' && session.performing, STAGE_HOST_ON_STAGE:'Ahnika is on The Stage.',
     answerStageQuestion:async input=>{observed.conversations.push(input);return answerDuring(input)},
     canonicalConciergeHost:async()=>{observed.canon++;return canonical ? {id:'verified'} : null},
@@ -71,7 +71,7 @@ function fixture() {
       if (name==='save_stage_staff_preview_answer') {
         assert.equal(args.p_attendee,session.id)
         assert.equal(args.p_starts_at,'2026-11-22T20:03:00Z')
-        const question=rows.find(row=>row.id===args.p_question && row.attendee_id===session.id)
+        const question=rows.find(row=>row.id===args.p_question && row.attendee_id===session.id && row.host===args.p_host)
         if (!session.allowStaffPreviewWrite || !question || question.answer) return {data:false}
         question.answer=args.p_answer
         question.answer_source='verified_host'
@@ -106,6 +106,22 @@ function fixture() {
 module.exports = { fixture }
 
 if (require.main === module) {
+test('protected staff preview gives truthful direct answers without any model call or performance bypass', async () => {
+  const f = fixture()
+  Object.assign(f.env, { VERCEL_ENV: 'preview', STAGE_STAFF_REHEARSAL_ENABLED: 'true', STAGE_LAVICHE_MODERATOR_ENABLED: 'true' })
+  f.session.allowStaffPreviewWrite = true
+  f.session.staffPreviewPhase = 'performance'
+  assert.equal((await f.call('POST', { host:'ahnika',question:'Are you AI?' })).status,409)
+  const during = await f.call('POST', { host:'laviche',question:'Are you AI?' })
+  assert.match(during.body.item.answer,/AI-powered.*not a human/)
+  f.session.staffPreviewPhase = 'after'
+  const after = await f.call('POST', { id:'5cafe000-0000-4000-8000-000000000013',host:'ahnika',question:'Was AI used in the production?' })
+  assert.match(after.body.item.answer,/AI-assisted productions/)
+  const ordinary = await f.call('POST', { id:'5cafe000-0000-4000-8000-000000000014',host:'ahnika',question:'What was your favorite part?' })
+  assert.equal(ordinary.body.item.answer,null)
+  assert.equal(f.observed.conversations.length,0)
+})
+
 test('protected staff preview gates performer turns but keeps Laviche and the scoped inbox available', async () => {
   const f = fixture()
   Object.assign(f.env, { VERCEL_ENV: 'preview', STAGE_STAFF_REHEARSAL_ENABLED: 'true' })

@@ -30,13 +30,13 @@ test('preview database writes fail closed at kickoff, across the set, outside th
     const start = '2030-12-01T06:00:00Z', end = '2030-12-01T06:02:00Z'
     const before = '2030-12-01T05:59:00Z'
     await db.query('insert into stage_rehearsal_invites values ($1,$2)', [id(5), '2030-12-01T06:17:00Z'])
-    for (const [n, asked, space] of [[1, before, room], [2, before, room], [3, end, room], [4, end, id(40)], [7, end, room], [8, end, room]]) {
-      await db.query("insert into stage_host_questions values ($1,$2,$3,'ahnika',null,null,$4)", [id(n), space, n === 7 ? id(6) : id(5), asked])
+    for (const [n, asked, space] of [[1, before, room], [2, before, room], [3, end, room], [4, end, id(40)], [7, end, room], [8, end, room], [9, start, room]]) {
+      await db.query('insert into stage_host_questions values ($1,$2,$3,$4,null,null,$5)', [id(n), space, n === 7 ? id(6) : id(5), n === 9 ? 'laviche' : 'ahnika', asked])
     }
     const clock = value => db.query("select set_config('test.staff_clock',$1,false)", [value])
-    const save = async (n, attendee = 5, starts = start) => (await db.query(
-      'select public.save_stage_staff_preview_answer($1,$2,$3,$4,$5) as saved',
-      [id(n), id(attendee), starts, end, 'A verified reply'])).rows[0].saved
+    const save = async (n, attendee = 5, starts = start, host = 'ahnika') => (await db.query(
+      'select public.save_stage_staff_preview_answer($1,$2,$3,$4,$5,$6) as saved',
+      [id(n), id(attendee), starts, end, 'A verified reply', host])).rows[0].saved
     await clock(before)
     await db.exec('set role service_role')
     assert.equal(await save(1), false, 'needs a database-confirmed slot')
@@ -51,6 +51,8 @@ test('preview database writes fail closed at kickoff, across the set, outside th
     assert.equal(await save(1), false, 'no overwrite')
     await clock(start)
     assert.equal(await save(2), false, 'kickoff is closed to in-flight replies')
+    assert.equal(await save(2,5,start,'laviche'), false, 'host name cannot bypass the stored host')
+    assert.equal(await save(9,5,start,'laviche'), true, 'Laviche remains available during playback')
     await clock(end)
     assert.equal(await save(2), false, 'a before-set question cannot surface after the set')
     assert.equal(await save(4), false, 'private rehearsal room only')

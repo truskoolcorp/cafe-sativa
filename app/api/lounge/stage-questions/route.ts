@@ -7,7 +7,7 @@ import { decideStageAutoReply } from '@/lib/events/stage-auto-reply'
 import { PRIVATE_STAGE_REHEARSAL_ROOM, privateStagePlaybackSlot, rehearsalInviteCoversCut, soloStageHostTest } from '@/lib/events/private-stage-rehearsal'
 import { stageStaffPreviewWindow } from '@/lib/events/stage-staff-preview-window'
 import { stageHostIsPerforming, STAGE_HOST_ON_STAGE } from '@/lib/events/stage-host-availability'
-import { safeStageConversationText } from '@/lib/events/stage-conversation-policy'
+import { safeStageConversationText, stageDisclosureAnswer } from '@/lib/events/stage-conversation-policy'
 import { answerStageQuestion } from '@/lib/events/stage-conversation'
 import { AHNIKA_AUDIENCE_SCHEDULE, AHNIKA_PREMIERE_SLUG, ahnikaAudiencePhase } from '@/lib/events/ahnika-premiere-window'
 import type { ConciergeMessage } from '@/lib/concierge/response-engine'
@@ -101,13 +101,16 @@ export async function POST(request: Request) {
     }
     const admin = createAdminClient()
     const laviche = host.id === 'laviche'
+    const automaticPreview = process.env.STAGE_AUTO_TEXT_REPLIES_ENABLED === 'true' &&
+      (!laviche || process.env.STAGE_LAVICHE_MODERATOR_ENABLED === 'true')
     // The preview moderation exercise keeps its exact-fact policy. The bounded
     // solo path runs the persona only after the private insert wins dedup/rate checks.
     const decision = decideStageAutoReply({ question, host: host.id as 'laviche' | 'ahnika',
       facts: { startsAt: access.startsAt, format: 'scheduled-premiere', enableSoundControl: false, vipReplayPublished: false },
-      enabled: !access.solo && !access.publicPremiere && process.env.STAGE_AUTO_TEXT_REPLIES_ENABLED === 'true' &&
-        (!laviche || process.env.STAGE_LAVICHE_MODERATOR_ENABLED === 'true'), paused: false })
-    const canonical = decision.action === 'eligible'
+      enabled: !access.solo && !access.publicPremiere && automaticPreview, paused: false })
+    const disclosure = access.staffPreviewEndsAt && automaticPreview && safeStageConversationText(question)
+      ? stageDisclosureAnswer(question) : null
+    const canonical = !disclosure && decision.action === 'eligible'
       ? await canonicalConciergeHost(host.id, AbortSignal.timeout(2500)).catch(() => null) : null
     // The protected preview saves an eligible performer answer only via the
     // database-timed path below; never attach it to the initial insert.
@@ -121,14 +124,18 @@ export async function POST(request: Request) {
     }
     if (error) return unavailable()
     if (data) {
-      if (access.staffPreviewEndsAt && !laviche && decision.action === 'eligible' && canonical) {
-        const resolution = await admin.rpc('save_stage_staff_preview_answer', {
-          p_question: data.id, p_attendee: access.attendeeId, p_answer: decision.text,
-          p_starts_at: access.startsAt, p_ends_at: access.staffPreviewEndsAt,
-        }).then(value => value, () => null)
-        if (!resolution?.error && resolution?.data === true) {
-          return json({ item: { ...data, answer: decision.text, answer_source: 'verified_host' } }, 201)
+      if (access.staffPreviewEndsAt) {
+        const previewAnswer = disclosure ?? (decision.action === 'eligible' && canonical ? decision.text : null)
+        if (previewAnswer) {
+          const resolution = await admin.rpc('save_stage_staff_preview_answer', {
+            p_question: data.id, p_attendee: access.attendeeId, p_answer: previewAnswer, p_host: host.id,
+            p_starts_at: access.startsAt, p_ends_at: access.staffPreviewEndsAt,
+          }).then(value => value, () => null)
+          if (!resolution?.error && resolution?.data === true) {
+            return json({ item: { ...data, answer: previewAnswer, answer_source: 'verified_host' } }, 201)
+          }
         }
+        return json({ item: data }, 201)
       }
       if ((access.solo || access.publicPremiere) && safeStageConversationText(question)) {
         if (access.publicPremiere) {

@@ -78,6 +78,11 @@ function client({ blockedStorage = false, hostParam = null } = {}) {
     links: () => all(tree).filter(node => node?.props?.href).map(node => node.props.href),
     textarea: () => all(tree).find(node => node?.type === 'textarea'),
     text: () => all(tree).filter(node => typeof node === 'string').join(' '),
+    hostCards: () => all(tree).filter(node => node?.type === 'article').map(node => ({
+      text: all(node).filter(child => typeof child === 'string').join(' '),
+      links: all(node).filter(child => child?.props?.href).map(child => child.props.href),
+      chat: all(node).find(child => child?.type === 'button')?.props['aria-label'],
+    })),
     type(text) { all(tree).find(node => node?.type === 'textarea').props.onChange({ target: { value: text } }); render() },
     send() { return all(tree).find(node => node?.type === 'Button' && node.props.size === 'lg').props.onClick() },
     switchHost(host) { all(tree).find(node => node?.type === 'button' && node.key === host).props.onClick() },
@@ -162,17 +167,25 @@ test('origin 403 preserves conversation; only a conversation-specific 403 clears
 })
 
 
-test('the complete room roster includes Ahnika while keeping room visits separate from chat', async () => {
+test('room hosts have one card with a room link and a chat action only where offered', async () => {
   const h = client()
   await h.flush()
   assert.match(h.text(), /Meet the room hosts/)
-  assert.match(h.text(), /Ahnika Merlot/)
-  assert.match(h.text(), /Meet Ahnika\s*·\s*The Stage/)
-  assert.doesNotMatch(h.text(), /Chat isn’t available for these hosts/)
-  for (const destination of ['/stage', '/bar', '/gallery#curator-heading', '/kitchen#room-host', '/cigar-lounge#room-host', '/at-the-table#room-schedule']) {
-    assert.ok(h.links().includes(destination), destination)
+  assert.doesNotMatch(h.text(), /Available to chat/)
+  const cards = h.hostCards()
+  assert.equal(cards.length, 6)
+  assert.equal(cards.filter(card => card.text.includes('Ahnika Merlot')).length, 1)
+  assert.equal(cards.filter(card => card.text.includes('Laviche Cárdenas')).length, 1)
+  assert.deepEqual(cards.filter(card => card.chat).map(card => [card.links[0], card.chat]), [
+    ['/stage', 'Start chat with Ahnika Merlot'], ['/bar', 'Start chat with Laviche Cárdenas'],
+  ])
+  for (const destination of ['/gallery#curator-heading', '/kitchen#room-host', '/cigar-lounge#room-host', '/at-the-table#room-schedule']) {
+    assert.ok(cards.some(card => card.links.includes(destination) && !card.chat), destination)
   }
-  assert.ok(h.textarea())
+  assert.match(h.text(), /Travel concierge/)
+  h.switchHost('ahnika')
+  await h.flush()
+  assert.match(h.text(), /Start a conversation with\s+Ahnika/)
 })
 
 test('old Zaria deep link does not open a different host without a choice', async () => {

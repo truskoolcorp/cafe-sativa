@@ -34,7 +34,7 @@ import { publicRoomHostDirectory, roomDirectoryHost } from '@/lib/content/public
  * restyle is visual-only. Everything behavioral is copied verbatim
  * from the pre-restyle version:
  *
- *   - Three hosts (Laviche maître d', Ginger travel, Ahnika style)
+ *   - Three chat hosts: Laviche, Ahnika, and Ginger
  *     selectable via tab bar or ?host=<id> URL param
  *   - Anonymous session id lives in localStorage (matches the mall
  *     key pattern) so rate-limit buckets and conversation memory
@@ -49,7 +49,7 @@ import { publicRoomHostDirectory, roomDirectoryHost } from '@/lib/content/public
  *
  * Visual changes:
  *
- *   - Host tab bar redesigned as three cards with distinct icons
+ *   - Host selection starts from the room cards or Ginger’s travel card
  *     (Rose/Compass/Sparkles) so visitors can tell them apart at
  *     a glance. Icon choice matches each host's domain.
  *   - Messages use semantic primary/card colors instead of amber
@@ -565,6 +565,15 @@ function AskInner() {
     )
   }
 
+  const roomHosts = publicRoomHostDirectory()
+  const otherChatHosts = HOSTS.filter(host => !roomHosts.some(room => room.hostId === host.id))
+
+  function chooseChatHost(host: HostId) {
+    setPickedHostForParam(hostParam)
+    setActiveHost(host)
+    window.requestAnimationFrame?.(() => document.getElementById('host-conversation')?.focus())
+  }
+
   return (
     <div className="pt-24 pb-12 bg-background min-h-screen">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -577,7 +586,7 @@ function AskInner() {
             Talk to one of the hosts.
           </h1>
           <p className="text-base md:text-lg text-muted-foreground font-body mt-4 max-w-2xl leading-relaxed">
-            Choose a host to chat with, or <a href="#room-host-directory" className="font-semibold text-primary underline">meet the room hosts</a>.
+            <a href="#room-host-directory" className="font-semibold text-primary underline">Meet the room hosts</a> to visit their rooms or start a chat where offered. <a href="#other-chat-hosts" className="font-semibold text-primary underline">Ask Ginger</a> for travel help.
           </p>
         </div>
 
@@ -588,82 +597,8 @@ function AskInner() {
             ) : 'That host isn’t available to chat here. Choose a host below.'}
           </p>
         )}
-        <h2 className="mb-3 font-heading text-xl font-bold">Available to chat</h2>
-        <div className="mb-6 grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {HOSTS.map((h) => {
-            const active = !needsHostChoice && h.id === activeHost
-            const HostIcon = h.icon
-            return (
-              <button
-                key={h.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => { setPickedHostForParam(hostParam); setActiveHost(h.id) }}
-                className={cn(
-                  'group relative rounded-xl border p-4 text-left transition-all',
-                  active
-                    ? 'border-primary bg-card'
-                    : 'border-border bg-card/50 hover:border-primary/40 hover:bg-card'
-                )}
-              >
-                <div className="flex items-start gap-3">
-                  <div
-                    className={cn(
-                      'w-9 h-9 rounded-full overflow-hidden flex items-center justify-center shrink-0 border',
-                      h.avatar
-                        ? active
-                          ? 'border-primary/70'
-                          : 'border-primary/30'
-                        : active
-                          ? 'bg-primary/10 border-primary/40'
-                          : 'bg-muted border-border'
-                    )}
-                  >
-                    {h.avatar && !portraitFailures[h.id] ? (
-                      <Image
-                        src={h.avatar}
-                        onError={()=>setPortraitFailures(previous=>({...previous,[h.id]:true}))}
-                        unoptimized
-                        alt=""
-                        width={36}
-                        height={36}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <HostIcon
-                        className={cn(
-                          'w-4 h-4',
-                          active ? 'text-primary' : 'text-muted-foreground'
-                        )}
-                      />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-baseline gap-2">
-                      <span
-                        className={cn(
-                          'font-heading font-bold',
-                          active ? 'text-foreground' : 'text-foreground/90'
-                        )}
-                      >
-                        {h.displayName}
-                      </span>
-                      <span className="text-xs text-muted-foreground font-body">
-                        {h.role}
-                      </span>
-                    </div>
-                    <p className="text-xs text-muted-foreground font-body mt-1 line-clamp-2">
-                      {h.tagline}
-                    </p>
-                  </div>
-                </div>
-              </button>
-            )
-          })}
-        </div>
-
         {/* Do not open a different host on an unavailable deep link. */}
-        {!needsHostChoice && <div className="flex flex-col rounded-xl border border-border bg-card min-h-[520px]">
+        {!needsHostChoice && <section id="host-conversation" tabIndex={-1} aria-label={`Chat with ${activeHostMeta.displayName}`} className="flex flex-col rounded-xl border border-border bg-card min-h-[520px] scroll-mt-24">
           {/* Messages */}
           <div className="flex-1 space-y-4 overflow-y-auto p-6 lg:p-8">
             {messages.length === 0 && !sending && (
@@ -895,20 +830,111 @@ function AskInner() {
               )}
             </div>
           </div>
-        </div>}
+        </section>}
         <section aria-labelledby="room-host-directory" className="mt-10">
-          <h2 id="room-host-directory" className="mb-2 font-heading text-2xl font-bold">Meet the room hosts</h2>
-          <p className="mb-4 text-sm text-muted-foreground">Visit each host’s room to see what they’re hosting. For chat, choose a host under “Available to chat” above.</p>
+          <h2 id="room-host-directory" className="mb-2 font-heading text-2xl font-bold scroll-mt-24">Meet the room hosts</h2>
+          <p className="mb-4 text-sm text-muted-foreground">Visit a host’s room, or start a chat where offered.</p>
           <div className="grid gap-3 sm:grid-cols-2">
-            {publicRoomHostDirectory().map(host => (
-              <Link key={host.hostId} href={host.roomHref} className="group flex items-center gap-3 rounded-xl border border-border bg-card/50 p-4 hover:border-primary/60">
-                <Image src={host.image} alt="" width={64} height={48} className="h-12 w-16 shrink-0 rounded-md object-cover object-top" />
-                <div>
-                  <h3 className="font-heading font-bold text-foreground">{host.host}</h3>
-                  <p className="text-sm text-primary group-hover:underline">{host.label} · {host.title}</p>
-                </div>
-              </Link>
-            ))}
+            {roomHosts.map(host => {
+              const chatHost = host.type === 'conversation' ? HOSTS.find(candidate => candidate.id === host.hostId) : undefined
+              const active = chatHost && !needsHostChoice && chatHost.id === activeHost
+              return (
+                <article key={host.hostId} className="flex items-start gap-3 rounded-xl border border-border bg-card/50 p-4">
+                  <Image src={host.image} alt="" width={64} height={48} className="h-12 w-16 shrink-0 rounded-md object-cover object-top" />
+                  <div className="min-w-0">
+                    <h3 className="font-heading font-bold text-foreground">{host.host}</h3>
+                    <p className="text-sm text-muted-foreground">{host.title}</p>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-primary">
+                      <Link href={host.roomHref} className="hover:underline focus-visible:underline">
+                        {chatHost ? `Visit ${host.title}` : host.label}
+                      </Link>
+                      {chatHost && (
+                        <button key={chatHost.id} type="button" aria-label={`Start chat with ${host.host}`}
+                          aria-pressed={active} onClick={() => chooseChatHost(chatHost.id)}
+                          className="font-semibold hover:underline focus-visible:underline">
+                          Start chat
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              )
+            })}
+          </div>
+        </section>
+        <section aria-labelledby="other-chat-hosts" className="mt-8">
+          <h2 id="other-chat-hosts" className="mb-3 font-heading text-xl font-bold scroll-mt-24">Travel concierge</h2>
+          <div className="mb-6 grid gap-3 sm:grid-cols-2">
+            {otherChatHosts.map((h) => {
+              const active = !needsHostChoice && h.id === activeHost
+              const HostIcon = h.icon
+              return (
+                <button
+                  key={h.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => chooseChatHost(h.id)}
+                  className={cn(
+                    'group relative rounded-xl border p-4 text-left transition-all',
+                    active
+                      ? 'border-primary bg-card'
+                      : 'border-border bg-card/50 hover:border-primary/40 hover:bg-card'
+                  )}
+                >
+                  <div className="flex items-start gap-3">
+                    <div
+                      className={cn(
+                        'w-9 h-9 rounded-full overflow-hidden flex items-center justify-center shrink-0 border',
+                        h.avatar
+                          ? active
+                            ? 'border-primary/70'
+                            : 'border-primary/30'
+                          : active
+                            ? 'bg-primary/10 border-primary/40'
+                            : 'bg-muted border-border'
+                      )}
+                    >
+                      {h.avatar && !portraitFailures[h.id] ? (
+                        <Image
+                          src={h.avatar}
+                          onError={()=>setPortraitFailures(previous=>({...previous,[h.id]:true}))}
+                          unoptimized
+                          alt=""
+                          width={36}
+                          height={36}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <HostIcon
+                          className={cn(
+                            'w-4 h-4',
+                            active ? 'text-primary' : 'text-muted-foreground'
+                          )}
+                        />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-baseline gap-2">
+                        <span
+                          className={cn(
+                            'font-heading font-bold',
+                            active ? 'text-foreground' : 'text-foreground/90'
+                          )}
+                        >
+                          {h.displayName}
+                        </span>
+                        <span className="text-xs text-muted-foreground font-body">
+                          {h.role}
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted-foreground font-body mt-1 line-clamp-2">
+                        {h.tagline}
+                      </p>
+                    </div>
+                  </div>
+                </button>
+              )
+            })}
           </div>
         </section>
       </div>

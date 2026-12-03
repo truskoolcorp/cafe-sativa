@@ -1,4 +1,3 @@
-import { inspectCafeMetricoolBrand } from './cafe-metricool-brand'
 import { createHash } from 'node:crypto'
 import { providerLocalDate } from './social-contract'
 import { assertNoKnownExternalPromo } from './character-promo-known-external'
@@ -79,8 +78,11 @@ export function cafeMetricoolInfo(s:CafeSchedule) {
  ...(s.network==='facebook'?{facebookData:{type:'REEL',title:s.facebookTitle}}:{instagramData:{type:'REEL',autoPublish:true,showReelOnFeed:true,isAiGenerated:true,collaborators:s.collaborators.map(c=>({username:c.handle,deleted:false}))}})}
 }
 function verifyBrand(data:unknown,s:CafeSchedule) {
- const found=inspectCafeMetricoolBrand(data)
- assert(found.status==='verified'&&found.brandId===s.brandId&&found.userId===s.userId&&found.timezone===s.timezone,'Café connection missing, ambiguous or changed')
+ const scalar=(v:unknown)=>typeof v==='string'?v:typeof v==='number'&&Number.isSafeInteger(v)?String(v):null
+ const found=rows(data)?.filter((b:any)=>scalar(b?.id)===s.brandId)
+ assert(found?.length===1,'Missing or ambiguous Café brand')
+ const b=found[0]
+ assert(scalar(b.userId)===s.userId&&b.timezone===s.timezone&&scalar(b.networksData?.facebookData)===accounts.facebook&&b.networksData?.instagramData===accounts.instagram,'Café connection changed')
 }
 function sameSlot(post:any,s:CafeSchedule) {
  return post.publicationDate?.dateTime===providerLocalDate(s.scheduledAt,s.timezone)&&post.publicationDate?.timezone===s.timezone&&post.providers?.some((p:any)=>p.network===s.network)
@@ -138,3 +140,4 @@ export async function dispatchCafeMetricool(input:CafeSchedule,deps:CafeDispatch
   return {status:'submission_unknown' as const,publicationConfirmed:false}
  }
 }
+

@@ -6,6 +6,7 @@ import StageLobby from '@/components/events/StageLobby'
 import StagePremiereVideo from '@/components/events/StagePremiereVideo'
 import StagePremiereRefresh from '@/components/events/StagePremiereRefresh'
 import { PRIVATE_STAGE_REHEARSAL_ROOM, privateStagePlaybackSlot, rehearsalInviteCoversCut, soloStageHostTest } from '@/lib/events/private-stage-rehearsal'
+import { stageStaffPreviewWindow } from '@/lib/events/stage-staff-preview-window'
 import { isCleanRehearsalSlot } from '@/lib/events/ahnika-premiere-media'
 import { signCleanRehearsalCut } from '@/lib/events/stage-rehearsal-storage'
 
@@ -34,7 +35,10 @@ export default async function Rehearsal() {
   const now = Date.now()
   const hostSlotActive = Boolean(slot && now >= slot.start && now < slot.end)
   const soloHost = Boolean(slot && hostSlotActive && soloStageHostTest(slot, user.id, process.env))
-  const boundary = slot && (now < slot.start ? slot.start : now < slot.end ? slot.end : null)
+  const staffPreview = process.env.VERCEL_ENV === 'preview' && process.env.STAGE_STAFF_REHEARSAL_ENABLED === 'true'
+  const staffWindow = stageStaffPreviewWindow(slot, invitation.expires_at, now, process.env)
+  const staffInboxOpen = Boolean(staffWindow && staffWindow.phase !== 'waiting')
+  const boundary = staffWindow?.next ?? (slot && (now < slot.start ? slot.start : now < slot.end ? slot.end : null))
   const cleanAvailable = slot && isCleanRehearsalSlot(slot, process.env) && now >= slot.start && now < slot.end
     ? Boolean(await signCleanRehearsalCut()) : false
   return (
@@ -63,7 +67,10 @@ export default async function Rehearsal() {
           tier="explorer" minPostTier="explorer" isStaff={Boolean(profile.data?.is_staff || profile.data?.is_admin)}
           initialMessages={(messages.data || []).reverse()} conciergeDrafts privateRoom
           rehearsalDraftModerator={invitation.can_draft === true && !soloHost} soloStageHostTest={soloHost}
-          stageHostInbox={soloHost || (hostSlotActive && process.env.VERCEL_ENV !== 'production' && process.env.STAGE_HOST_INBOX_ENABLED === 'true')} />
+          ahnikaOnStage={staffWindow?.phase === 'performance'}
+          stageReports={staffInboxOpen}
+          stageHostInbox={soloHost || (process.env.VERCEL_ENV === 'preview' &&
+            process.env.STAGE_HOST_INBOX_ENABLED === 'true' && (staffPreview ? staffInboxOpen : hostSlotActive))} />
       </section>
     </main>
   )

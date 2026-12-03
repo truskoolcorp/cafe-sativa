@@ -3,7 +3,7 @@ const fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript
 const assert = require('node:assert/strict'), { test } = require('node:test')
 const ID = '12345678-1234-1234-1234-123456789abc'
 const CONVERSATION = 'abcdef12-1234-1234-1234-123456789abc'
-function client({ blockedStorage = false, hostParam = null } = {}) {
+function client({ blockedStorage = false, hostParam = null, roomTextHosts = [] } = {}) {
   const hooks = [], effects = [], timers = new Map(), requests = [], items = new Map()
   let index = 0, tree, authListener, timerId = 0
   const jsx = (type, props, key) => ({ type, props: props ?? {}, key })
@@ -30,7 +30,9 @@ function client({ blockedStorage = false, hostParam = null } = {}) {
     console: { error() {} },
     setTimeout: (fn, delay) => { const id = ++timerId; timers.set(id, { fn, delay }); return id },
     clearTimeout: id => timers.delete(id),
-    fetch: (url, init) => new Promise((resolve, reject) => {
+    fetch: (url, init) => url === '/api/concierge/room-text-hosts'
+      ? Promise.resolve({ ok: true, json: async () => ({ hosts: roomTextHosts }) })
+      : new Promise((resolve, reject) => {
       requests.push({ url, init, resolve })
       init.signal?.addEventListener('abort', () => reject(Error('Aborted')))
     }),
@@ -51,7 +53,7 @@ function client({ blockedStorage = false, hostParam = null } = {}) {
       if (name.endsWith('/LiveVoiceConversation')) return { __esModule: true, default: 'LiveVoiceConversation' }
       if (name === '@/lib/content/public-rooms') return load('lib/content/public-rooms.ts')
       if (name === '@/lib/concierge/browser-session') return load('lib/concierge/browser-session.ts')
-      if (name === './request') return load('lib/concierge/request.ts')
+      if (name === './request' || name === '@/lib/concierge/request') return load('lib/concierge/request.ts')
       throw Error(name)
     } }
     vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), {
@@ -67,7 +69,7 @@ function client({ blockedStorage = false, hostParam = null } = {}) {
   const flush = async () => {
     render()
     while (effects.length) effects.shift()()
-    await Promise.resolve(); await Promise.resolve()
+    await new Promise(resolve => setImmediate(resolve))
     render()
     while (effects.length) effects.shift()()
     render()
@@ -188,7 +190,7 @@ test('room hosts have one card with a room link and a chat action only where off
   assert.match(h.text(), /Start a conversation with\s+Ahnika/)
 })
 
-test('old Zaria deep link does not open a different host without a choice', async () => {
+test('an unverified Zaria deep link does not open a different host without a choice', async () => {
   const h = client({ hostParam: 'zaria' })
   await h.flush()
   assert.match(h.text(), /Zaria\s+isn’t available to chat here right now/)
@@ -198,6 +200,23 @@ test('old Zaria deep link does not open a different host without a choice', asyn
   await h.flush()
   assert.match(h.text(), /Start a conversation with\s+Ahnika/)
   assert.ok(h.textarea())
+})
+
+test('approved room text hosts each open the intended chat without voice controls', async () => {
+  for (const [id, name] of [['andromeda','Andromeda'],['aurelio','Don Aurelio'],['zaria','Zaria']]) {
+    const h = client({ roomTextHosts: ['andromeda','aurelio','zaria'] })
+    await h.flush()
+    assert.equal(h.hostCards().filter(card => card.chat).length, 5)
+    h.switchHost(id)
+    await h.flush()
+    assert.match(h.text(), new RegExp(`Start a conversation with\\s+${name}`))
+    assert.doesNotMatch(h.text(), /Start voice conversation/)
+    h.type('Hello')
+    const response = h.send()
+    assert.equal(JSON.parse(h.requests[0].init.body).host, id)
+    h.respond()
+    await response
+  }
 })
 
 test('ordinary Ahnika room deep link keeps selecting Ahnika', async () => {

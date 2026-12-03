@@ -1,14 +1,14 @@
-import { canonicalConciergeHost } from '@/lib/content/concierge-canon'
+import { canonicalConciergeHost, canonicalRoomTextHosts } from '@/lib/content/concierge-canon'
 import { getSiteContent } from '@/lib/content/site'
 import { getUpcomingEvents, type EventRow } from '@/lib/events'
 import Anthropic from '@anthropic-ai/sdk'
 import { createClient as createServerSupabase } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { getHost } from '@/lib/concierge/personas'
+import { getHost, getRoomTextHost } from '@/lib/concierge/personas'
 import { checkRateLimit, type Tier } from '@/lib/concierge/rate-limit'
 import { getMemoryContext } from '@/lib/concierge/memory'
 import { chronologicalMessages } from '@/lib/concierge/history'
-import { validateConciergeRequest } from '@/lib/concierge/request'
+import { isRoomTextHost, validateConciergeRequest } from '@/lib/concierge/request'
 import { conciergeAdmissionDenial, conciergeRequesterValid, conciergeRequesterMatches, hasDurableIdentity } from '@/lib/concierge/capability'
 import { conciergeOriginAllowed } from '@/lib/concierge/request-origin'
 import { loungeMembershipTier } from '@/lib/lounge-membership'
@@ -22,7 +22,7 @@ import { stageHostIsPerforming, STAGE_HOST_ON_STAGE } from '@/lib/events/stage-h
  * POST /api/concierge
  *
  * Body: {
- *   host: 'laviche' | 'ginger' | 'ahnika',
+ *   host: a configured text host,
  *   message: string,
  *   session_id?: string,     // opaque guest identifier; website generates UUIDs
  *   conversation_id?: string, // for multi-turn continuity
@@ -88,7 +88,11 @@ async function handlePost(req: Request) {
   const parsed = validateConciergeRequest(value)
   if (!parsed.valid) return jsonWithCors({ error: parsed.error }, { status: 400, request: req })
   const body = parsed.body
-  const host = getHost(body.host)!
+  const roomTextHost = isRoomTextHost(body.host) ? body.host : null
+  if (roomTextHost && body.surface !== 'web-chat') {
+    return jsonWithCors({ error: 'This host is available through the Café Sativa website chat.' }, { status: 400, request: req, noStore: true })
+  }
+  const host = roomTextHost ? getRoomTextHost(roomTextHost) : getHost(body.host)!
   const surface = body.surface
   const performing = () => jsonWithCors({ error: STAGE_HOST_ON_STAGE, code: 'host_performing' }, { status: 409, request: req, noStore: true })
   if (stageHostIsPerforming(host.id)) return performing()
@@ -142,7 +146,11 @@ async function handlePost(req: Request) {
   }
 
   let canonicalHost
-  try {canonicalHost=await canonicalConciergeHost(host.id)}catch{}
+  try {
+    canonicalHost = roomTextHost
+      ? (await canonicalRoomTextHosts(AbortSignal.timeout(2500)))[roomTextHost]
+      : await canonicalConciergeHost(host.id)
+  } catch {}
   if(!canonicalHost)return jsonWithCors({error:'The approved host context is temporarily unavailable. Please retry; no substitute identity was used.'},{status:503,request:req})
   let liveProgramming='Current programming could not be verified. Do not invent dates or availability.'
   let verifiedEvents: EventRow[] = []

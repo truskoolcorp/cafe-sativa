@@ -11,4 +11,12 @@ The code PR and its isolated fixtures do not authorize activating `STAGE_PREMIER
 - Moderation: a clear repeated-link report hides the target for both guests, while a normal reported message and a sensitive question go to the private scoped fallback queue. Verify denial for an ungranted reviewer.
 - After set: Ahnika resumes conversation; direct AI questions are answered truthfully; normal venue answers do not mention AI. Verify closed-window requests fail and the authorized fallback can complete reviewed interactions.
 
+## Protected rehearsal parity (required before hosted sign-off)
+
+Do not use the ended December 1 event as the hosted test target. On the current implementation the public report handler and all three moderation SQL functions are locked to that event's room and December 1 window. The existing `/stage/rehearsal` room does not enable Stage reports, and its ordinary preview host inbox is enabled only during the playback slot. A valid preview credential alone will not make this build exercise moderation or the full before/during/after sequence. A 404 from the ended public event is correct and is not a rehearsal receipt.
+
+The protected test needs an explicit preview-only room/window binding across the page, report API, host inbox and database gates, using the authorized isolated database. Match it to the existing private rehearsal schedule and room; do not accept a client-provided clock, room override, production credentials, or a flag that can repoint the public event. Preview must fail closed on a missing/mismatched binding, an expired private invitation, or an out-of-scope moderator. Keep the production date, public flags, existing VIP cut, and existing grants unchanged.
+
+Record the exact commit/deployment and separate application session roles before the run. Verify that the report persists in the isolated database and that both viewers see the suppression, while the ordinary-message report and sensitive question remain visible only to scoped staff. Verify the performer is blocked during playback (including at the database write boundary) but can reply on either side, and that Laviche stays available during playback. Neither synthetic tests nor playback-only rehearsal satisfy these checks.
+
 If any required hosted receipt is missing, leave public activation off and report the actual blocker.

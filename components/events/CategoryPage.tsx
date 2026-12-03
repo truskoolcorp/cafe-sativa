@@ -1,36 +1,18 @@
-import { approvedVenueCovers } from '@/lib/content/venue-covers'
+import { RoomHero } from '@/components/events/RoomHero'
 import { SiteFeatures } from '@/components/events/SiteFeatures'
-import Image from 'next/image'
+import { EventCard } from '@/components/events/EventCard'
 import Link from 'next/link'
 import { Calendar } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { EventCard } from '@/components/events/EventCard'
 import type { EventRow } from '@/lib/events'
-
-/**
- * Category landing page template used by /stage, /kitchen, and
- * /cigar-lounge.
- *
- * All three pages share a layout (full-bleed hero with mood image
- * and category description, then a 3-col grid of events). The
- * differences between them are data: hero image, copy, which
- * category to query, and whether to apply the VIP gate overlay.
- *
- * Keeping this as one template instead of three page files means
- * when we adjust the layout (e.g. add a filter strip or a
- * presenter highlight row) we only change it once.
- */
+import type { PublicRoom } from '@/lib/content/public-rooms'
 
 type CategoryPageProps = {
-  /** Eyebrow label — "The Stage", "The Kitchen", etc. */
-  category: string
-  title: string
+  category: PublicRoom
   /** Bold tagline — one short sentence. */
   tagline: string
   /** Paragraph describing the room and its vibe. */
   description: string
-  /** Hero image URL (full-bleed top band). */
-  heroImage: string
   /** Upcoming events already filtered by this category. */
   events: EventRow[]
   /**
@@ -41,7 +23,6 @@ type CategoryPageProps = {
   vipGateEnabled?: boolean
   /** Called-out extra section above the grid, optional. */
   intro?: React.ReactNode
-  editorialHero?: { src: string; alt: string }
   recurringProgram?: React.ReactNode
   scheduleTitle?: string
   emptySchedule?: string
@@ -51,50 +32,19 @@ type CategoryPageProps = {
 
 export async function CategoryPage({
   category,
-  title,
   tagline,
   description,
-  heroImage,
   events,
   vipGateEnabled = false,
   intro,
   afterContent,
-  editorialHero,
   recurringProgram,
   scheduleTitle,
   emptySchedule,
 }: CategoryPageProps) {
-  const covers=await approvedVenueCovers()
-  const approvedHero = editorialHero?.src ?? covers[category]
   return (
     <>
-      {/* Hero band */}
-      <section className="relative h-[60vh] min-h-[440px] w-full overflow-hidden">
-        {approvedHero && <Image
-          src={approvedHero}
-          alt={editorialHero?.alt ?? ""}
-          fill
-          priority
-          className="object-cover"
-          sizes="100vw"
-        />}
-        <div className="absolute inset-0 bg-gradient-to-b from-background/60 via-background/40 to-background" />
-        <div className="relative z-10 h-full flex items-end pb-16 md:pb-20">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
-            <div className="max-w-2xl">
-              <p className="text-xs tracking-widest uppercase text-primary font-body font-semibold mb-3">
-                {title}
-              </p>
-              <h1 className="font-heading text-4xl sm:text-5xl lg:text-6xl font-bold text-foreground leading-tight">
-                {tagline}
-              </h1>
-              <p className="text-base md:text-lg text-muted-foreground font-body mt-4 leading-relaxed">
-                {description}
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
+      <RoomHero room={category} tagline={tagline} description={description} />
 
       {/* Optional intro block (e.g. "Join VIP for full access") */}
       {intro && (
@@ -109,8 +59,6 @@ export async function CategoryPage({
       <section id="room-schedule" className="scroll-mt-24 py-16 md:py-24 bg-background">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           {recurringProgram && <div className="mb-12">{recurringProgram}</div>}
-          <SiteFeatures category={category} />
-          <div className="mt-12"/>
           {events.length === 0 ? (
             <div className="border border-border rounded-xl p-12 text-center max-w-2xl mx-auto">
               <Calendar className="w-8 h-8 text-primary mx-auto mb-4" />
@@ -118,7 +66,7 @@ export async function CategoryPage({
                 New programming coming soon
               </p>
               <p className="text-sm text-muted-foreground font-body max-w-md mx-auto">
-                {emptySchedule ?? 'Confirmed virtual sessions will appear here when ready. The physical venue is planned for 2027; the opening date is still to be confirmed.'}
+                {emptySchedule ?? 'There are no upcoming sessions for this room on the calendar yet.'}
               </p>
               <div className="mt-6">
                 <Button variant="outline" asChild>
@@ -155,6 +103,7 @@ export async function CategoryPage({
               </div>
             </>
           )}
+          <SiteFeatures category={category} />
         </div>
       </section>
 

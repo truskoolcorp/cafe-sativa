@@ -20,15 +20,12 @@ export default async function KitchenPage() {
   return (
     <CategoryPage
       category="kitchen"
-      title="The Kitchen"
       tagline="From our Kitchen to yours."
-      description="Start with Mediterranean flavors, then see where your appetite takes you. Try a recipe at home, ask Andromeda for a pairing, or check the calendar for cooking classes and visiting chefs."
-      heroImage="/rooms/kitchen.webp"
-      editorialHero={{ src: '/rooms/andromeda-kitchen-host.webp', alt: 'Andromeda Zouganelis in her black chef wrap plating a dish at the Café Sativa Kitchen.' }}
+      description="Start with Mediterranean flavors, then see where your appetite takes you. Try a recipe at home, find a pairing, or check the calendar for cooking classes and visiting chefs."
       events={events}
       scheduleTitle="Cooking classes and guest chefs"
-      emptySchedule="No Kitchen sessions are on the calendar yet. Find a recipe below or ask Andromeda what to cook next."
-      intro={<RoomHost id="andromeda" name="Andromeda Zouganelis" buttonLabel="Talk to Andromeda" description="Ask about Greek and Mediterranean cooking, ingredient swaps or what to serve together." scheduleLabel="See Kitchen events" recipeLabel="Find a recipe" />}
+      emptySchedule="No Kitchen sessions are on the calendar yet. Find a recipe below or see the Saturday Kitchen × Bar series."
+      intro={<RoomHost name="Andromeda Zouganelis" description="Explore Greek and Mediterranean cooking, ingredient swaps and what to serve together." scheduleLabel="See Kitchen events" recipeLabel="Find a recipe" />}
       recurringProgram={<KitchenBarSeries compact />}
       afterContent={<><RoomRecipes title="Recipes from The Kitchen" recipes={KITCHEN_RECIPES} library /><KitchenCookbookCard source="kitchen" /></>}
     />

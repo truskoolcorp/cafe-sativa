@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { CategoryPage } from '@/components/events/CategoryPage'
+import { RoomHost } from '@/components/events/HospitalityRoom'
 import { getUpcomingEvents } from '@/lib/events'
 
 export const dynamic = 'force-dynamic'
@@ -26,12 +27,10 @@ export default async function StagePage() {
   return (
     <CategoryPage
       category="stage"
-      title="The Stage"
       tagline="Where the house lights dim."
-      description="Explore the virtual Stage: interviews, music, comedy and spoken word. Confirmed sessions and their access details appear in the schedule."
-      heroImage="/rooms/stage.webp"
+      description="Take a seat for interviews, music, comedy and spoken word. Find confirmed shows and how to join below."
       events={events}
-      intro={showWatchLink ? <Link className="text-primary underline" href="/events/ahnika-already-gone">Watch Ahnika Merlot’s Already Gone premiere</Link> : undefined}
+      intro={<><RoomHost id="ahnika" name="Ahnika Merlot" buttonLabel="Talk to Ahnika" description="Talk with Ahnika about music and what’s coming up on The Stage." scheduleLabel="See Stage events" />{showWatchLink && <Link className="mt-5 inline-block text-primary underline" href="/events/ahnika-already-gone">Visit the Already Gone premiere page</Link>}</>}
     />
   )
 }

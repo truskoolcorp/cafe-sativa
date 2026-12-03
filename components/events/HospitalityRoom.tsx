@@ -14,9 +14,9 @@ export type RoomRecipe = {
 export function RoomHost({
   id, name, buttonLabel, description, scheduleLabel, recipeLabel, roleLabel = 'Meet your host',
 }: {
-  id: 'andromeda' | 'laviche' | 'ahnika' | 'aurelio'
+  id?: 'laviche' | 'ahnika'
   name: string
-  buttonLabel: string
+  buttonLabel?: string
   description: string
   scheduleLabel: string
   recipeLabel?: string
@@ -28,7 +28,7 @@ export function RoomHost({
         <h2 className="mt-2 font-heading text-3xl font-bold">{name}</h2>
         <p className="mt-3 max-w-2xl leading-relaxed text-muted-foreground">{description}</p>
         <div className="mt-5 flex flex-wrap gap-3">
-          <Button asChild><Link href={`/ask?host=${id}`}>{buttonLabel}</Link></Button>
+          {id && buttonLabel && <Button asChild><Link href={`/ask?host=${id}`}>{buttonLabel}</Link></Button>}
           <Button asChild variant="outline"><Link href="#room-schedule">{scheduleLabel}</Link></Button>
           {recipeLabel && <Button asChild variant="ghost"><Link href="#recipes">{recipeLabel}</Link></Button>}
         </div>

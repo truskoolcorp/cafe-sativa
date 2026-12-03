@@ -20,7 +20,7 @@ function matchesAhnikaPremiereIdentity(event: PremiereRow) {
 }
 
 export function isCanonicalAhnikaPremiere(event: PremiereRow) {
-  return matchesAhnikaPremiereIdentity(event) && ['scheduled', 'live'].includes(event.status)
+  return matchesAhnikaPremiereIdentity(event) && ['scheduled', 'live', 'ended'].includes(event.status)
 }
 
 export function ahnikaLegacyReplayEnd(event: (PremiereRow & { slug: string; category: string; ends_at: string | null }) | null) {
@@ -30,7 +30,8 @@ export function ahnikaLegacyReplayEnd(event: (PremiereRow & { slug: string; cate
 }
 
 export function ahnikaAudiencePhase(event: PremiereRow, now = Date.now()) {
-  return stageAudiencePhase(isCanonicalAhnikaPremiere(event) ? AHNIKA_AUDIENCE_SCHEDULE : null, now)
+  if (!isCanonicalAhnikaPremiere(event) || event.status === 'ended') return 'closed'
+  return stageAudiencePhase(AHNIKA_AUDIENCE_SCHEDULE, now)
 }
 
 export function ahnikaConciergeWindowOpen(event: PremiereRow, now = Date.now()) {

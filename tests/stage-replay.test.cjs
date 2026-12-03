@@ -144,13 +144,14 @@ test('cannot publish on verification failure; playback binding rejects changed o
   assert.equal(stageReplayMatches(approval, { ...stageReplayRow(approval), status: 'held' }), false);
 });
 
-test('preserves the original replay cutoff for ended events without opening the premiere', () => {
-  const { ahnikaLegacyReplayEnd, isCanonicalAhnikaPremiere, AHNIKA_PREMIERE_START } = premiereWindow();
+test('preserves the canonical replay page and closes audience access for ended events', () => {
+  const { ahnikaAudiencePhase, ahnikaLegacyReplayEnd, isCanonicalAhnikaPremiere, AHNIKA_PREMIERE_START } = premiereWindow();
   const original = { slug: 'ahnika-already-gone', category: 'stage', starts_at: AHNIKA_PREMIERE_START, presenter_name: 'Ahnika Merlot', ticket_price_cents: 0, ends_at: null };
   for (const status of ['scheduled', 'ended', 'completed']) {
     assert.equal(ahnikaLegacyReplayEnd({ ...original, status }), '2026-12-01T06:16:39.700Z');
   }
-  assert.equal(isCanonicalAhnikaPremiere({ ...original, status: 'ended' }), false);
+  assert.equal(isCanonicalAhnikaPremiere({ ...original, status: 'ended' }), true);
+  assert.equal(ahnikaAudiencePhase({ ...original, status: 'ended' }, Date.parse(AHNIKA_PREMIERE_START) - 60_000), 'closed');
   assert.equal(ahnikaLegacyReplayEnd({ ...original, status: 'live' }), null);
   assert.equal(ahnikaLegacyReplayEnd({ ...original, status: 'cancelled' }), null);
   for (const changed of [{ slug: 'another-show' }, { starts_at: '2026-12-02T06:00:00.000Z' }, { presenter_name: 'Another Artist' }, { ticket_price_cents: 1 }, { ends_at: '2026-12-01T06:30:00.000Z' }]) {

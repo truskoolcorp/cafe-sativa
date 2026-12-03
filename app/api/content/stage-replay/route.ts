@@ -9,6 +9,14 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 const headers = { 'Cache-Control': 'private, no-store' }
 
+async function reconcileEndedStageEvents(db: ReturnType<typeof createAdminClient>, now: number) {
+  const result = await db.from('events').update({ status: 'ended' })
+    .eq('category', 'stage').in('status', ['scheduled', 'live'])
+    .not('ends_at', 'is', null).lte('ends_at', new Date(now).toISOString()).select('id')
+  if (result.error) throw Error('Stage event lifecycle reconciliation failed')
+  return result.data?.length ?? 0
+}
+
 export async function GET(req: NextRequest) {
   if (!cronAuthorized(req.headers.get('authorization'))) return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers })
   if (process.env.CS_STAGE_REPLAY_PUBLISH_ENABLED !== 'true') return NextResponse.json({ state: 'disabled' }, { headers })
@@ -17,6 +25,12 @@ export async function GET(req: NextRequest) {
     const now = Date.now()
     const db = createAdminClient()
     const outcomes: Record<string, number> = {}
+    try {
+      const reconciled = await reconcileEndedStageEvents(db, now)
+      if (reconciled) outcomes.events_ended = reconciled
+    } catch {
+      outcomes.lifecycle_reconciliation_unavailable = 1
+    }
     let legacy: ReturnType<typeof readStageReplayApprovals> = []
     try { legacy = readStageReplayApprovals(process.env.CS_STAGE_REPLAY_APPROVALS).filter(isExistingAhnikaArchive) }
     catch { outcomes.legacy_approval_unavailable = 1 }
@@ -37,7 +51,7 @@ export async function GET(req: NextRequest) {
     }
     const due = [...legacy, ...asAired].filter(row => stageReplayDue(row, now)).sort((a, b) => a.releaseAt.localeCompare(b.releaseAt) || a.eventId.localeCompare(b.eventId))
     if (!due.length && !Object.keys(outcomes).length) return NextResponse.json({ state: 'no_due_approval' }, { headers })
-    const heldOutcome = () => Object.keys(outcomes).some(key => !['registered', 'already_registered', 'as_aired_scan_capped', 'as_aired_prepared'].includes(key))
+    const heldOutcome = () => Object.keys(outcomes).some(key => !['registered', 'already_registered', 'as_aired_scan_capped', 'as_aired_prepared', 'events_ended'].includes(key))
     const offset = due.length ? Math.floor(now / (15 * 60 * 1000)) % due.length : 0
     const ordered = [...due.slice(offset), ...due.slice(0, offset)]
     let mediaAttempted = false

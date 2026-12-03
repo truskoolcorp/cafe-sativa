@@ -22,7 +22,7 @@ export function RoomHero({ room, tagline, description, children }: {
         </div>
         <figure className="overflow-hidden rounded-xl border border-border bg-background">
           <div className="relative aspect-video">
-            <Image src={identity.image} alt={identity.alt} fill priority sizes="(min-width: 1280px) 740px, (min-width: 1024px) 58vw, 100vw" className="object-contain" />
+            <Image src={identity.image} alt={identity.alt} fill priority sizes="(min-width: 1280px) 740px, (min-width: 1024px) 58vw, 100vw" className="object-cover object-top" />
           </div>
           <figcaption className="border-t border-border px-4 py-3 text-sm text-muted-foreground">
             <span className="mr-2 text-xs uppercase tracking-widest text-primary">{room === 'gallery' ? 'Curated by' : 'Hosted by'}</span>

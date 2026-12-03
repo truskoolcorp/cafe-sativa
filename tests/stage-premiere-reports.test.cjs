@@ -1,6 +1,8 @@
 const assert = require('node:assert/strict')
 const { readFileSync } = require('node:fs')
 const { test } = require('node:test')
+const { stripTypeScriptTypes } = require('node:module')
+const vm = require('node:vm')
 let PGlite
 try { ({ PGlite } = require('@electric-sql/pglite')) } catch (err) {
   if (process.env.REQUIRE_STAGE_REPORT_DB_TEST === '1' || err.code !== 'MODULE_NOT_FOUND') throw err
@@ -11,6 +13,92 @@ const active = '2026-12-01T06:00:49Z'
 const start = '2026-12-01T06:00:00Z'
 const migration = readFileSync(require.resolve('../supabase/migrations/20261128191753_stage_premiere_report_lane.sql'), 'utf8')
 const writeGuard = readFileSync(require.resolve('../docs/security/lounge-write-guard.sql'), 'utf8')
+
+function reportHttpFixture() {
+  const source = [
+    '../lib/events/stage-lobby.ts', '../lib/events/ahnika-premiere-window.ts', '../app/api/lounge/stage-reports/route.ts',
+  ].map(path => readFileSync(require.resolve(path), 'utf8').replace(/^import .*\n/gm, '').replace(/^export /gm, '')).join('\n')
+  const room = id(11), message = id(20), viewer = id(2), moderator = id(4)
+  const pending = [{ id: id(23), content: 'Private queue fixture' }]
+  const state = { viewer, granted: false, enabled: true, now: Date.parse(active), adminMissing: false, rpcError: null }
+  const calls = []
+  const env = { get STAGE_PREMIERE_REPORTS_ENABLED() { return String(state.enabled) } }
+  const routes = vm.runInNewContext(`${stripTypeScriptTypes(source)}\n;({ GET, POST, PATCH })`, {
+    process: { env }, URL, Array, Date: class extends Date { static now() { return state.now } },
+    NextResponse: { json: Response.json.bind(Response) },
+    createClient() {
+      return {
+        auth: { getUser: async () => ({ data: { user: state.viewer ? { id: state.viewer } : null } }) },
+        from(table) {
+          const eq = new Map()
+          const chain = { select: () => chain, eq: (key, value) => { eq.set(key, value); return chain },
+            neq: () => chain, gte: () => chain, is: () => chain,
+            maybeSingle: async () => ({ data: {
+              lounge_rooms: eq.get('id') === room ? { id: room } : null,
+              my_events_v: { starts_at: start, presenter_name: 'Ahnika Merlot', ticket_price_cents: 0, status: 'scheduled' },
+              stage_premiere_reply_moderators: state.granted && eq.get('room_id') === room && eq.get('user_id') === moderator ? { user_id: moderator } : null,
+              lounge_messages: { id: message },
+            }[table] }) }
+          return chain
+        },
+      }
+    },
+    createAdminClient() {
+      if (state.adminMissing) throw Error('private fixture setup details')
+      return { rpc: async (name, params) => {
+        calls.push([name, { ...params }])
+        if (state.rpcError) return { error: state.rpcError }
+        // Deliberately return pending from the service even for an attendee:
+        // the HTTP boundary must independently constrain what it sends back.
+        return { data: { stage_premiere_report_state: { hidden: [message], pending },
+          stage_premiere_report_message: 'hidden_by_laviche', stage_premiere_review_report: true }[name] }
+      } }
+    },
+  })
+  const origin = 'https://stage-preview.example.invalid'
+  const read = () => routes.GET(new Request(`${origin}/api/lounge/stage-reports?roomId=${room}`))
+  const write = (method, extra = {}) => routes[method](new Request(`${origin}/api/lounge/stage-reports`, {
+    method, headers: { origin }, body: JSON.stringify({ roomId: room, messageId: message, ...extra }),
+  }))
+  return { read, write, state, calls, room, message, moderator, pending }
+}
+
+test('report HTTP replies keep the queue private and require the room-scoped moderator to resolve', async () => {
+  const f = reportHttpFixture()
+  const guest = await f.read()
+  assert.equal(guest.status, 200)
+  assert.equal(guest.headers.get('cache-control'), 'private, no-store')
+  assert.deepEqual(await guest.json(), { hidden: [f.message] })
+  assert.equal((await f.write('PATCH', { action: 'remove' })).status, 404)
+  assert.equal(f.calls.length, 1)
+  f.state.viewer = f.moderator
+  f.state.granted = true
+  assert.deepEqual(await (await f.read()).json(), { hidden: [f.message], pending: f.pending })
+  assert.deepEqual(await (await f.write('PATCH', { action: 'remove' })).json(), { resolved: true })
+  assert.deepEqual(f.calls.at(-1), ['stage_premiere_review_report', { p_room: f.room, p_message: f.message, p_staff: f.moderator, p_action: 'remove' }])
+})
+
+test('report HTTP writes fail closed without working server access and after the premiere window', async () => {
+  const f = reportHttpFixture()
+  f.state.adminMissing = true
+  const missing = await f.write('POST')
+  assert.equal(missing.status, 503)
+  assert.equal(missing.headers.get('cache-control'), 'private, no-store')
+  assert.deepEqual(await missing.json(), { error: 'Could not reach Stage moderation. Try again shortly.' })
+  f.state.adminMissing = false
+  f.state.rpcError = { message: 'fixture RPC denied' }
+  assert.equal((await f.write('POST')).status, 503)
+  f.state.rpcError = null
+  assert.deepEqual(await (await f.write('POST')).json(), { status: 'hidden_by_laviche' })
+  const calls = f.calls.length
+  f.state.now = Date.parse('2026-12-01T06:16:39.700Z')
+  assert.equal((await f.read()).status, 404)
+  assert.equal((await f.write('POST')).status, 404)
+  f.state.now = Date.parse(active)
+  f.state.enabled = false
+  assert.equal((await f.write('POST')).status, 404)
+  assert.equal(f.calls.length, calls)
+})
 
 test('Stage suppression and the pending queue work with the existing Lounge write guard', {
   skip: PGlite ? false : 'The dedicated browser QA workflow installs and requires the isolated PostgreSQL fixture.',

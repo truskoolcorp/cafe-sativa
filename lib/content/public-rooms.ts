@@ -29,15 +29,20 @@ export function roomHostAccess(room: PublicRoom) {
 }
 
 export function publicRoomHostDirectory() {
-  return (Object.keys(PUBLIC_ROOMS) as PublicRoom[]).flatMap(room => {
+  return (Object.keys(PUBLIC_ROOMS) as PublicRoom[]).map(room => {
     const access = roomHostAccess(room)
-    if (access.type !== 'room') return []
-    return [{ ...access, ...PUBLIC_ROOMS[room], roomHref: PUBLIC_ROOMS[room].href + access.href }]
+    const identity = PUBLIC_ROOMS[room]
+    return {
+      ...access,
+      ...identity,
+      label: access.type === 'room' ? access.label : `Meet ${access.name}`,
+      roomHref: access.type === 'room' ? identity.href + access.href : identity.href,
+    }
   })
 }
 
 export function roomDirectoryHost(hostId: string | null) {
   const aliases: Record<string, string> = { 'don-aurelio': 'aurelio', don_aurelio: 'aurelio' }
   const normalized = hostId === null ? null : (Object.prototype.hasOwnProperty.call(aliases, hostId) ? aliases[hostId] : hostId)
-  return publicRoomHostDirectory().find(host => host.hostId === normalized)
+  return publicRoomHostDirectory().find(host => host.type === 'room' && host.hostId === normalized)
 }

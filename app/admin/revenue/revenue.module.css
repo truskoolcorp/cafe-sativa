@@ -1,0 +1,16 @@
+.main{max-width:1120px;margin:0 auto;padding:clamp(20px,4vw,48px);color:#f3e6d9;background:#130e0a;min-height:100vh;line-height:1.55}
+.main h1{font-size:clamp(2rem,5vw,3rem);line-height:1.1;margin:.3rem 0 1rem}
+.main h2{margin:2rem 0 .4rem}.main h3{margin:.1rem 0 .4rem;font-size:1rem}
+.main p{max-width:72ch;margin:.4rem 0 1rem}
+.muted,.overline{color:#d8b8a0}.overline{letter-spacing:.14em;text-transform:uppercase;margin-top:1.4rem!important}
+.main nav{display:flex;flex-wrap:wrap;gap:.45rem}
+.main nav a{padding:.5rem .85rem;border:1px solid #705440;border-radius:.45rem}
+.main nav a[aria-current]{background:#e2af8f;color:#1c110b;font-weight:700}
+.main a{color:#ffcca8;text-decoration:underline;text-underline-offset:.2em}
+.main a:focus-visible{outline:2px solid #f8c5a5;outline-offset:3px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:.8rem;margin-top:1rem}
+.grid section{padding:1rem;border:1px solid #71523d;border-radius:.6rem;background:#23180f}
+.grid strong{display:block;color:#ffceae;font-size:clamp(1.25rem,3vw,1.8rem)}
+.grid p{color:#e8cdbb;margin-bottom:.3rem}.table{overflow-x:auto}
+.table table{border-collapse:collapse;min-width:34rem;width:100%;margin-top:.7rem}
+.table th,.table td{border-bottom:1px solid #705440;padding:.65rem .5rem;text-align:left}

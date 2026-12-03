@@ -13,3 +13,31 @@ export type PublicRoom = keyof typeof PUBLIC_ROOMS
 export function roomEventsHref(room: PublicRoom) {
   return `/events?category=${room}`
 }
+
+
+const ROOM_HOST_ACCESS = {
+  stage: { hostId: 'ahnika', name: 'Ahnika', type: 'conversation', href: '/ask?host=ahnika', label: 'Talk to Ahnika' },
+  bar: { hostId: 'laviche', name: 'Laviche', type: 'conversation', href: '/ask?host=laviche', label: 'Talk to Laviche' },
+  gallery: { hostId: 'zaria', name: 'Zaria', type: 'room', href: '#curator-heading', label: 'Meet Zaria' },
+  kitchen: { hostId: 'andromeda', name: 'Andromeda', type: 'room', href: '#room-host', label: 'Meet Andromeda' },
+  cigar_lounge: { hostId: 'aurelio', name: 'Don Aurelio', type: 'room', href: '#room-host', label: 'Meet Don Aurelio' },
+  community: { hostId: 'keith', name: 'Keith', type: 'room', href: '#room-schedule', label: 'See discussions with Keith' },
+} as const satisfies Record<PublicRoom, { hostId: string; name: string; type: 'conversation' | 'room'; href: string; label: string }>
+
+export function roomHostAccess(room: PublicRoom) {
+  return ROOM_HOST_ACCESS[room]
+}
+
+export function publicRoomHostDirectory() {
+  return (Object.keys(PUBLIC_ROOMS) as PublicRoom[]).flatMap(room => {
+    const access = roomHostAccess(room)
+    if (access.type !== 'room') return []
+    return [{ ...access, ...PUBLIC_ROOMS[room], roomHref: PUBLIC_ROOMS[room].href + access.href }]
+  })
+}
+
+export function roomDirectoryHost(hostId: string | null) {
+  const aliases: Record<string, string> = { 'don-aurelio': 'aurelio', don_aurelio: 'aurelio' }
+  const normalized = hostId === null ? null : (Object.prototype.hasOwnProperty.call(aliases, hostId) ? aliases[hostId] : hostId)
+  return publicRoomHostDirectory().find(host => host.hostId === normalized)
+}

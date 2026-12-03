@@ -3,7 +3,7 @@ const fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript
 const assert = require('node:assert/strict'), { test } = require('node:test')
 const ID = '12345678-1234-1234-1234-123456789abc'
 const CONVERSATION = 'abcdef12-1234-1234-1234-123456789abc'
-function client({ blockedStorage = false } = {}) {
+function client({ blockedStorage = false, hostParam = null } = {}) {
   const hooks = [], effects = [], timers = new Map(), requests = [], items = new Map()
   let index = 0, tree, authListener, timerId = 0
   const jsx = (type, props, key) => ({ type, props: props ?? {}, key })
@@ -39,7 +39,7 @@ function client({ blockedStorage = false } = {}) {
     const scope = { ...globals, exports: {}, require(name) {
       if (name === 'react') return react
       if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'Fragment' }
-      if (name === 'next/navigation') return { useSearchParams: () => ({ get: () => null }) }
+      if (name === 'next/navigation') return { useSearchParams: () => ({ get: () => hostParam }) }
       if (name === 'next/link' || name === 'next/image') return { __esModule: true, default: name }
       if (name === 'lucide-react') return new Proxy({}, { get: (_, key) => String(key) })
       if (name.endsWith('/supabase/client')) return { createClient: () => ({ auth: {
@@ -49,6 +49,7 @@ function client({ blockedStorage = false } = {}) {
       if (name.endsWith('/ui/button')) return { Button: 'Button' }
       if (name.endsWith('/utils')) return { cn: (...args) => args.filter(Boolean).join(' ') }
       if (name.endsWith('/LiveVoiceConversation')) return { __esModule: true, default: 'LiveVoiceConversation' }
+      if (name === '@/lib/content/public-rooms') return load('lib/content/public-rooms.ts')
       if (name === '@/lib/concierge/browser-session') return load('lib/concierge/browser-session.ts')
       if (name === './request') return load('lib/concierge/request.ts')
       throw Error(name)
@@ -74,6 +75,7 @@ function client({ blockedStorage = false } = {}) {
   render()
   return {
     flush, requests, items,
+    links: () => all(tree).filter(node => node?.props?.href).map(node => node.props.href),
     textarea: () => all(tree).find(node => node?.type === 'textarea'),
     text: () => all(tree).filter(node => typeof node === 'string').join(' '),
     type(text) { all(tree).find(node => node?.type === 'textarea').props.onChange({ target: { value: text } }); render() },
@@ -157,4 +159,34 @@ test('origin 403 preserves conversation; only a conversation-specific 403 clears
   const fresh = h.send()
   assert.equal(JSON.parse(h.requests.at(-1).init.body).conversation_id, null)
   h.respond(); await fresh
+})
+
+
+test('the room roster is visible without presenting its four hosts as available to chat', async () => {
+  const h = client()
+  await h.flush()
+  assert.match(h.text(), /Meet the room hosts/)
+  for (const destination of ['/gallery#curator-heading', '/kitchen#room-host', '/cigar-lounge#room-host', '/at-the-table#room-schedule']) {
+    assert.ok(h.links().includes(destination), destination)
+  }
+  assert.ok(h.textarea())
+})
+
+test('old Zaria deep link does not open a different host without a choice', async () => {
+  const h = client({ hostParam: 'zaria' })
+  await h.flush()
+  assert.match(h.text(), /Zaria\s+isn’t available to chat here right now/)
+  assert.equal(h.textarea(), undefined)
+  assert.equal(h.requests.length, 0)
+  h.switchHost('ahnika')
+  await h.flush()
+  assert.match(h.text(), /Start a conversation with\s+Ahnika/)
+  assert.ok(h.textarea())
+})
+
+test('ordinary Ahnika room deep link keeps selecting Ahnika', async () => {
+  const h = client({ hostParam: 'ahnika' })
+  await h.flush()
+  assert.match(h.text(), /Start a conversation with\s+Ahnika/)
+  assert.ok(h.textarea())
 })

@@ -14,7 +14,7 @@ const start = '2026-12-01T06:00:00Z'
 const migration = readFileSync(require.resolve('../supabase/migrations/20261128191753_stage_premiere_report_lane.sql'), 'utf8')
 const writeGuard = readFileSync(require.resolve('../docs/security/lounge-write-guard.sql'), 'utf8')
 
-function reportHttpFixture() {
+function reportHttpFixture(preview = false) {
   const source = [
     '../lib/events/stage-lobby.ts', '../lib/events/ahnika-premiere-window.ts', '../app/api/lounge/stage-reports/route.ts',
   ].map(path => readFileSync(require.resolve(path), 'utf8').replace(/^import .*\n/gm, '').replace(/^export /gm, '')).join('\n')
@@ -22,22 +22,27 @@ function reportHttpFixture() {
   const pending = [{ id: id(23), content: 'Private queue fixture' }]
   const state = { viewer, granted: false, enabled: true, now: Date.parse(active), adminMissing: false, rpcError: null }
   const calls = []
-  const env = { get STAGE_PREMIERE_REPORTS_ENABLED() { return String(state.enabled) } }
+  const env = { get STAGE_PREMIERE_REPORTS_ENABLED() { return !preview && String(state.enabled) },
+    get VERCEL_ENV() { return state.production ? 'production' : 'preview' },
+    get STAGE_STAFF_REHEARSAL_ENABLED() { return String(state.enabled) } }
   const routes = vm.runInNewContext(`${stripTypeScriptTypes(source)}\n;({ GET, POST, PATCH })`, {
     process: { env }, URL, Array, Date: class extends Date { static now() { return state.now } },
-    NextResponse: { json: Response.json.bind(Response) },
+    NextResponse: { json: Response.json.bind(Response) }, PRIVATE_STAGE_REHEARSAL_ROOM: preview ? room : id(99),
+    privateStagePlaybackSlot: () => ({ startsAt: start, end: Date.parse(active) }),
+    stageStaffPreviewWindow: () => state.invalidWindow ? null : { phase: 'before', opens: Date.parse(start) },
     createClient() {
       return {
         auth: { getUser: async () => ({ data: { user: state.viewer ? { id: state.viewer } : null } }) },
         from(table) {
           const eq = new Map()
           const chain = { select: () => chain, eq: (key, value) => { eq.set(key, value); return chain },
-            neq: () => chain, gte: () => chain, is: () => chain,
+            neq: () => chain, gte: () => chain, gt: () => chain, is: () => chain,
             maybeSingle: async () => ({ data: {
               lounge_rooms: eq.get('id') === room ? { id: room } : null,
               my_events_v: { starts_at: start, presenter_name: 'Ahnika Merlot', ticket_price_cents: 0, status: 'scheduled' },
               stage_premiere_reply_moderators: state.granted && eq.get('room_id') === room && eq.get('user_id') === moderator ? { user_id: moderator } : null,
               lounge_messages: { id: message },
+              stage_rehearsal_invites: state.noInvite ? null : { can_draft: state.granted, expires_at: active },
             }[table] }) }
           return chain
         },
@@ -50,6 +55,8 @@ function reportHttpFixture() {
         if (state.rpcError) return { error: state.rpcError }
         // Deliberately return pending from the service even for an attendee:
         // the HTTP boundary must independently constrain what it sends back.
+        if (name === 'stage_staff_preview_report') return { data: params.p_action === 'state' ? { hidden: [message], pending }
+          : params.p_action === 'report' ? 'hidden_by_laviche' : true }
         return { data: { stage_premiere_report_state: { hidden: [message], pending },
           stage_premiere_report_message: 'hidden_by_laviche', stage_premiere_review_report: true }[name] }
       } }
@@ -62,6 +69,25 @@ function reportHttpFixture() {
   }))
   return { read, write, state, calls, room, message, moderator, pending }
 }
+
+test('private rehearsal reports use only the server-bound isolated slot and require its invite', async () => {
+  const f = reportHttpFixture(true)
+  assert.deepEqual(await (await f.read()).json(), { hidden: [f.message] })
+  assert.equal((await f.write('PATCH', { action: 'remove' })).status, 404)
+  assert.deepEqual(await (await f.write('POST')).json(), { status: 'hidden_by_laviche' })
+  assert.equal(f.calls.at(-1)[0], 'stage_staff_preview_report')
+  assert.equal(f.calls.at(-1)[1].p_starts_at, start)
+  const count = f.calls.length
+  f.state.noInvite = true
+  assert.equal((await f.read()).status, 404)
+  f.state.noInvite = false
+  f.state.invalidWindow = true
+  assert.equal((await f.read()).status, 404)
+  f.state.invalidWindow = false
+  f.state.production = true
+  assert.equal((await f.read()).status, 404)
+  assert.equal(f.calls.length, count)
+})
 
 test('report HTTP replies keep the queue private and require the room-scoped moderator to resolve', async () => {
   const f = reportHttpFixture()
@@ -204,5 +230,51 @@ test('Stage suppression and the pending queue work with the existing Lounge writ
       has_function_privilege('authenticated','public.stage_premiere_report_state(uuid,uuid)','EXECUTE') as can_read_state,
       has_function_privilege('service_role','public.stage_premiere_report_message(uuid,uuid,uuid)','EXECUTE') as server_can_report`)).rows[0]
     assert.deepEqual(acl,{ reads_reports:false,can_report:false,can_review:false,can_read_state:false,server_can_report:true })
+
+    await db.exec(`
+      create table public.stage_rehearsal_invites (user_id uuid primary key, expires_at timestamptz, can_draft boolean);
+      grant select on public.stage_rehearsal_invites to service_role;
+      grant select,update on public.lounge_messages to service_role;
+    `)
+    const isolated = name => readFileSync(require.resolve('../docs/security/' + name), 'utf8')
+      .replaceAll('pg_catalog.clock_timestamp()', 'public.test_clock()')
+    await db.exec(isolated('stage-staff-preview-answers.sql'))
+    await db.exec(isolated('stage-staff-preview-reports.sql'))
+    const privateRoom = '5cafe000-0000-4000-8000-000000000001'
+    const anchor = Date.now()
+    const at = offset => new Date(anchor + offset).toISOString()
+    const begins = at(-5_000), ends = at(115_000), closes = at(1_015_000)
+    await db.query("insert into lounge_rooms values ($1,'private-rehearsal')", [privateRoom])
+    await db.query("select set_config('test.actor',$1,false)", [id(1)])
+    for (const [n,content] of [[31,'https://example.invalid/link'],[32,'https://example.invalid/link'],[33,'https://example.invalid/link'],[34,'Great song']]) {
+      await db.query('insert into lounge_messages values ($1,$2,$3,false,$4,$5,null,null,null,null)', [id(n),privateRoom,id(1),content,begins])
+    }
+    for (const n of [2,3,4]) await db.query('insert into stage_rehearsal_invites values ($1,$2,$3)',[id(n),closes,n===4])
+    const preview = async (actor, action, message = null, starts = begins) => (await db.query(
+      'select public.stage_staff_preview_report($1,$2,$3,$4,$5) as value',
+      [id(actor),starts,ends,action,message === null ? null : id(message)])).rows[0].value
+    await db.query("select set_config('test.actor','',false)")
+    await clock(at(10_000))
+    await db.exec('set role service_role')
+    assert.equal(await preview(2,'report',31),null,'missing approved binding')
+    await db.exec('reset role')
+    await db.query('insert into stage_staff_preview.rehearsal_slot values (true,$1,$2)', [begins,ends])
+    await db.exec('set role authenticated')
+    await assert.rejects(preview(4,'state'),/permission denied/)
+    await db.exec('set role service_role')
+    assert.equal(await preview(5,'state'),null,'uninvited actor')
+    assert.equal(await preview(2,'report',31,ends),null,'wrong slot')
+    assert.equal(await preview(2,'report',20),null,'public room message')
+    assert.equal(await preview(2,'report',31),'hidden_by_laviche')
+    assert.equal(await preview(2,'report',34),'needs_review')
+    assert.deepEqual(await preview(2,'state'),{hidden:[id(31)]})
+    assert.deepEqual(await preview(3,'state'),{hidden:[id(31)]})
+    assert.equal(await preview(3,'remove',34),null)
+    assert.deepEqual((await preview(4,'state')).pending,[{id:id(34),content:'Great song'}])
+    assert.equal(await preview(4,'dismiss',34),true)
+    assert.deepEqual((await preview(4,'state')).pending,[])
+    assert.equal((await db.query('select deleted_at from lounge_messages where id=$1',[id(31)])).rows[0].deleted_at,null)
+    await clock(closes)
+    assert.equal(await preview(4,'state'),null)
   } finally { await db.close() }
 })

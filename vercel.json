@@ -25,8 +25,8 @@
       "schedule": "4,19,34,49 * * * *"
     },
     {
-      "path": "/api/admin/content/host-video-readiness",
-      "schedule": "22 0 3 12 *"
+      "path": "/api/internal/revenue-readiness",
+      "schedule": "6 2 3 12 *"
     }
   ],
   "git": {

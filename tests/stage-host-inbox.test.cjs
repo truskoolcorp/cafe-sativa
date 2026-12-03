@@ -60,6 +60,7 @@ function fixture() {
     PRIVATE_STAGE_REHEARSAL_ROOM: room, AHNIKA_PREMIERE_SLUG: 'ahnika-already-gone',
     AHNIKA_AUDIENCE_SCHEDULE: { doors }, ahnikaAudiencePhase:()=>session.premierePhase,
     privateStagePlaybackSlot:()=>({ onDemand:true, startsAt:'2026-11-22T20:03:00Z', start:0, end:session.ended ? 0 : Number.MAX_SAFE_INTEGER }), rehearsalInviteCoversCut:()=>true,
+    stageStaffPreviewWindow:()=>session.staffPreviewPhase ? { phase:session.staffPreviewPhase, opens:0 } : null,
     soloStageHostTest:(slot, id, e)=>e.VERCEL_ENV==='production' && slot.onDemand && slot.startsAt===e.STAGE_PRIVATE_SOLO_HOST_STARTS_AT && id===e.STAGE_PRIVATE_SOLO_HOST_USER_ID,
     getHost:id=>({id,system_prompt:`Persona for ${id}`}), decideStageAutoReply, safeStageConversationText,
     stageHostIsPerforming:host=>host==='ahnika' && session.performing, STAGE_HOST_ON_STAGE:'Ahnika is on The Stage.',
@@ -96,6 +97,35 @@ function fixture() {
 module.exports = { fixture }
 
 if (require.main === module) {
+test('protected staff preview gates performer turns but keeps Laviche and the scoped inbox available', async () => {
+  const f = fixture()
+  Object.assign(f.env, { VERCEL_ENV: 'preview', STAGE_STAFF_REHEARSAL_ENABLED: 'true' })
+  f.session.staffPreviewPhase = 'waiting'
+  const question = 'What time is kickoff?'
+  assert.equal((await f.call('GET')).status, 404)
+  assert.equal(f.observed.admin, 0)
+  f.session.staffPreviewPhase = 'performance'
+  assert.equal((await f.call('POST', { host: 'ahnika', question })).status, 409)
+  assert.equal(f.observed.admin, 0)
+  assert.equal((await f.call('POST', { host: 'laviche', question })).status, 201)
+  f.session.staffPreviewPhase = 'before'
+  const before = await f.call('POST', { id: '5cafe000-0000-4000-8000-000000000010', host: 'ahnika', question })
+  assert.equal(before.status, 201)
+  assert.equal(before.body.item.answer, null)
+  f.session.staffPreviewPhase = 'after'
+  const after = await f.call('POST', { id: '5cafe000-0000-4000-8000-000000000011', host: 'ahnika', question })
+  assert.equal(after.status, 201)
+  assert.equal(after.body.item.answer, null)
+  assert.equal(f.observed.conversations.length, 0)
+  f.session.id = 'guest-b'
+  assert.equal((await f.call('GET')).body.mine.length, 0)
+  assert.equal((await f.call('GET')).body.pending.length, 0)
+  f.session.moderator = true
+  assert.equal((await f.call('GET')).body.pending.length, 3)
+  f.session.staffPreviewPhase = null
+  assert.equal((await f.call('GET')).status, 404)
+})
+
 test('routine question uses the verified rehearsal time and retries return one receipt', async () => {
   const f=fixture();const question='What time is kickoff?',host='ahnika'
   const result=await f.call('POST',{question,host});assert.equal(result.status,201)

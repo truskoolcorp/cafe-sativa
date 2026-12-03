@@ -5,6 +5,7 @@ import { canonicalConciergeHost } from '@/lib/content/concierge-canon'
 import { getHost } from '@/lib/concierge/personas'
 import { decideStageAutoReply } from '@/lib/events/stage-auto-reply'
 import { PRIVATE_STAGE_REHEARSAL_ROOM, privateStagePlaybackSlot, rehearsalInviteCoversCut, soloStageHostTest } from '@/lib/events/private-stage-rehearsal'
+import { stageStaffPreviewWindow } from '@/lib/events/stage-staff-preview-window'
 import { stageHostIsPerforming, STAGE_HOST_ON_STAGE } from '@/lib/events/stage-host-availability'
 import { safeStageConversationText } from '@/lib/events/stage-conversation-policy'
 import { answerStageQuestion } from '@/lib/events/stage-conversation'
@@ -41,14 +42,18 @@ async function roomAccess(roomId: unknown) {
     const { data: grant } = await db.from('stage_premiere_reply_moderators').select('user_id')
       .eq('user_id', user.id).eq('room_id', roomId).maybeSingle()
     return { attendeeId: user.id, roomId, moderator: Boolean(grant), startsAt: event!.starts_at,
-      threadFrom: new Date(AHNIKA_AUDIENCE_SCHEDULE.doors).toISOString(), solo: false, publicPremiere: true as const }
+      threadFrom: new Date(AHNIKA_AUDIENCE_SCHEDULE.doors).toISOString(), solo: false, staffPreviewPhase: null, publicPremiere: true as const }
   }
 
   const { data: invite } = await db.from('stage_rehearsal_invites').select('can_draft,expires_at')
     .eq('user_id', user.id).gt('expires_at', new Date().toISOString()).maybeSingle()
   const slot = privateStagePlaybackSlot(process.env)
   const now = Date.now()
-  if (!invite || !slot || now < slot.start || now >= slot.end || !rehearsalInviteCoversCut(invite.expires_at, slot.end, slot.inviteUntil)) {
+  const staffPreview = process.env.VERCEL_ENV === 'preview' && process.env.STAGE_STAFF_REHEARSAL_ENABLED === 'true'
+  const staffWindow = staffPreview && invite ? stageStaffPreviewWindow(slot, invite.expires_at, now, process.env) : null
+  if (!invite || !slot || (staffPreview
+    ? !staffWindow || staffWindow.phase === 'waiting'
+    : now < slot.start || now >= slot.end || !rehearsalInviteCoversCut(invite.expires_at, slot.end, slot.inviteUntil))) {
     return { error: json({ error: 'Stage questions are closed for this rehearsal.' }, 404) }
   }
   const solo = soloStageHostTest(slot, user.id, process.env)
@@ -56,7 +61,8 @@ async function roomAccess(roomId: unknown) {
     return { error: json({ error: 'Stage questions are closed.' }, 404) }
   }
   return { attendeeId: user.id, roomId, moderator: !solo && invite.can_draft === true,
-    startsAt: slot.startsAt, threadFrom: slot.startsAt, solo, publicPremiere: false as const }
+    startsAt: slot.startsAt, threadFrom: staffWindow ? new Date(staffWindow.opens).toISOString() : slot.startsAt,
+    solo, staffPreviewPhase: staffWindow?.phase ?? null, publicPremiere: false as const }
 }
 
 export async function GET(request: Request) {
@@ -88,7 +94,9 @@ export async function POST(request: Request) {
     if (access.error) return access.error
     const host = getHost(body.host)
     if (!host) return unavailable()
-    if (stageHostIsPerforming(host.id)) return json({ error: STAGE_HOST_ON_STAGE }, 409)
+    if ((host.id === 'ahnika' && access.staffPreviewPhase === 'performance') || stageHostIsPerforming(host.id)) {
+      return json({ error: STAGE_HOST_ON_STAGE }, 409)
+    }
     const admin = createAdminClient()
     const laviche = host.id === 'laviche'
     // The preview moderation exercise keeps its exact-fact policy. The bounded
@@ -99,7 +107,9 @@ export async function POST(request: Request) {
         (!laviche || process.env.STAGE_LAVICHE_MODERATOR_ENABLED === 'true'), paused: false })
     const canonical = decision.action === 'eligible'
       ? await canonicalConciergeHost(host.id, AbortSignal.timeout(2500)).catch(() => null) : null
-    const answer = !laviche && decision.action === 'eligible' && canonical ? decision.text : null
+    // Hold automated performer answers in this lane until the database enforces
+    // the rehearsal's performance boundary at the exact time of the write.
+    const answer = !access.staffPreviewPhase && !laviche && decision.action === 'eligible' && canonical ? decision.text : null
     const { data, error } = await admin.from(inbox).upsert({
       id: body.id, room_id: access.roomId, attendee_id: access.attendeeId, host: host.id, question,
       answer, answer_source: answer ? 'verified_host' : null,

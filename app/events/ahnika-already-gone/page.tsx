@@ -40,7 +40,7 @@ export const metadata = {
 
 export default async function AhnikaPremierePage() {
   const supabase = createClient()
-  const { data: event } = await supabase.from('my_events_v')
+  const { data: event } = await supabase.from('events')
     .select('slug, starts_at, ticket_price_cents, status, presenter_name')
     .eq('slug', slug).maybeSingle()
   if (!event || !isCanonicalAhnikaPremiere(event)) notFound()

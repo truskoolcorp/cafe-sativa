@@ -1,4 +1,5 @@
-import { ZariaPortrait } from "./ZariaPortrait"
+import { RoomHero } from "@/components/events/RoomHero"
+import { SiteFeatures } from "@/components/events/SiteFeatures"
 import { approvedVenueCovers } from '@/lib/content/venue-covers'
 import type { Metadata } from 'next'
 import Link from 'next/link'
@@ -87,21 +88,10 @@ export default async function GalleryPage({ searchParams }: { searchParams: { ki
   const visibleProducts = kind ? collection.filter(p => p.kind === kind) : collection
   return (
     <div className="pb-16 bg-background min-h-screen">
-      <section aria-labelledby="gallery-title" className="relative isolate overflow-hidden bg-[#171310] text-[#f9efe1]">
-        <div className="relative min-h-[520px] md:min-h-[660px] flex items-end">
-          {covers.gallery && <Image src={covers.gallery} alt="" fill priority sizes="100vw" className="object-cover object-center" />}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#171310] via-[#171310]/55 to-black/20"/>
-          <div className="relative w-full max-w-7xl mx-auto px-6 lg:px-12 py-16 md:py-24">
-            <p className="text-xs uppercase tracking-[0.32em] text-[#e6bc8f]">Café Sativa · The Gallery</p>
-            <h1 id="gallery-title" className="font-heading text-5xl sm:text-6xl lg:text-8xl leading-[1.05] mt-5 max-w-3xl">Art worth<br/><em className="text-[#e6bc8f] font-normal">staying for.</em></h1>
-            <p className="mt-6 max-w-md text-lg leading-relaxed text-[#f9efe1]/90">A warm, intimate space for art, artists and the stories behind their work.</p>
-            <div className="mt-8 flex flex-wrap gap-4 items-center">
-              <a href="#inside-gallery" className="inline-flex bg-[#e6bc8f] text-[#171310] rounded-sm px-7 py-4 font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4">Step inside <span aria-hidden="true" className="ml-3">↓</span></a>
-              <a href="#artwork" className="underline underline-offset-4 py-3">Explore the collection</a>
-            </div>
-          </div>
-        </div>
-      </section>
+      <RoomHero room="gallery" tagline="Art worth staying for." description="Step into Zaria Solenne’s Gallery to discover original artwork and the stories behind it.">
+        <a href="#artwork" className="text-sm font-semibold text-primary underline underline-offset-4">Explore the collection</a>
+        <a href="#inside-gallery" className="text-sm font-semibold text-primary underline underline-offset-4">Look inside</a>
+      </RoomHero>
       <section id="inside-gallery" aria-labelledby="gallery-tour-heading" className="scroll-mt-24 max-w-7xl mx-auto px-6 lg:px-12 py-14 md:py-20">
         <div className="grid lg:grid-cols-[1.4fr_1fr] gap-8 lg:gap-14 items-center">
           <div className="overflow-hidden rounded-sm bg-card border border-border">
@@ -116,11 +106,10 @@ export default async function GalleryPage({ searchParams }: { searchParams: { ki
         </div>
       </section>
       <section aria-labelledby="curator-heading" className="bg-card border-y border-border">
-        <div className="max-w-7xl mx-auto px-6 lg:px-12 py-12 grid md:grid-cols-[1fr_2fr] gap-8 items-center">
-          <ZariaPortrait />
+        <div className="max-w-7xl mx-auto px-6 lg:px-12 py-12">
           <div>
             <p className="text-xs uppercase tracking-[0.24em] text-primary">02 / Curator’s perspective</p>
-            <h2 id="curator-heading" className="font-heading text-4xl mt-3">Meet Zaria Solenne.</h2>
+            <h2 id="curator-heading" className="scroll-mt-24 font-heading text-4xl mt-3">Meet Zaria Solenne.</h2>
             <p className="text-muted-foreground mt-4 max-w-xl leading-relaxed">Discover the creative practice behind the work, explore different media, and learn how collecting supports artists. Only approved pieces and confirmed exhibition details appear here.</p>
           </div>
         </div>
@@ -152,6 +141,7 @@ export default async function GalleryPage({ searchParams }: { searchParams: { ki
           <article className="border-t border-primary/40 pt-5"><h3 className="font-heading text-2xl">A space for artists</h3><p className="mt-3 text-muted-foreground">Discover original work across physical and digital media. Artists can manage submissions through the existing artist dashboard.</p><Link href="/artist-dashboard" className="inline-block mt-4 text-primary underline">Artist dashboard</Link></article>
         </div>
       </section>
+      <div className="mx-auto max-w-7xl px-6 lg:px-12"><SiteFeatures category="gallery" /></div>
     </div>
   )
 }

@@ -8,6 +8,7 @@ import { Menu, X } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { PUBLIC_ROOMS } from '@/lib/content/public-rooms'
 
 /**
  * Primary site navigation.
@@ -29,12 +30,8 @@ import { cn } from '@/lib/utils'
 
 const NAV_LINKS = [
   { href: '/events', label: 'Events' },
-  { href: '/stage', label: 'The Stage' },
-  { href: '/kitchen', label: 'The Kitchen' },
-  { href: '/bar', label: 'The Bar' },
-  { href: '/cigar-lounge', label: 'Cigar Lounge' },
-  { href: '/gallery', label: 'The Gallery' },
-  { href: '/ask', label: 'Ask' },
+  ...Object.values(PUBLIC_ROOMS).map((room) => ({ href: room.href, label: room.title })),
+  { href: '/ask', label: 'Ask a Host' },
 ]
 
 export function Navbar() {
@@ -122,7 +119,7 @@ export function Navbar() {
           </Link>
 
           {/* Desktop nav */}
-          <nav className="hidden lg:flex items-center gap-1">
+          <nav className="hidden xl:flex items-center gap-1">
             {NAV_LINKS.map((link) => {
               const active = pathname === link.href || pathname.startsWith(link.href + '/')
               return (
@@ -130,7 +127,7 @@ export function Navbar() {
                   key={link.href}
                   href={link.href}
                   className={cn(
-                    'px-3 py-2 rounded-md text-sm font-body transition-colors',
+                    'whitespace-nowrap px-2.5 py-2 rounded-md text-sm font-body transition-colors',
                     active
                       ? 'text-primary'
                       : 'text-muted-foreground hover:text-foreground'
@@ -143,11 +140,11 @@ export function Navbar() {
           </nav>
 
           {/* Right side — membership + auth */}
-          <div className="hidden lg:flex items-center gap-2">
+          <div className="hidden xl:flex items-center gap-2">
             <Link
               href="/membership"
               className={cn(
-                'px-3 py-2 rounded-md text-sm font-body transition-colors',
+                'whitespace-nowrap px-2.5 py-2 rounded-md text-sm font-body transition-colors',
                 pathname === '/membership'
                   ? 'text-primary'
                   : 'text-muted-foreground hover:text-foreground'
@@ -187,7 +184,7 @@ export function Navbar() {
 
           {/* Mobile hamburger */}
           <button
-            className="lg:hidden inline-flex items-center justify-center w-10 h-10 rounded-md text-foreground hover:bg-accent"
+            className="xl:hidden inline-flex items-center justify-center w-10 h-10 rounded-md text-foreground hover:bg-accent"
             onClick={() => setMobileOpen(!mobileOpen)}
             aria-label="Open navigation menu"
             aria-expanded={mobileOpen}
@@ -199,7 +196,7 @@ export function Navbar() {
 
       {/* Mobile menu */}
       {mobileOpen && (
-        <div className="lg:hidden border-t border-border bg-background/95 backdrop-blur-md">
+        <div className="max-h-[calc(100dvh-4rem)] overflow-y-auto xl:hidden border-t border-border bg-background/95 backdrop-blur-md">
           <nav className="px-4 py-6 space-y-1 max-w-7xl mx-auto">
             {NAV_LINKS.map((link) => (
               <Link

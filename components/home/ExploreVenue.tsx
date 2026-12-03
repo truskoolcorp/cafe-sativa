@@ -2,74 +2,16 @@ import Link from 'next/link'
 import Image from 'next/image'
 import { ArrowUpRight } from 'lucide-react'
 
-/**
- * "Explore The Venue" — the sitemap in visual form.
- *
- * Each card represents a room in the venue that exists as its own
- * page. The eyebrow label is an orienting detail (what you do here,
- * not what it is). The image is a mood shot, not a literal
- * photograph of the space — the point is to communicate
- * atmosphere.
- *
- * Why six, not three: the Base44 prototype uses a 3×2 grid and that
- * visual rhythm works. Each card has roughly the same weight.
- * Making any one of them bigger would imply it's the main room and
- * the rest are side features, which they aren't.
- */
+import { PUBLIC_ROOMS, type PublicRoom } from '@/lib/content/public-rooms'
 
-type Room = {
-  href: string
-  title: string
-  eyebrow: string
-  description: string
-  image: string
-}
-
-const ROOMS: Room[] = [
-  {
-    href: '/stage',
-    title: 'The Stage',
-    eyebrow: 'Live performance',
-    description: 'Interviews, acoustic sets, comedy, spoken word.',
-    image: '/rooms/stage.webp',
-  },
-  {
-    href: '/kitchen',
-    title: 'The Kitchen',
-    eyebrow: 'Cooking classes',
-    description: 'Hands-on workshops with visiting chefs.',
-    image: '/rooms/kitchen.webp',
-  },
-  {
-    href: '/cigar-lounge',
-    title: 'Cigar Lounge',
-    eyebrow: 'Tastings & talks',
-    description: 'Guided flights, blind comparisons, master blender Q&As.',
-    image: '/rooms/cigar_lounge.webp',
-  },
-  {
-    href: '/gallery',
-    title: 'The Gallery',
-    eyebrow: 'Art & exhibition',
-    description: 'Rotating exhibits and artist conversations.',
-    image: '/rooms/gallery.webp',
-  },
-  {
-    href: '/events?category=bar',
-    title: 'The Bar',
-    eyebrow: 'Mixology',
-    description: 'Classes and tastings with working bartenders.',
-    image: '/rooms/bar.webp',
-  },
-  {
-    href: '/ask',
-    title: 'Ask a Host',
-    eyebrow: 'Always open',
-    description:
-      'Talk to Laviche, Ginger, or Ahnika — our AI hosts — any time of day.',
-    image: '/rooms/community.webp',
-  },
-]
+const ROOM_CARDS = [
+  { room: 'stage', eyebrow: 'Live performance', description: 'Interviews, acoustic sets, comedy and spoken word.' },
+  { room: 'kitchen', eyebrow: 'Cooking and recipes', description: 'Find recipes, cook-alongs and guest-chef events.' },
+  { room: 'cigar_lounge', eyebrow: 'Tastings and talks', description: 'Cigar craft and conversations with Don Aurelio.' },
+  { room: 'gallery', eyebrow: 'Art and exhibitions', description: 'Discover original artwork and the stories behind it.' },
+  { room: 'bar', eyebrow: 'Mixology', description: 'Learn to mix a balanced drink and find upcoming classes.' },
+  { room: 'community', eyebrow: 'Conversation', description: 'Pull up a chair with Keith Ingram.' },
+] satisfies Array<{ room: PublicRoom; eyebrow: string; description: string }>
 
 export async function ExploreVenue() {
   return (
@@ -84,26 +26,27 @@ export async function ExploreVenue() {
             Six rooms, one evening.
           </h2>
           <p className="text-base md:text-lg text-muted-foreground font-body mt-4 leading-relaxed">
-            Wander between the stage, the kitchen, and the lounge the way you would
-            at a real venue. Every room runs its own schedule.
+            Meet the hosts, pick a room, and see what’s on.
           </p>
         </div>
 
         {/* Room grid — 1 col mobile, 2 col tablet, 3 col desktop */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-          {ROOMS.map((room) => (
+          {ROOM_CARDS.map(({ room: key, ...card }) => {
+            const room = PUBLIC_ROOMS[key]
+            return (
             <Link
               key={room.href}
               href={room.href}
-              className="group relative aspect-[4/5] overflow-hidden rounded-xl bg-card border border-border hover:border-primary/40 transition-all duration-300"
+              className="group relative aspect-[4/3] overflow-hidden rounded-xl bg-card border border-border hover:border-primary/40 transition-all duration-300"
             >
-              {<Image
+              <Image
                 src={room.image}
                 alt=""
                 fill
                 sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
-                className="object-cover transition-transform duration-700 group-hover:scale-105"
-              />}
+                className="object-cover object-center motion-safe:transition-transform motion-safe:duration-700 motion-safe:group-hover:scale-105"
+              />
               <div className="absolute inset-0 bg-gradient-to-t from-background via-background/50 to-background/20" />
 
               {/* Arrow indicator */}
@@ -113,17 +56,18 @@ export async function ExploreVenue() {
 
               <div className="absolute bottom-0 inset-x-0 p-6 space-y-1">
                 <p className="text-xs tracking-widest uppercase text-primary font-body font-semibold">
-                  {room.eyebrow}
+                  {card.eyebrow}
                 </p>
                 <h3 className="font-heading text-2xl font-bold text-foreground">
                   {room.title}
                 </h3>
                 <p className="text-sm text-muted-foreground font-body">
-                  {room.description}
+                  {card.description}
                 </p>
               </div>
             </Link>
-          ))}
+            )
+          })}
         </div>
       </div>
     </section>

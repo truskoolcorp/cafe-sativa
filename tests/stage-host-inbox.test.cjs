@@ -59,7 +59,7 @@ function fixture() {
   const context = vm.createContext({ URL, Date, AbortSignal, process: { env }, NextResponse: { json:(body,opts)=>({body,status:opts.status}) },
     PRIVATE_STAGE_REHEARSAL_ROOM: room, AHNIKA_PREMIERE_SLUG: 'ahnika-already-gone',
     AHNIKA_AUDIENCE_SCHEDULE: { doors }, ahnikaAudiencePhase:()=>session.premierePhase,
-    privateStagePlaybackSlot:()=>({ onDemand:true, startsAt:'2026-11-22T20:03:00Z', start:0, end:session.ended ? 0 : Number.MAX_SAFE_INTEGER }), rehearsalInviteCoversCut:()=>true,
+    privateStagePlaybackSlot:()=>({ onDemand:true, startsAt:'2026-11-22T20:03:00Z', start:0, end:session.ended ? 0 : 8e15 }), rehearsalInviteCoversCut:()=>true,
     stageStaffPreviewWindow:()=>session.staffPreviewPhase ? { phase:session.staffPreviewPhase, opens:0 } : null,
     soloStageHostTest:(slot, id, e)=>e.VERCEL_ENV==='production' && slot.onDemand && slot.startsAt===e.STAGE_PRIVATE_SOLO_HOST_STARTS_AT && id===e.STAGE_PRIVATE_SOLO_HOST_USER_ID,
     getHost:id=>({id,system_prompt:`Persona for ${id}`}), decideStageAutoReply, safeStageConversationText,
@@ -68,6 +68,15 @@ function fixture() {
     canonicalConciergeHost:async()=>{observed.canon++;return canonical ? {id:'verified'} : null},
     createClient:()=>({auth:{getUser:async()=>({data:{user:session.id?{id:session.id}:null}})},from:table=>builders(table,true)}),
     createAdminClient:()=>{observed.admin++;return {from:table=>builders(table),rpc:async(name,args)=>{
+      if (name==='save_stage_staff_preview_answer') {
+        assert.equal(args.p_attendee,session.id)
+        assert.equal(args.p_starts_at,'2026-11-22T20:03:00Z')
+        const question=rows.find(row=>row.id===args.p_question && row.attendee_id===session.id)
+        if (!session.allowStaffPreviewWrite || !question || question.answer) return {data:false}
+        question.answer=args.p_answer
+        question.answer_source='verified_host'
+        return {data:true}
+      }
       if (name==='claim_stage_premiere_conversation') {
         observed.reservations++
         assert.equal(args.p_room_id,premiereRoom)
@@ -113,15 +122,16 @@ test('protected staff preview gates performer turns but keeps Laviche and the sc
   assert.equal(before.status, 201)
   assert.equal(before.body.item.answer, null)
   f.session.staffPreviewPhase = 'after'
+  f.session.allowStaffPreviewWrite = true
   const after = await f.call('POST', { id: '5cafe000-0000-4000-8000-000000000011', host: 'ahnika', question })
   assert.equal(after.status, 201)
-  assert.equal(after.body.item.answer, null)
+  assert.equal(after.body.item.answer_source, 'verified_host')
   assert.equal(f.observed.conversations.length, 0)
   f.session.id = 'guest-b'
   assert.equal((await f.call('GET')).body.mine.length, 0)
   assert.equal((await f.call('GET')).body.pending.length, 0)
   f.session.moderator = true
-  assert.equal((await f.call('GET')).body.pending.length, 3)
+  assert.equal((await f.call('GET')).body.pending.length, 2)
   f.session.staffPreviewPhase = null
   assert.equal((await f.call('GET')).status, 404)
 })

@@ -42,7 +42,8 @@ async function roomAccess(roomId: unknown) {
     const { data: grant } = await db.from('stage_premiere_reply_moderators').select('user_id')
       .eq('user_id', user.id).eq('room_id', roomId).maybeSingle()
     return { attendeeId: user.id, roomId, moderator: Boolean(grant), startsAt: event!.starts_at,
-      threadFrom: new Date(AHNIKA_AUDIENCE_SCHEDULE.doors).toISOString(), solo: false, staffPreviewPhase: null, publicPremiere: true as const }
+      threadFrom: new Date(AHNIKA_AUDIENCE_SCHEDULE.doors).toISOString(), solo: false,
+      staffPreviewPhase: null, staffPreviewEndsAt: null, publicPremiere: true as const }
   }
 
   const { data: invite } = await db.from('stage_rehearsal_invites').select('can_draft,expires_at')
@@ -62,7 +63,8 @@ async function roomAccess(roomId: unknown) {
   }
   return { attendeeId: user.id, roomId, moderator: !solo && invite.can_draft === true,
     startsAt: slot.startsAt, threadFrom: staffWindow ? new Date(staffWindow.opens).toISOString() : slot.startsAt,
-    solo, staffPreviewPhase: staffWindow?.phase ?? null, publicPremiere: false as const }
+    solo, staffPreviewPhase: staffWindow?.phase ?? null,
+    staffPreviewEndsAt: staffWindow ? new Date(slot.end).toISOString() : null, publicPremiere: false as const }
 }
 
 export async function GET(request: Request) {
@@ -107,8 +109,8 @@ export async function POST(request: Request) {
         (!laviche || process.env.STAGE_LAVICHE_MODERATOR_ENABLED === 'true'), paused: false })
     const canonical = decision.action === 'eligible'
       ? await canonicalConciergeHost(host.id, AbortSignal.timeout(2500)).catch(() => null) : null
-    // Hold automated performer answers in this lane until the database enforces
-    // the rehearsal's performance boundary at the exact time of the write.
+    // The protected preview saves an eligible performer answer only via the
+    // database-timed path below; never attach it to the initial insert.
     const answer = !access.staffPreviewPhase && !laviche && decision.action === 'eligible' && canonical ? decision.text : null
     const { data, error } = await admin.from(inbox).upsert({
       id: body.id, room_id: access.roomId, attendee_id: access.attendeeId, host: host.id, question,
@@ -119,6 +121,15 @@ export async function POST(request: Request) {
     }
     if (error) return unavailable()
     if (data) {
+      if (access.staffPreviewEndsAt && !laviche && decision.action === 'eligible' && canonical) {
+        const resolution = await admin.rpc('save_stage_staff_preview_answer', {
+          p_question: data.id, p_attendee: access.attendeeId, p_answer: decision.text,
+          p_starts_at: access.startsAt, p_ends_at: access.staffPreviewEndsAt,
+        }).then(value => value, () => null)
+        if (!resolution?.error && resolution?.data === true) {
+          return json({ item: { ...data, answer: decision.text, answer_source: 'verified_host' } }, 201)
+        }
+      }
       if ((access.solo || access.publicPremiere) && safeStageConversationText(question)) {
         if (access.publicPremiere) {
           const claim = await admin.rpc('claim_stage_premiere_conversation', {

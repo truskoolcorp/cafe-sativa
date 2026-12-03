@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation'
 import { isContentAdmin } from '@/lib/content/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { cookbookEdition, cookbookMerchant, cookbookTotals, reportingWindow, rowLimit } from '@/lib/content/revenue-dashboard'
+import { loadCafeAudience } from '@/lib/content/revenue-audience-server'
 import styles from './revenue.module.css'
 
 export const dynamic = 'force-dynamic'
@@ -19,6 +20,7 @@ export default async function RevenueDashboard({searchParams}: {searchParams: {d
   const days = reportingWindow(searchParams.days)
   const now = new Date(), cut = new Date(now.getTime()-days*86400000).toISOString()
   const future = new Date(now.getTime()+30*86400000).toISOString()
+  const audienceResult=loadCafeAudience(now,days)
   let retail: ReturnType<typeof cookbookTotals> = null
   let stripeAttached: number|null = null, published: number|null = null, dated: number|null = null
   try {
@@ -39,6 +41,11 @@ export default async function RevenueDashboard({searchParams}: {searchParams: {d
     published=items?.count??null
     dated=events?.count??null
   } catch { /* Leave unverified sources explicitly unavailable. */ }
+  const audience=await audienceResult
+  const audienceRows=[...audience.instagram.rows,...audience.youtube.rows]
+  const sourceNotice=(state:string)=>state==='no_rows'?'No rows reported for this window':state==='available'?'Provider data received':'Could not verify the provider data'
+  const spendNotice=(state:string)=>state==='rows_returned'?'Spend rows found; currency and attribution are not verified':sourceNotice(state)
+  const decimal=(n:number|null)=>n===null?'Unavailable':new Intl.NumberFormat('en-US',{maximumFractionDigits:2}).format(n)
   return <main className={styles.main}>
     <nav aria-label="Admin navigation"><Link href="/admin">← Admin</Link><Link href="/admin/programming">Programming calendar</Link></nav>
     <p className={styles.overline}>Café Sativa · Admin only</p>
@@ -61,11 +68,18 @@ export default async function RevenueDashboard({searchParams}: {searchParams: {d
       <thead><tr><th scope="col">Checkout source</th><th scope="col">Still paid</th><th scope="col">Fully refunded</th><th scope="col">Catalog value retained</th></tr></thead>
       <tbody>{retail.bySource.map(s=><tr key={s.source}><th scope="row">{labels[s.source]}</th><td>{s.paid}</td><td>{s.refunded}</td><td>{usd(s.retainedCents)}</td></tr>)}</tbody>
     </table></div>}
+    <h2>Video engagement</h2>
+    <p>Café Sativa brand only, {audience.span.start} to {audience.span.end} (completed Dallas days). Up to eight items per platform. Instagram is organic Reels only; YouTube is the video's provider-reported traffic. Views are not unique viewers, and average watch times are not summed.</p>
+    <p><strong>Instagram:</strong> {sourceNotice(audience.instagram.status)}. <strong>YouTube:</strong> {sourceNotice(audience.youtube.status)}.</p>
+    {!!audienceRows.length && <div className={styles.table}><table>
+      <thead><tr><th scope="col">Video</th><th scope="col">Reported views</th><th scope="col">Watch minutes</th><th scope="col">Average watch (sec)</th></tr></thead>
+      <tbody>{audienceRows.map(item=><tr key={item.kind+item.id}><th scope="row">{item.url?<a href={item.url}>{item.kind} ↗</a>:item.kind}</th><td>{decimal(item.views)}</td><td>{decimal(item.watchMinutes)}</td><td>{decimal(item.averageSeconds)}</td></tr>)}</tbody>
+    </table></div>}
     <h2>Attribution &amp; next decisions</h2>
     <div className={styles.grid}>
       <section><h3>Audience retention</h3><strong>No verified series data</strong><p>Match watch minutes and average watch duration to the exact platform item, then compare like-for-like episodes at seven days. Downloads are not unique listeners.</p><a href="https://studio.youtube.com/channel/UCmtX5NDPrW0YVDGfhJtXwLQ/analytics">Café Sativa YouTube analytics ↗</a></section>
       <section><h3>Repeat revenue</h3><strong>Not reconciled</strong><p>Match subscription invoices, renewals and refunds to actual payments before calculating collected revenue or member retention.</p><a href="https://dashboard.stripe.com/acct_1GZMxgIDc7LlvDW9/payments">Stripe payments ↗</a></section>
-      <section><h3>ROAS and ROI</h3><strong>Not measurable</strong><p>ROAS needs attributable conversion revenue and matched ad spend. ROI also needs verified production and other direct costs. Do not interpret missing data or free publishing as a return.</p><a href="https://app.metricool.com/planner/calendar?blogId=7605217">Café Sativa in Metricool ↗</a></section>
+      <section><h3>ROAS and ROI</h3><strong>Not measurable</strong><p>ROAS needs attributable conversion revenue and matched ad spend. ROI also needs verified production and other direct costs. Do not interpret missing data or free publishing as a return.</p><p><strong>Meta Ads:</strong> {spendNotice(audience.meta)}. <strong>Google Ads:</strong> {spendNotice(audience.google)}.</p><a href="https://app.metricool.com/planner/calendar?blogId=7605217">Café Sativa in Metricool ↗</a></section>
       <section><h3>Next controlled test</h3><strong>Measure one release</strong><p>Give the next confirmed Kitchen &amp; Bar feature a unique campaign link through checkout, record the published item, and compare seven-day listening or watch time, purchases, and matched cost. Improve the next hook or offer based on that evidence before increasing spend.</p></section>
     </div>
   </main>

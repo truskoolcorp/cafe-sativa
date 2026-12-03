@@ -21,7 +21,7 @@ export default async function StagePage() {
       tagline="Where the house lights dim."
       description="Take a seat for interviews, music, comedy and spoken word. Find confirmed shows and how to join below."
       events={events}
-      intro={<RoomHost id="ahnika" name="Ahnika Merlot" buttonLabel="Talk to Ahnika" description="Talk with Ahnika about music and what’s coming up on The Stage." scheduleLabel="See Stage events" />}
+      intro={<RoomHost name="Ahnika Merlot" description="Talk with Ahnika about music and what’s coming up on The Stage." scheduleLabel="See Stage events" />}
       afterContent={<div className="mx-auto max-w-7xl px-4 pb-16 sm:px-6 lg:px-8"><PastStageShows /></div>}
     />
   )

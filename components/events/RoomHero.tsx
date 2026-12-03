@@ -2,7 +2,7 @@ import Image from 'next/image'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
 import { ArrowRight } from 'lucide-react'
-import { PUBLIC_ROOMS, roomEventsHref, type PublicRoom } from '@/lib/content/public-rooms'
+import { PUBLIC_ROOMS, roomEventsHref, roomHostAccess, type PublicRoom } from '@/lib/content/public-rooms'
 
 /** One photograph and one typographic hierarchy; never place copy over a face. */
 export function RoomHero({ room, tagline, description, children }: {
@@ -12,6 +12,7 @@ export function RoomHero({ room, tagline, description, children }: {
   children?: ReactNode
 }) {
   const identity = PUBLIC_ROOMS[room]
+  const hostAccess = roomHostAccess(room)
   return (
     <section aria-labelledby="room-title" data-room-hero={room} className="border-b border-border bg-card/30 pt-24 pb-9 sm:pt-28 sm:pb-12 lg:pt-32 lg:pb-16">
       <div className="mx-auto grid max-w-7xl items-center gap-8 px-4 sm:px-6 lg:grid-cols-[minmax(0,4fr)_minmax(0,6fr)] lg:gap-10 lg:px-8">
@@ -30,6 +31,9 @@ export function RoomHero({ room, tagline, description, children }: {
           </figcaption>
         </figure>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 lg:col-span-2">
+          <Link href={hostAccess.href} className="inline-flex items-center gap-2 rounded-md border border-primary/40 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary/10">
+            {hostAccess.label} <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </Link>
           {children}
           <Link href={roomEventsHref(room)} className="inline-flex items-center gap-2 text-sm font-semibold text-primary underline-offset-4 hover:underline">
             {identity.title} calendar <ArrowRight className="h-4 w-4" aria-hidden="true" />

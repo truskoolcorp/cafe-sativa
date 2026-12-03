@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { createChatStorage } from '@/lib/concierge/browser-session'
 import LiveVoiceConversation from '@/components/LiveVoiceConversation'
+import { publicRoomHostDirectory, roomDirectoryHost } from '@/lib/content/public-rooms'
 
 /**
  * /ask — visitor-facing chat with the Café Sativa AI hosts.
@@ -159,10 +160,12 @@ function getSpeechRecognition(): (new () => SpeechRecognitionLike) | null {
 
 function AskInner() {
   const searchParams = useSearchParams()
-  const hostParam = searchParams.get('host') as HostId | null
-  const initialHost: HostId = HOSTS.some((h) => h.id === hostParam)
-    ? (hostParam as HostId)
-    : 'laviche'
+  const hostParam = searchParams.get('host')
+  const requestedChat = HOSTS.find(host => host.id === hostParam)
+  const requestedRoomHost = roomDirectoryHost(hostParam)
+  const [pickedHostForParam, setPickedHostForParam] = useState<string | null>(null)
+  const needsHostChoice = hostParam !== null && !requestedChat && pickedHostForParam !== hostParam
+  const initialHost: HostId = requestedChat?.id ?? 'laviche'
 
   const [activeHost, setActiveHost] = useState<HostId>(initialHost)
   const [messages, setMessages] = useState<Message[]>([])
@@ -270,7 +273,7 @@ function AskInner() {
 
   async function sendMessage(text?: string) {
     const trimmed = (text ?? input).trim()
-    if (!trimmed || sendingRef.current || liveActive || isSignedIn === null) return
+    if (needsHostChoice || !trimmed || sendingRef.current || liveActive || isSignedIn === null) return
     sendingRef.current = true
     const turn = voiceTurnRef.current
     const requester = requesterRef.current
@@ -462,7 +465,7 @@ function AskInner() {
 
   function startListening() {
     const Ctor = getSpeechRecognition()
-    if (!Ctor || recognitionRef.current || sendingRef.current || audioRef.current) return
+    if (needsHostChoice || !Ctor || recognitionRef.current || sendingRef.current || audioRef.current) return
     const rec = new Ctor()
     rec.lang = 'en-US'
     rec.continuous = false
@@ -574,21 +577,28 @@ function AskInner() {
             Talk to one of the hosts.
           </h1>
           <p className="text-base md:text-lg text-muted-foreground font-body mt-4 max-w-2xl leading-relaxed">
-            Ask about events, membership, travel, merch. Our three hosts each
-            cover a different part of the house — pick whoever fits your
-            question.
+            Choose a host to chat with, or <a href="#room-host-directory" className="font-semibold text-primary underline">meet the room hosts</a>.
           </p>
         </div>
 
-        {/* Host selector — three cards, icon + name + role + tagline */}
+        {needsHostChoice && (
+          <p role="status" className="mb-6 rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">
+            {requestedRoomHost ? (
+              <>{requestedRoomHost.name} isn’t available to chat here right now. <Link href={requestedRoomHost.roomHref} className="font-semibold text-primary underline">{requestedRoomHost.label}</Link>, or choose a host below.</>
+            ) : 'That host isn’t available to chat here. Choose a host below.'}
+          </p>
+        )}
+        <h2 className="mb-3 font-heading text-xl font-bold">Available to chat</h2>
         <div className="mb-6 grid grid-cols-1 sm:grid-cols-3 gap-3">
           {HOSTS.map((h) => {
-            const active = h.id === activeHost
+            const active = !needsHostChoice && h.id === activeHost
             const HostIcon = h.icon
             return (
               <button
                 key={h.id}
-                onClick={() => setActiveHost(h.id)}
+                type="button"
+                aria-pressed={active}
+                onClick={() => { setPickedHostForParam(hostParam); setActiveHost(h.id) }}
                 className={cn(
                   'group relative rounded-xl border p-4 text-left transition-all',
                   active
@@ -652,8 +662,8 @@ function AskInner() {
           })}
         </div>
 
-        {/* Chat surface */}
-        <div className="flex flex-col rounded-xl border border-border bg-card min-h-[520px]">
+        {/* Do not open a different host on an unavailable deep link. */}
+        {!needsHostChoice && <div className="flex flex-col rounded-xl border border-border bg-card min-h-[520px]">
           {/* Messages */}
           <div className="flex-1 space-y-4 overflow-y-auto p-6 lg:p-8">
             {messages.length === 0 && !sending && (
@@ -860,7 +870,7 @@ function AskInner() {
               <p className="text-xs text-muted-foreground font-body">
                 {isSignedIn
                   ? `Signed in as ${userEmail}. ${activeHostMeta.displayName} remembers returning guests.`
-                  : 'Anonymous chat. Sign in for a larger message allowance and personalized continuity.'}
+                  : 'You’re chatting as a guest. Sign in so we can remember you next time.'}
               </p>
               {voiceSupported && (
                 <button
@@ -885,7 +895,22 @@ function AskInner() {
               )}
             </div>
           </div>
-        </div>
+        </div>}
+        <section aria-labelledby="room-host-directory" className="mt-10">
+          <h2 id="room-host-directory" className="mb-2 font-heading text-2xl font-bold">Meet the room hosts</h2>
+          <p className="mb-4 text-sm text-muted-foreground">Visit their rooms to see what they’re hosting. Chat isn’t available for these hosts here right now.</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {publicRoomHostDirectory().map(host => (
+              <Link key={host.hostId} href={host.roomHref} className="group flex items-center gap-3 rounded-xl border border-border bg-card/50 p-4 hover:border-primary/60">
+                <Image src={host.image} alt="" width={64} height={48} className="h-12 w-16 shrink-0 rounded-md object-cover object-top" />
+                <div>
+                  <h3 className="font-heading font-bold text-foreground">{host.host}</h3>
+                  <p className="text-sm text-primary group-hover:underline">{host.label} · {host.title}</p>
+                </div>
+              </Link>
+            ))}
+          </div>
+        </section>
       </div>
     </div>
   )

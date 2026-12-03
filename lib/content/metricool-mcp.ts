@@ -40,7 +40,7 @@ export async function metricoolSession(token:string,signal?:AbortSignal,fetcher:
   let nextId=3
   return {
     tools,
-    async call(name:'getBrandSettings'|'getScheduledPosts'|'createScheduledPost',args:object) {
+    async call(name:'getBrandSettings'|'getScheduledPosts'|'createScheduledPost'|'getAnalyticsDataByMetrics',args:object) {
       const tool=tools.find((tool:{name:string})=>tool.name.replace(/_/g,'').toLowerCase()===name.toLowerCase())
       if(!tool)throw new Error('Required Metricool tool unavailable')
       const result=await rpc(nextId++,'tools/call',{name:tool.name,arguments:args})

@@ -56,31 +56,15 @@ export async function getUpcomingEvents(options?: {
     .select('*')
     .gte('starts_at', new Date().toISOString())
     .order('starts_at', { ascending: true })
-  // Keep this approved public premiere discoverable after its start, until it
-  // is explicitly ended/canceled. Do not infer a live status or an end time.
-  let premiereQuery = supabase.from('my_events_v').select('*')
-    .eq('id', HIT_EM_PREMIERE.eventId).eq('slug', HIT_EM_PREMIERE.slug)
-    .in('status', ['scheduled', 'live'])
-
-  if (options?.category) {
-    q = q.eq('category', options.category)
-    premiereQuery = premiereQuery.eq('category', options.category)
-  }
+  if (options?.category) q = q.eq('category', options.category)
   if (options?.limit) {
     // At most one unique premiere slug can be removed by the safety filter.
     q = q.limit(options.limit + 1)
   }
 
-  const [upcoming, premiere] = await Promise.all([
-    q,
-    options?.futureOnly ? Promise.resolve({ data: [], error: null }) : premiereQuery,
-  ])
+  const upcoming = await q
   if (upcoming.error) console.error('Upcoming event inventory is unavailable')
-  if (premiere.error) console.error('Public premiere discovery is unavailable')
-  const rows = [
-    ...(upcoming.error ? [] : upcoming.data ?? []),
-    ...(premiere.error ? [] : premiere.data ?? []),
-  ] as EventRow[]
+  const rows = (upcoming.error ? [] : upcoming.data ?? []) as EventRow[]
   const unique = new Map<string, EventRow>()
   for (const row of rows) {
     if (row.slug === HIT_EM_PREMIERE.slug) {

@@ -27,6 +27,12 @@ test('all rooms expose a truthful host action on their common hero', () => {
   assert.match(readFileSync('components/events/RoomHero.tsx', 'utf8'), /href=\{hostAccess.href\}/)
   assert.equal(roomHostAccess('bar').href, '/ask?host=laviche')
   assert.equal(roomHostAccess('stage').href, '/ask?host=ahnika')
-  assert.deepEqual(publicRoomHostDirectory().map(host => host.hostId), ['andromeda','aurelio','zaria','keith'])
-  for (const host of publicRoomHostDirectory()) assert.ok(!host.roomHref.includes('/ask'))
+})
+
+test('the room directory includes every room host and always links to their room', () => {
+  const directory = publicRoomHostDirectory()
+  assert.deepEqual(directory.map(host => host.hostId), ['ahnika','andromeda','laviche','aurelio','zaria','keith'])
+  assert.equal(directory.find(host => host.hostId === 'ahnika').roomHref, '/stage')
+  assert.equal(directory.find(host => host.hostId === 'laviche').roomHref, '/bar')
+  for (const host of directory) assert.ok(!host.roomHref.includes('/ask'))
 })

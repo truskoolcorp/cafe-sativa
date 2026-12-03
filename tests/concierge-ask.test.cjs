@@ -162,11 +162,14 @@ test('origin 403 preserves conversation; only a conversation-specific 403 clears
 })
 
 
-test('the room roster is visible without presenting its four hosts as available to chat', async () => {
+test('the complete room roster includes Ahnika while keeping room visits separate from chat', async () => {
   const h = client()
   await h.flush()
   assert.match(h.text(), /Meet the room hosts/)
-  for (const destination of ['/gallery#curator-heading', '/kitchen#room-host', '/cigar-lounge#room-host', '/at-the-table#room-schedule']) {
+  assert.match(h.text(), /Ahnika Merlot/)
+  assert.match(h.text(), /Meet Ahnika\s*·\s*The Stage/)
+  assert.doesNotMatch(h.text(), /Chat isn’t available for these hosts/)
+  for (const destination of ['/stage', '/bar', '/gallery#curator-heading', '/kitchen#room-host', '/cigar-lounge#room-host', '/at-the-table#room-schedule']) {
     assert.ok(h.links().includes(destination), destination)
   }
   assert.ok(h.textarea())

@@ -898,7 +898,7 @@ function AskInner() {
         </div>}
         <section aria-labelledby="room-host-directory" className="mt-10">
           <h2 id="room-host-directory" className="mb-2 font-heading text-2xl font-bold">Meet the room hosts</h2>
-          <p className="mb-4 text-sm text-muted-foreground">Visit their rooms to see what they’re hosting. Chat isn’t available for these hosts here right now.</p>
+          <p className="mb-4 text-sm text-muted-foreground">Visit each host’s room to see what they’re hosting. For chat, choose a host under “Available to chat” above.</p>
           <div className="grid gap-3 sm:grid-cols-2">
             {publicRoomHostDirectory().map(host => (
               <Link key={host.hostId} href={host.roomHref} className="group flex items-center gap-3 rounded-xl border border-border bg-card/50 p-4 hover:border-primary/60">

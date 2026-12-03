@@ -77,11 +77,12 @@ export function cafeMetricoolInfo(s:CafeSchedule) {
  return {text:text(s),providers:[{network:s.network}],publicationDate:{dateTime:providerLocalDate(s.scheduledAt,s.timezone),timezone:s.timezone},autoPublish:true,draft:false,
  ...(s.network==='facebook'?{facebookData:{type:'REEL',title:s.facebookTitle}}:{instagramData:{type:'REEL',autoPublish:true,showReelOnFeed:true,isAiGenerated:true,collaborators:s.collaborators.map(c=>({username:c.handle,deleted:false}))}})}
 }
-function verifyBrand(data:any,s:CafeSchedule) {
- const found=rows(data)?.filter((b:any)=>String(b.id)===s.brandId)
+function verifyBrand(data:unknown,s:CafeSchedule) {
+ const scalar=(v:unknown)=>typeof v==='string'?v:typeof v==='number'&&Number.isSafeInteger(v)?String(v):null
+ const found=rows(data)?.filter((b:any)=>scalar(b?.id)===s.brandId)
  assert(found?.length===1,'Missing or ambiguous Café brand')
  const b=found[0]
- assert(String(b.userId)===s.userId&&b.timezone===s.timezone&&String(b.networksData?.facebookData)===accounts.facebook&&b.networksData?.instagramData===accounts.instagram,'Café connection changed')
+ assert(scalar(b.userId)===s.userId&&b.timezone===s.timezone&&scalar(b.networksData?.facebookData)===accounts.facebook&&b.networksData?.instagramData===accounts.instagram,'Café connection changed')
 }
 function sameSlot(post:any,s:CafeSchedule) {
  return post.publicationDate?.dateTime===providerLocalDate(s.scheduledAt,s.timezone)&&post.publicationDate?.timezone===s.timezone&&post.providers?.some((p:any)=>p.network===s.network)

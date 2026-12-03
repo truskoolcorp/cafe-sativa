@@ -55,3 +55,21 @@ export function parseSpendCoverage(input:unknown):SpendCoverage {
  // The provider field does not carry account currency or paid conversion evidence. Never sum or label an amount from these rows.
  return rows.every(row=>Array.isArray(row)&&row.length===1&&qty(row[0])!==null)?'rows_returned':'unavailable'
 }
+export type CurrencySpend = {status:'verified'; currency:string;cents:number}|{status:'no_rows'|'incomplete'|'unavailable'}
+export function parseCurrencySpend(input:unknown):CurrencySpend {
+ const rows=record(input)?.rows
+ if(!Array.isArray(rows)||rows.length>500)return {status:'unavailable'}
+ if(!rows.length)return {status:'no_rows'}
+ let currency:string|undefined,cents=0
+ const ids=new Set<string>()
+ for(const row of rows) {
+   if(!Array.isArray(row)||row.length!==3||typeof row[0]!=='string'||!/^\d{5,24}$/.test(row[0])||ids.has(row[0])||
+     typeof row[1]!=='string'||!/^[A-Z]{3}$/.test(row[1]))return {status:'incomplete'}
+   // Report only USD-cent data with defined units; no implicit exchange-rate conversions.
+   if(row[1]!=='USD'||(currency&&currency!==row[1]))return {status:'incomplete'}
+   const amount=qty(row[2]),minor=amount===null?null:Math.round(amount*100)
+   if(amount===null||minor===null||!Number.isSafeInteger(minor)||minor<0||Math.abs(amount*100-minor)>.00001||!Number.isSafeInteger(cents+minor))return {status:'incomplete'}
+   ids.add(row[0]);currency=row[1];cents+=minor
+ }
+ return currency?{status:'verified',currency,cents}:{status:'incomplete'}
+}

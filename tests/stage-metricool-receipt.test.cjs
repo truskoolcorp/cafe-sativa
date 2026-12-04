@@ -84,3 +84,30 @@ test('an opaque Facebook permalink or a repeated page parameter does not prove p
     'provider_reported_published')
   assert.throws(() => readStageReceipts([{ ...fb, expectedFacebookPageId: undefined }], exportFor(), at(0)))
 })
+
+test('does not bind a same-page Facebook permalink for a different post', () => {
+  const unrelated = postFor(fb, { status: 'PUBLISHED', id: '788', publicUrl: 'https://facebook.com/123/posts/789' })
+  const [receipt] = readStageReceipts([fb], exportFor(unrelated), at(0))
+  assert.equal(receipt.state, 'provider_identity_mismatch')
+  assert.equal(receipt.publicUrl, undefined)
+  unrelated.providers[0].publicUrl = 'https://facebook.com/permalink.php?story_fbid=788&story_fbid=789&id=123'
+  assert.equal(readStageReceipts([fb], exportFor(unrelated), at(0))[0].state, 'provider_unconfirmed')
+})
+
+test('matches an Instagram provider ID delivered as a permalink to its exact shortcode', () => {
+  const publicUrl = 'https://www.instagram.com/p/g1/'
+  const p = postFor(ig, { status: 'PUBLISHED', id: publicUrl, publicUrl })
+  assert.equal(readStageReceipts([ig], exportFor(p), at(0))[0].state, 'provider_reported_published')
+  for (const id of ['g2', 'https://www.instagram.com/p/g2/', 'https://www.facebook.com/p/g1/']) {
+    p.providers[0].id = id
+    assert.equal(readStageReceipts([ig], exportFor(p), at(0))[0].state, 'provider_identity_mismatch')
+  }
+})
+
+test('does not accept extra copy or rewritten links in a publication observation', () => {
+  const p = postFor(fb, { status: 'PUBLISHED', id: 'abc', publicUrl: 'https://www.facebook.com/123/posts/abc' })
+  for (const options of [{ firstCommentText: 'New destination' }, { shortener: true }]) {
+    assert.equal(readStageReceipts([fb], exportFor({ ...p, ...options }), at(0))[0].state, 'binding_mismatch')
+  }
+  assert.equal(readStageReceipts([fb], exportFor({ ...p, firstCommentText: '', shortener: false }), at(0))[0].state, 'provider_reported_published')
+})

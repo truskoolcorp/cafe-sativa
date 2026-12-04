@@ -1,6 +1,7 @@
 // Offline only: validate a pending brand export against an independently reviewed manifest.
 const { createHash } = require('node:crypto')
 const { readFileSync } = require('node:fs')
+const { hasUnreviewedPostOptions } = require('./stage-metricool-receipt.cjs')
 
 const brandId = '7605217'
 const timezone = 'America/Chicago'
@@ -62,9 +63,7 @@ function captureStageApprovals(manifest, snapshot, now = Date.now()) {
         post.media.length !== 1 || post.media[0] !== mediaUrl || !Array.isArray(post.providers) ||
         post.providers.length !== 1 || provider?.network !== network || provider.status !== 'PENDING' ||
         provider.id || provider.publicUrl) fail('post is not an exact pending match')
-    // This canary binds the caption and one approved asset only. Do not attest to extra copy or rewritten links.
-    if ((post.firstCommentText != null && post.firstCommentText !== '') ||
-        (post.shortener != null && post.shortener !== false)) fail('unreviewed first comment or link shortening')
+    if (hasUnreviewedPostOptions(post)) fail('unreviewed first comment or link shortening')
     // A provider contradiction blocks capture; absent provider metadata never creates approval.
     if (post.postApprovalData != null && post.postApprovalData.approvalStatus !== 'approved') fail('provider approval is not approved')
     seenIds.add(postId)

@@ -80,8 +80,21 @@ export async function GET(request: Request) {
       access.moderator ? admin.from(inbox).select(itemFields).eq('room_id', access.roomId)
         .gte('created_at', access.threadFrom).is('answer', null).order('created_at').limit(40) : Promise.resolve({ data: [], error: null }),
     ])
-    if (mine.error || pending.error) return unavailable()
-    return json({ mine: mine.data, pending: pending.data, moderator: access.moderator })
+    if (mine.error) return unavailable()
+    if (!access.moderator) return json({ mine: mine.data, pending: [], moderator: false })
+
+    // A privileged read can finish after a moderator's grant or slot expires.
+    // Don't return other attendees' questions on the strength of the earlier check.
+    const current = await roomAccess(access.roomId)
+    if (current.error) return current.error
+    if (current.attendeeId !== access.attendeeId || current.roomId !== access.roomId ||
+        current.startsAt !== access.startsAt || current.threadFrom !== access.threadFrom ||
+        current.publicPremiere !== access.publicPremiere) {
+      return json({ error: 'Stage question access changed. Please try again.' }, 409)
+    }
+    if (!current.moderator) return json({ mine: mine.data, pending: [], moderator: false })
+    if (pending.error) return unavailable()
+    return json({ mine: mine.data, pending: pending.data, moderator: true })
   } catch { return unavailable() }
 }
 

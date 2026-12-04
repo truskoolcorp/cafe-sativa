@@ -51,7 +51,12 @@ function fixture() {
     const builder = {
       select(){return this}, eq(k,v){filter[k]=v;return this}, gt(){return this}, is(k,v){filter[k]=v;return this}, order(){return this},
       gte(k,v){ranges.push([k,'gte',v]);return this}, lt(k,v){ranges.push([k,'lt',v]);return this},
-      upsert(v){actions.upsert=v;return this}, update(v){actions.update=v;return this}, limit:async()=>apply(),
+      upsert(v){actions.upsert=v;return this}, update(v){actions.update=v;return this},
+      limit:async()=>{
+        const result=apply()
+        if (!user && 'answer' in filter && filter.answer === null) session.afterPendingRead?.()
+        return result
+      },
       maybeSingle:async()=>{ const r=apply(); return { data:Array.isArray(r.data)?r.data[0]??null:r.data, error:r.error } },
     }
     return builder
@@ -106,6 +111,35 @@ function fixture() {
 module.exports = { fixture }
 
 if (require.main === module) {
+test('staff queue returns only the viewer’s own questions when moderator access ends during the read', async () => {
+  const f = fixture()
+  assert.equal((await f.call('POST', { question:'Private handoff from guest A.' })).status, 201)
+  f.session.id = 'guest-b'
+  assert.equal((await f.call('POST', { id:'5cafe000-0000-4000-8000-000000000010', question:'Guest B’s own question.' })).status, 201)
+  f.session.moderator = true
+  assert.equal((await f.call('GET')).body.pending.length, 2)
+  f.session.afterPendingRead = () => { f.session.moderator = false }
+  const downgraded = await f.call('GET')
+  assert.equal(downgraded.status, 200)
+  assert.equal(downgraded.body.moderator, false)
+  assert.equal(downgraded.body.pending.length, 0)
+  assert.equal(downgraded.body.mine.length, 1)
+  assert.equal(downgraded.body.mine[0].question, 'Guest B’s own question.')
+
+  f.session.moderator = true
+  f.session.afterPendingRead = () => { f.session.ended = true }
+  const closed = await f.call('GET')
+  assert.equal(closed.status, 404)
+  assert.equal(closed.body.pending, undefined)
+
+  f.session.ended = false
+  f.session.afterPendingRead = () => { f.session.id = 'guest-c' }
+  const changed = await f.call('GET')
+  assert.equal(changed.status, 409)
+  assert.equal(changed.body.mine, undefined)
+  assert.equal(changed.body.pending, undefined)
+})
+
 test('protected staff preview gives truthful direct answers without any model call or performance bypass', async () => {
   const f = fixture()
   Object.assign(f.env, { VERCEL_ENV: 'preview', STAGE_STAFF_REHEARSAL_ENABLED: 'true', STAGE_LAVICHE_MODERATOR_ENABLED: 'true' })

@@ -80,3 +80,19 @@ test('distinguishes boundaries and fails closed on unbound inputs', () => {
   assert.throws(() => reconcileStagePlayback({ ...manifest, mediaSha256: '' }, [], asOf), /Invalid Stage manifest/);
   assert.throws(() => reconcileStagePlayback(manifest, {}, asOf), /Invalid Stage manifest/);
 });
+
+test('rejects impossible calendar timestamps in the approval, report cutoff, and receipts', () => {
+  const impossibleStart = '2026-11-31T06:00:00Z';
+  const impossibleEnd = '2026-11-31T06:01:39.700Z';
+  assert.throws(() => reconcileStagePlayback({ ...manifest, startsAt: impossibleStart }, [], asOf), /Invalid Stage manifest/);
+  assert.throws(() => reconcileStagePlayback({ ...manifest, performanceEndsAt: impossibleEnd }, [], asOf), /Invalid Stage manifest/);
+  assert.throws(() => reconcileStagePlayback(manifest, [], '2026-11-31T06:25:00Z'), /Invalid Stage manifest/);
+  assert.equal(reconcile({ ...range, observedAt: '2026-11-31T06:00:31.868Z' }).originTransport, 'unverified');
+  assert.equal(reconcile({ ...completed, observedAt: impossibleEnd }).distinctCompletedViewers, 0);
+  assert.equal(reconcile({ ...completed, firstFrameAt: impossibleStart }).distinctCompletedViewers, 0);
+  assert.equal(reconcile({ ...completed, observedAt: completed.observedAt+'\n' }).distinctCompletedViewers, 0);
+});
+
+test('accepts equivalent exact UTC representations without changing the playback bounds', () => {
+  assert.equal(reconcile({ ...completed, firstFrameAt: '2026-12-01T06:00:00.0Z', observedAt: '2026-12-01T06:01:39.7Z' }).distinctCompletedViewers, 1);
+});

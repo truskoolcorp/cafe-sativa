@@ -9,6 +9,7 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 const headers = { 'Cache-Control': 'private, no-store' }
 const STALE_START_MS = 24 * 60 * 60_000
+const STALE_SAMPLE_LIMIT = 10
 
 async function reconcileEndedStageEvents(db: ReturnType<typeof createAdminClient>, now: number) {
   const result = await db.from('events').update({ status: 'ended' })
@@ -18,11 +19,17 @@ async function reconcileEndedStageEvents(db: ReturnType<typeof createAdminClient
   return result.data?.length ?? 0
 }
 
-async function hasStaleStageEventWithoutEnd(db: ReturnType<typeof createAdminClient>, now: number) {
-  const result = await db.from('events').select('id').eq('category', 'stage').in('status', ['scheduled', 'live'])
-    .is('ends_at', null).lte('starts_at', new Date(now - STALE_START_MS).toISOString()).limit(1)
-  if (result.error) throw Error('Stage stale event scan failed')
-  return Boolean(result.data?.length)
+async function scanStaleStageSchedules(db: ReturnType<typeof createAdminClient>, now: number) {
+  const result = await db.from('events').select('slug,starts_at').eq('category', 'stage').in('status', ['scheduled', 'live'])
+    .is('ends_at', null).lte('starts_at', new Date(now - STALE_START_MS).toISOString())
+    .order('starts_at', { ascending: true }).order('slug', { ascending: true }).limit(STALE_SAMPLE_LIMIT + 1)
+  if (result.error || !Array.isArray(result.data)) throw Error('Stage stale event scan failed')
+  // Names are only for staff-side runtime logs. API responses retain aggregate outcomes.
+  const affected = result.data.slice(0, STALE_SAMPLE_LIMIT).flatMap(row =>
+    typeof row.slug === 'string' && row.slug.length <= 120 && /^[a-z0-9-]+$/.exec(row.slug)?.[0] === row.slug &&
+    typeof row.starts_at === 'string' && Number.isFinite(Date.parse(row.starts_at))
+      ? [{ slug: row.slug, startsAt: new Date(row.starts_at).toISOString() }] : [])
+  return { observed: result.data.length, affected, sampleCapped: result.data.length > STALE_SAMPLE_LIMIT }
 }
 
 export async function GET(req: NextRequest) {
@@ -40,9 +47,10 @@ export async function GET(req: NextRequest) {
       outcomes.lifecycle_reconciliation_unavailable = 1
     }
     try {
-      if (await hasStaleStageEventWithoutEnd(db, now)) {
-        outcomes.stale_stage_schedule_detected = 1
-        console.warn('[stage-lifecycle] Elapsed Stage schedule has no end time; no status inferred')
+      const stale = await scanStaleStageSchedules(db, now)
+      if (stale.observed) {
+        outcomes.stale_stage_schedule_detected = stale.observed
+        console.warn('[stage-lifecycle] Elapsed Stage schedules have no end time; no status inferred', stale)
       }
     } catch {
       outcomes.lifecycle_stale_scan_unavailable = 1

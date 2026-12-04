@@ -67,8 +67,9 @@ jobs:
           assert silero.VAD.load() is not None
           common={
               "CS_ZARIA_WORKER_ENABLED":"true", "CS_ZARIA_WORKER_ENV":"private-staging",
-              "CS_ZARIA_BRIDGE_ORIGIN":"https://bridge.example.com",
-              "CS_ZARIA_APPROVED_BRIDGE_HOST":"bridge.example.com",
+              "CS_ZARIA_BRIDGE_ORIGIN":"https://bridge.example",
+              "CS_ZARIA_APPROVED_BRIDGE_HOST":"bridge.example",
+              "CS_ZARIA_VERCEL_BYPASS_SECRET":"synthetic-fixture-only-not-a-real-secret",
               "CS_ZARIA_APPROVED_LIVEKIT_HOST":"qa.livekit.cloud",
               "CS_ZARIA_ELEVENLABS_KEY":"fixture-tts", "CS_ZARIA_DEEPGRAM_KEY":"fixture-stt",
               "LIVEKIT_URL":"wss://qa.livekit.cloud", "LIVEKIT_API_KEY":"fixture-public",
@@ -77,6 +78,8 @@ jobs:
           mode={"CS_ZARIA_LIVEKIT_CREDENTIALS":"cloud-injected"}
           assert Settings.read(common|mode).room_url == "wss://qa.livekit.cloud"
           for invalid in [common, common|mode|{"CS_ZARIA_LIVEKIT_KEY":"conflict"},
+                          common|mode|{"CS_ZARIA_VERCEL_BYPASS_SECRET":""},
+                          common|mode|{"CS_ZARIA_BRIDGE_ORIGIN":"https://bridge.example.com", "CS_ZARIA_APPROVED_BRIDGE_HOST":"bridge.example.com"},
                           common|mode|{"LIVEKIT_URL":"wss://other.example.com"},
                           common|mode|{"LIVEKIT_API_KEY":""},
                           common|mode|{"CS_ZARIA_WORKER_ENABLED":"false"}]:

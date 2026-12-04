@@ -129,8 +129,7 @@ async function run(plan) {
     }));
     const measure = one.waitForFunction(() => window.__stageRecorderReading?.firstFrameAt, undefined, { timeout: 5 * 60_000 }).then(() => measureServedMedia(one, plan));
     const [plays, origin] = await Promise.all([capture, measure]);
-    if ((await terminal.question('Did both witnesses hear the actual show audio through the full cut? After the canonical event is marked complete and release time has passed, type HEARD AND COMPLETE to submit: ')).trim() !== 'HEARD AND COMPLETE') return;
-    if (Date.now() < Date.parse(plan.releaseAt)) throw Error('Release time has not passed');
+    if ((await terminal.question('Did both witnesses hear the actual show audio through the full cut? After the canonical event is marked complete, type HEARD AND COMPLETE to save the private playback evidence: ')).trim() !== 'HEARD AND COMPLETE') return;
     const packet = assembleReport(plan, witnesses, plays.map(p => ({ ...p, audioConfirmed: true })), origin, Date.now());
     const result = await admin.evaluate(async ({ path, packet }) => {
       const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(packet), redirect: 'error' });

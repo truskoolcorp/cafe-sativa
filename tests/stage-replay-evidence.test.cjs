@@ -100,12 +100,14 @@ test('validated source registers exact private object once and still requires a 
   assert.equal(writes, 1);
 });
 
-test('private worker binds handoff to both immutable sources, with no overwrite or output for a scheduled show', async () => {
+test('private recorder saves completed evidence before a delayed release; the worker waits and never overwrites', async () => {
   const approvalPath = `locked-stage-approvals-v1/${eventId}.json`;
   const sourcePath = `production-playback-v1/${eventId}.json`;
   const outputPath = `as-aired-v1/${eventId}.json`;
   const rawEvidence = JSON.stringify(evidence);
-  const objects = new Map([[approvalPath, JSON.stringify(approval)]]);
+  const delayedApproval = { ...approval, releaseAt: '2026-12-05T07:10:00.000Z' };
+  const release = Date.parse(delayedApproval.releaseAt);
+  const objects = new Map([[approvalPath, JSON.stringify(delayedApproval)]]);
   let status = 'scheduled', publicBucket = false, uploads = 0;
   const storage = {
     list: async (prefix, { search } = {}) => ({ data: [...objects.entries()].filter(([key]) => key.startsWith(`${prefix}/`) && (!search || key.endsWith(`/${search}`)))
@@ -131,16 +133,22 @@ test('private worker binds handoff to both immutable sources, with no overwrite 
   assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, now), { prepared: 0, held: 0, capped: false });
   assert.equal(uploads, 0);
   status = 'completed';
+  await assert.rejects(storeStageRecorderReport(db, eventId, rawEvidence, Date.parse(approval.endsAt) - 1, verify), /window has not ended/);
   await assert.rejects(storeStageRecorderReport(db, eventId, rawEvidence, now, async () => ({ length: 100 })), /size differs/);
   assert.equal(await storeStageRecorderReport(db, eventId, rawEvidence, now, verify), 'recorded');
   assert.equal(await storeStageRecorderReport(db, eventId, rawEvidence, now, verify), 'already_recorded');
   await assert.rejects(storeStageRecorderReport(db, eventId, rawEvidence + ' ', now, verify), /Conflicting Stage recorder report/);
-  assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, now), { prepared: 1, held: 0, capped: false });
-  assert.equal((await assertStageAsAiredSource(db, eventId, now)).mediaBytes, 430_000);
-  assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, now), { prepared: 0, held: 0, capped: false });
+  assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, release - 1), { prepared: 0, held: 0, capped: false });
+  assert.equal(objects.has(outputPath), false);
+  assert.equal(uploads, 1);
+  assert.equal(await publishStageReplay(delayedApproval, release - 1, {}), 'not_due');
+  assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, release), { prepared: 1, held: 0, capped: false });
+  assert.equal((await assertStageAsAiredSource(db, eventId, release)).mediaBytes, 430_000);
+  await assert.rejects(assertStageAsAiredSource(db, eventId, release - 1), /release is not due/);
+  assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, release + 1), { prepared: 0, held: 0, capped: false });
   assert.equal(uploads, 2);
   objects.delete(sourcePath);
-  await assert.rejects(assertStageAsAiredSource(db, eventId, now), /Missing Stage playback source/);
+  await assert.rejects(assertStageAsAiredSource(db, eventId, release), /Missing Stage playback source/);
   publicBucket = true;
   await assert.rejects(prepareRecentStageAsAiredReceipt(db, now), /Stage receipt storage unavailable/);
 });

@@ -25,10 +25,11 @@ function verifiedOrigin(origin: Record<string, unknown> | null, mediaBytes: numb
 
 // Both inputs are read from the private, server-only operator/recorder lanes.
 // This reconciles actual observations; it cannot produce an observation from a schedule.
-export function makeStageAsAiredReceipt(rawApproval: string, rawEvidence: string, eventId: string, now: number) {
+export function readStageProductionPlayback(rawApproval: string, rawEvidence: string, eventId: string, now: number) {
   if (Buffer.byteLength(rawApproval) > MAX_STAGE_PLAYBACK_EVIDENCE_BYTES || Buffer.byteLength(rawEvidence) > MAX_STAGE_PLAYBACK_EVIDENCE_BYTES) throw Error('Stage evidence too large')
   const [approval, extra] = readStageReplayApprovals(`[${rawApproval}]`)
-  if (!approval || extra || approval.eventId !== eventId || !stageReplayDue(approval, now) || approval.approvedAt > approval.startsAt) throw Error('Stage approval not locked or due')
+  if (!approval || extra || approval.eventId !== eventId || approval.approvedAt > approval.startsAt) throw Error('Stage approval not locked')
+  if (!Number.isFinite(now) || !(iso(approval.endsAt) <= now)) throw Error('Stage event window has not ended')
   const evidence = record(JSON.parse(rawEvidence))
   if (!evidence || evidence.version !== 1 || evidence.environment !== 'production' || evidence.state !== 'completed' || evidence.mode !== 'locked_premiere_master' ||
       evidence.eventId !== eventId || evidence.eventSlug !== approval.eventSlug || evidence.servedMasterSha256 !== approval.sha256 ||
@@ -77,4 +78,10 @@ export function makeStageAsAiredReceipt(rawApproval: string, rawEvidence: string
   const out = JSON.parse(raw)
   out.production.timeline = out.production.timeline.map(({ kind, startMs, endMs, source }: Record<string, unknown>) => ({ kind, startMs, endMs, source }))
   return { approval: canonical, receipt: JSON.stringify(out), mediaBytes: evidence.mediaBytes }
+}
+
+export function makeStageAsAiredReceipt(rawApproval: string, rawEvidence: string, eventId: string, now: number) {
+  const validated = readStageProductionPlayback(rawApproval, rawEvidence, eventId, now)
+  if (!stageReplayDue(validated.approval, now)) throw Error('Stage replay release is not due')
+  return validated
 }

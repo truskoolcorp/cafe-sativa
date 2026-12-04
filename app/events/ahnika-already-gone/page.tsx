@@ -41,7 +41,7 @@ export const metadata = {
 export default async function AhnikaPremierePage() {
   const supabase = createClient()
   const { data: event } = await supabase.from('events')
-    .select('slug, starts_at, ticket_price_cents, status, presenter_name')
+    .select('id, slug, starts_at, ticket_price_cents, status, presenter_name')
     .eq('slug', slug).maybeSingle()
   if (!event || !isCanonicalAhnikaPremiere(event)) notFound()
 
@@ -102,8 +102,12 @@ export default async function AhnikaPremierePage() {
       ) : (
         <section className="rounded-xl border border-border bg-card p-6" aria-live="polite">
           <h2 className="font-heading text-2xl font-semibold">Thanks for joining us on The Stage</h2>
-          <p className="mt-3">The premiere has ended. When a replay is published, eligible VIP members can find it in the recordings archive.</p>
-          <Link href="/vip/recordings" className="mt-4 inline-block text-primary underline">View VIP recordings</Link>
+          <p className="mt-3">The premiere has ended. Check the VIP archive for the approved “Already Gone” recording.</p>
+          <div className="mt-4 flex flex-wrap gap-4">
+            <Link href={`/vip/recordings?show=${encodeURIComponent(event.id)}`} className="text-primary underline">Find the “Already Gone” replay</Link>
+            <Link href="/membership" className="text-primary underline">Explore VIP membership</Link>
+            <Link href="/ask?host=ahnika" className="text-primary underline">Talk to Ahnika</Link>
+          </div>
         </section>
       )}
             {started && artistTrack && <StageTimedArtistLink href={artistTrack.url}

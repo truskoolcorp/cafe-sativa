@@ -1,3 +1,5 @@
+import { KitchenBarSeries } from '@/components/events/KitchenBarSeries'
+import { PastStageShows } from '@/components/events/PastStageShows'
 import { SiteFeatures } from '@/components/events/SiteFeatures'
 import type { Metadata } from 'next'
 import Link from 'next/link'
@@ -6,6 +8,7 @@ import { EventCard } from '@/components/events/EventCard'
 import { Button } from '@/components/ui/button'
 import { getUpcomingEvents, type EventRow } from '@/lib/events'
 import { cn } from '@/lib/utils'
+import { PUBLIC_ROOMS, roomEventsHref, type PublicRoom } from '@/lib/content/public-rooms'
 
 export const dynamic = 'force-dynamic'
 
@@ -32,39 +35,15 @@ export const metadata: Metadata = {
 
 type SearchParams = { category?: string }
 
-const FILTERS: Array<{
-  label: string
-  value: EventRow['category'] | 'all'
-  href: string
-}> = [
-  { label: 'All', value: 'all', href: '/events' },
-  { label: 'The Stage', value: 'stage', href: '/events?category=stage' },
-  { label: 'The Kitchen', value: 'kitchen', href: '/events?category=kitchen' },
-  {
-    label: 'Cigar Lounge',
-    value: 'cigar_lounge',
-    href: '/events?category=cigar_lounge',
-  },
-  { label: 'The Bar', value: 'bar', href: '/events?category=bar' },
-  { label: 'Gallery', value: 'gallery', href: '/events?category=gallery' },
-  { label: 'Community', value: 'community', href: '/events?category=community' },
+const FILTERS = [
+  { label: 'All events', value: 'all', href: '/events' },
+  ...(Object.keys(PUBLIC_ROOMS) as PublicRoom[]).map((room) => ({
+    label: PUBLIC_ROOMS[room].title, value: room, href: roomEventsHref(room),
+  })),
 ]
 
-// Narrow the raw query-string category to a valid EventRow['category']
-// or null. Anything else falls back to "show all".
-function normalizeCategory(raw: string | undefined): EventRow['category'] | null {
-  const valid: EventRow['category'][] = [
-    'stage',
-    'kitchen',
-    'cigar_lounge',
-    'bar',
-    'gallery',
-    'community',
-  ]
-  if (raw && valid.includes(raw as EventRow['category'])) {
-    return raw as EventRow['category']
-  }
-  return null
+function normalizeCategory(raw: string | undefined): PublicRoom | null {
+  return raw && Object.prototype.hasOwnProperty.call(PUBLIC_ROOMS, raw) ? raw as PublicRoom : null
 }
 
 export default async function EventsPage({
@@ -77,6 +56,7 @@ export default async function EventsPage({
     category: filter ?? undefined,
   })
 
+  const room = filter ? PUBLIC_ROOMS[filter] : null
   const activeValue: EventRow['category'] | 'all' = filter ?? 'all'
 
   return (
@@ -85,24 +65,29 @@ export default async function EventsPage({
         {/* Header */}
         <div className="max-w-3xl mx-auto text-center">
           <p className="text-xs tracking-widest uppercase text-primary font-body font-semibold mb-3">
-            Events
+            Café Sativa calendar
           </p>
           <h1 className="font-heading text-5xl md:text-6xl font-bold text-foreground leading-tight">
-            What&rsquo;s on at Café Sativa.
+            {room ? `${room.title} events` : <>What&rsquo;s on at Café Sativa.</>}
           </h1>
           <p className="text-base md:text-lg text-muted-foreground font-body mt-6 leading-relaxed">
-            Explore online features and confirmed virtual events. Our physical venue is planned for 2027; the exact opening date is still to be confirmed.
+            {room ? <>Browse the schedule for {room.title}. To meet {room.host} and explore the room, use the room link below.</> : <>See what’s coming up across Café Sativa, from performances and cook-alongs to Gallery and Table conversations.</>}
           </p>
         </div>
 
+        {room && <div className="mt-6 text-center">
+          <Button variant="outline" asChild><Link href={room.href}>Visit {room.title}</Link></Button>
+        </div>}
+
         {/* Category filter chips */}
-        <div className="mt-12 flex flex-wrap gap-2 justify-center">
+        <nav aria-label="Filter the calendar by room" className="mt-12 flex flex-wrap gap-2 justify-center">
           {FILTERS.map((f) => {
             const isActive = activeValue === f.value
             return (
               <Link
                 key={f.value}
                 href={f.href}
+                aria-current={isActive ? 'page' : undefined}
                 className={cn(
                   'px-4 py-2 rounded-full text-sm font-body transition-colors border',
                   isActive
@@ -114,26 +99,29 @@ export default async function EventsPage({
               </Link>
             )
           })}
-        </div>
+        </nav>
+
+        {(!filter || filter === "kitchen" || filter === "bar") && <div className="mt-12"><KitchenBarSeries /></div>}
 
         {/* Results */}
-        <div className="mt-16">
+        <section className="mt-16" aria-labelledby="upcoming-events-title">
+          <h2 id="upcoming-events-title" className="mb-6 font-heading text-3xl font-bold">Upcoming Events</h2>
           {events.length === 0 ? (
             <div className="border border-border rounded-xl p-12 text-center max-w-2xl mx-auto">
               <Calendar className="w-8 h-8 text-primary mx-auto mb-4" />
               <p className="font-heading text-xl text-foreground mb-2">
                 {filter
-                  ? 'No confirmed upcoming events in this category'
+                  ? 'No other dates on the calendar yet'
                   : 'No confirmed upcoming events yet'}
               </p>
               <p className="text-sm text-muted-foreground font-body max-w-md mx-auto">
                 {filter ? (
                   <>
-                    Try another category, or see the full schedule below.
+                    Check the full calendar for other rooms and upcoming dates.
                   </>
                 ) : (
                   <>
-                    Visit the home page to follow the development of our virtual-first venue.
+                    Check back for new dates.
                   </>
                 )}
               </p>
@@ -162,7 +150,8 @@ export default async function EventsPage({
               </div>
             </>
           )}
-        </div>
+        </section>
+        {(!filter || filter === "stage") && <PastStageShows />}
         <SiteFeatures category={filter ?? undefined} />
       </div>
     </div>

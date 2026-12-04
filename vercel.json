@@ -19,6 +19,14 @@
     {
       "path": "/api/music/worker",
       "schedule": "11,26,41,56 * * * *"
+    },
+    {
+      "path": "/api/content/stage-replay",
+      "schedule": "4,19,34,49 * * * *"
+    },
+    {
+      "path": "/api/internal/revenue-readiness",
+      "schedule": "6 2 3 12 *"
     }
   ],
   "git": {

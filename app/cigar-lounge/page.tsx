@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { Lock } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { CategoryPage } from '@/components/events/CategoryPage'
+import { RoomHost } from '@/components/events/HospitalityRoom'
 import { SmokingPodcast } from '@/components/SmokingPodcast'
 import { getUpcomingEvents } from '@/lib/events'
 
@@ -52,13 +53,11 @@ export default async function CigarLoungePage() {
   return (
     <CategoryPage
       category="cigar_lounge"
-      title="Cigar Lounge"
       tagline="Smoke, spoken softly."
       description="Guided tastings, blind flights, and conversations with working master blenders. Most programming is members-only — free with Regular, everything unlocked with VIP."
-      heroImage="/rooms/cigar_lounge.webp"
       events={events}
       vipGateEnabled
-      intro={intro}
+      intro={<div className="space-y-8"><RoomHost name="Don Aurelio Vanté" description="Start with What Are You Smoking?, Don Aurelio’s series on cigar craft and conversation." scheduleLabel="See Cigar Lounge events" />{intro}</div>}
       afterContent={
         <SmokingPodcast />
       }

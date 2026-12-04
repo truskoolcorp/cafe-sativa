@@ -14,14 +14,24 @@ type PremiereRow = {
   status: string
 }
 
-export function isCanonicalAhnikaPremiere(event: PremiereRow) {
+function matchesAhnikaPremiereIdentity(event: PremiereRow) {
   return Date.parse(event.starts_at) === Date.parse(AHNIKA_PREMIERE_START) &&
-    event.presenter_name === 'Ahnika Merlot' && event.ticket_price_cents === 0 &&
-    ['scheduled', 'live'].includes(event.status)
+    event.presenter_name === 'Ahnika Merlot' && event.ticket_price_cents === 0
+}
+
+export function isCanonicalAhnikaPremiere(event: PremiereRow) {
+  return matchesAhnikaPremiereIdentity(event) && ['scheduled', 'live', 'ended'].includes(event.status)
+}
+
+export function ahnikaLegacyReplayEnd(event: (PremiereRow & { slug: string; category: string; ends_at: string | null }) | null) {
+  if (!event || event.ends_at !== null || event.slug !== AHNIKA_PREMIERE_SLUG || event.category !== 'stage' ||
+      !matchesAhnikaPremiereIdentity(event) || !['scheduled', 'ended', 'completed'].includes(event.status)) return null
+  return AHNIKA_QA_END
 }
 
 export function ahnikaAudiencePhase(event: PremiereRow, now = Date.now()) {
-  return stageAudiencePhase(isCanonicalAhnikaPremiere(event) ? AHNIKA_AUDIENCE_SCHEDULE : null, now)
+  if (!isCanonicalAhnikaPremiere(event) || event.status === 'ended') return 'closed'
+  return stageAudiencePhase(AHNIKA_AUDIENCE_SCHEDULE, now)
 }
 
 export function ahnikaConciergeWindowOpen(event: PremiereRow, now = Date.now()) {

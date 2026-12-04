@@ -22,12 +22,26 @@ const localDoors = new Intl.DateTimeFormat('en-US', {
 }).format(audience.doors)
 const lobbyIntro = 'Good evening, Café Sativa! Let’s give our artist a warm welcome in the chat. Tonight on The Stage: an intimate acoustic performance of “Already Gone.” Please welcome Ahnika Merlot.'
 
-export const metadata = { title: 'Ahnika Merlot — Already Gone' }
+const canonicalUrl = `https://www.cafe-sativa.com/events/${slug}`
+const title = 'Ahnika Merlot — Already Gone'
+const description = 'Ahnika Merlot’s intimate acoustic premiere of “Already Gone” on The Stage at Café Sativa.'
+
+export const metadata = {
+  title,
+  description,
+  alternates: { canonical: canonicalUrl },
+  openGraph: {
+    title: `${title} | Café Sativa`,
+    description,
+    type: 'website' as const,
+    url: canonicalUrl,
+  },
+}
 
 export default async function AhnikaPremierePage() {
   const supabase = createClient()
-  const { data: event } = await supabase.from('my_events_v')
-    .select('slug, starts_at, ticket_price_cents, status, presenter_name')
+  const { data: event } = await supabase.from('events')
+    .select('id, slug, starts_at, ticket_price_cents, status, presenter_name')
     .eq('slug', slug).maybeSingle()
   if (!event || !isCanonicalAhnikaPremiere(event)) notFound()
 
@@ -88,8 +102,12 @@ export default async function AhnikaPremierePage() {
       ) : (
         <section className="rounded-xl border border-border bg-card p-6" aria-live="polite">
           <h2 className="font-heading text-2xl font-semibold">Thanks for joining us on The Stage</h2>
-          <p className="mt-3">The premiere has ended. When a replay is published, eligible VIP members can find it in the recordings archive.</p>
-          <Link href="/vip/recordings" className="mt-4 inline-block text-primary underline">View VIP recordings</Link>
+          <p className="mt-3">The premiere has ended. Check the VIP archive for the approved “Already Gone” recording.</p>
+          <div className="mt-4 flex flex-wrap gap-4">
+            <Link href={`/vip/recordings?show=${encodeURIComponent(event.id)}`} className="text-primary underline">Find the “Already Gone” replay</Link>
+            <Link href="/membership" className="text-primary underline">Explore VIP membership</Link>
+            <Link href="/ask?host=ahnika" className="text-primary underline">Talk to Ahnika</Link>
+          </div>
         </section>
       )}
             {started && artistTrack && <StageTimedArtistLink href={artistTrack.url}
@@ -124,6 +142,7 @@ export default async function AhnikaPremierePage() {
               minPostTier="explorer" initialMessages={(messages.data || []).reverse()}
               conciergeDrafts={hostChatOpen || conciergeOpen} premiereDraftModerator={Boolean(premiereGrant)}
               stageHostInbox={hostChatOpen} ahnikaOnStage={ahnikaPlaybackOpen(serverNow)}
+              stageReports={process.env.STAGE_PREMIERE_REPORTS_ENABLED === 'true' && !user.is_anonymous}
               applauseFor={finished ? 'Ahnika Merlot' : undefined} />
           </div>
         ) : user ? (

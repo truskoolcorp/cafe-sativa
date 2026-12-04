@@ -5,8 +5,9 @@ import { canonicalConciergeHost } from '@/lib/content/concierge-canon'
 import { getHost } from '@/lib/concierge/personas'
 import { decideStageAutoReply } from '@/lib/events/stage-auto-reply'
 import { PRIVATE_STAGE_REHEARSAL_ROOM, privateStagePlaybackSlot, rehearsalInviteCoversCut, soloStageHostTest } from '@/lib/events/private-stage-rehearsal'
+import { stageStaffPreviewWindow } from '@/lib/events/stage-staff-preview-window'
 import { stageHostIsPerforming, STAGE_HOST_ON_STAGE } from '@/lib/events/stage-host-availability'
-import { safeStageConversationText } from '@/lib/events/stage-conversation-policy'
+import { safeStageConversationText, stageDisclosureAnswer } from '@/lib/events/stage-conversation-policy'
 import { answerStageQuestion } from '@/lib/events/stage-conversation'
 import { AHNIKA_AUDIENCE_SCHEDULE, AHNIKA_PREMIERE_SLUG, ahnikaAudiencePhase } from '@/lib/events/ahnika-premiere-window'
 import type { ConciergeMessage } from '@/lib/concierge/response-engine'
@@ -41,14 +42,19 @@ async function roomAccess(roomId: unknown) {
     const { data: grant } = await db.from('stage_premiere_reply_moderators').select('user_id')
       .eq('user_id', user.id).eq('room_id', roomId).maybeSingle()
     return { attendeeId: user.id, roomId, moderator: Boolean(grant), startsAt: event!.starts_at,
-      threadFrom: new Date(AHNIKA_AUDIENCE_SCHEDULE.doors).toISOString(), solo: false, publicPremiere: true as const }
+      threadFrom: new Date(AHNIKA_AUDIENCE_SCHEDULE.doors).toISOString(), solo: false,
+      staffPreviewPhase: null, staffPreviewEndsAt: null, publicPremiere: true as const }
   }
 
   const { data: invite } = await db.from('stage_rehearsal_invites').select('can_draft,expires_at')
     .eq('user_id', user.id).gt('expires_at', new Date().toISOString()).maybeSingle()
   const slot = privateStagePlaybackSlot(process.env)
   const now = Date.now()
-  if (!invite || !slot || now < slot.start || now >= slot.end || !rehearsalInviteCoversCut(invite.expires_at, slot.end, slot.inviteUntil)) {
+  const staffPreview = process.env.VERCEL_ENV === 'preview' && process.env.STAGE_STAFF_REHEARSAL_ENABLED === 'true'
+  const staffWindow = staffPreview && invite ? stageStaffPreviewWindow(slot, invite.expires_at, now, process.env) : null
+  if (!invite || !slot || (staffPreview
+    ? !staffWindow || staffWindow.phase === 'waiting'
+    : now < slot.start || now >= slot.end || !rehearsalInviteCoversCut(invite.expires_at, slot.end, slot.inviteUntil))) {
     return { error: json({ error: 'Stage questions are closed for this rehearsal.' }, 404) }
   }
   const solo = soloStageHostTest(slot, user.id, process.env)
@@ -56,7 +62,9 @@ async function roomAccess(roomId: unknown) {
     return { error: json({ error: 'Stage questions are closed.' }, 404) }
   }
   return { attendeeId: user.id, roomId, moderator: !solo && invite.can_draft === true,
-    startsAt: slot.startsAt, threadFrom: slot.startsAt, solo, publicPremiere: false as const }
+    startsAt: slot.startsAt, threadFrom: staffWindow ? new Date(staffWindow.opens).toISOString() : slot.startsAt,
+    solo, staffPreviewPhase: staffWindow?.phase ?? null,
+    staffPreviewEndsAt: staffWindow ? new Date(slot.end).toISOString() : null, publicPremiere: false as const }
 }
 
 export async function GET(request: Request) {
@@ -72,8 +80,21 @@ export async function GET(request: Request) {
       access.moderator ? admin.from(inbox).select(itemFields).eq('room_id', access.roomId)
         .gte('created_at', access.threadFrom).is('answer', null).order('created_at').limit(40) : Promise.resolve({ data: [], error: null }),
     ])
-    if (mine.error || pending.error) return unavailable()
-    return json({ mine: mine.data, pending: pending.data, moderator: access.moderator })
+    if (mine.error) return unavailable()
+    if (!access.moderator) return json({ mine: mine.data, pending: [], moderator: false })
+
+    // A privileged read can finish after a moderator's grant or slot expires.
+    // Don't return other attendees' questions on the strength of the earlier check.
+    const current = await roomAccess(access.roomId)
+    if (current.error) return current.error
+    if (current.attendeeId !== access.attendeeId || current.roomId !== access.roomId ||
+        current.startsAt !== access.startsAt || current.threadFrom !== access.threadFrom ||
+        current.publicPremiere !== access.publicPremiere) {
+      return json({ error: 'Stage question access changed. Please try again.' }, 409)
+    }
+    if (!current.moderator) return json({ mine: mine.data, pending: [], moderator: false })
+    if (pending.error) return unavailable()
+    return json({ mine: mine.data, pending: pending.data, moderator: true })
   } catch { return unavailable() }
 }
 
@@ -88,18 +109,25 @@ export async function POST(request: Request) {
     if (access.error) return access.error
     const host = getHost(body.host)
     if (!host) return unavailable()
-    if (stageHostIsPerforming(host.id)) return json({ error: STAGE_HOST_ON_STAGE }, 409)
+    if ((host.id === 'ahnika' && access.staffPreviewPhase === 'performance') || stageHostIsPerforming(host.id)) {
+      return json({ error: STAGE_HOST_ON_STAGE }, 409)
+    }
     const admin = createAdminClient()
     const laviche = host.id === 'laviche'
+    const automaticPreview = process.env.STAGE_AUTO_TEXT_REPLIES_ENABLED === 'true' &&
+      (!laviche || process.env.STAGE_LAVICHE_MODERATOR_ENABLED === 'true')
     // The preview moderation exercise keeps its exact-fact policy. The bounded
     // solo path runs the persona only after the private insert wins dedup/rate checks.
     const decision = decideStageAutoReply({ question, host: host.id as 'laviche' | 'ahnika',
       facts: { startsAt: access.startsAt, format: 'scheduled-premiere', enableSoundControl: false, vipReplayPublished: false },
-      enabled: !access.solo && !access.publicPremiere && process.env.STAGE_AUTO_TEXT_REPLIES_ENABLED === 'true' &&
-        (!laviche || process.env.STAGE_LAVICHE_MODERATOR_ENABLED === 'true'), paused: false })
-    const canonical = decision.action === 'eligible'
+      enabled: !access.solo && !access.publicPremiere && automaticPreview, paused: false })
+    const disclosure = access.staffPreviewEndsAt && automaticPreview && safeStageConversationText(question)
+      ? stageDisclosureAnswer(question) : null
+    const canonical = !disclosure && decision.action === 'eligible'
       ? await canonicalConciergeHost(host.id, AbortSignal.timeout(2500)).catch(() => null) : null
-    const answer = !laviche && decision.action === 'eligible' && canonical ? decision.text : null
+    // The protected preview saves an eligible performer answer only via the
+    // database-timed path below; never attach it to the initial insert.
+    const answer = !access.staffPreviewPhase && !laviche && decision.action === 'eligible' && canonical ? decision.text : null
     const { data, error } = await admin.from(inbox).upsert({
       id: body.id, room_id: access.roomId, attendee_id: access.attendeeId, host: host.id, question,
       answer, answer_source: answer ? 'verified_host' : null,
@@ -109,6 +137,19 @@ export async function POST(request: Request) {
     }
     if (error) return unavailable()
     if (data) {
+      if (access.staffPreviewEndsAt) {
+        const previewAnswer = disclosure ?? (decision.action === 'eligible' && canonical ? decision.text : null)
+        if (previewAnswer) {
+          const resolution = await admin.rpc('save_stage_staff_preview_answer', {
+            p_question: data.id, p_attendee: access.attendeeId, p_answer: previewAnswer, p_host: host.id,
+            p_starts_at: access.startsAt, p_ends_at: access.staffPreviewEndsAt,
+          }).then(value => value, () => null)
+          if (!resolution?.error && resolution?.data === true) {
+            return json({ item: { ...data, answer: previewAnswer, answer_source: 'verified_host' } }, 201)
+          }
+        }
+        return json({ item: data }, 201)
+      }
       if ((access.solo || access.publicPremiere) && safeStageConversationText(question)) {
         if (access.publicPremiere) {
           const claim = await admin.rpc('claim_stage_premiere_conversation', {

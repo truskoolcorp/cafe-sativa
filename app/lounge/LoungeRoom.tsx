@@ -76,6 +76,7 @@ type Props = {
   rehearsalDraftModerator?: boolean
   premiereDraftModerator?: boolean
   stageHostInbox?: boolean
+  stageReports?: boolean
   ahnikaOnStage?: boolean
   soloStageHostTest?: boolean
   applauseFor?: string
@@ -94,6 +95,7 @@ export function LoungeRoom({
   rehearsalDraftModerator = false,
   premiereDraftModerator = false,
   stageHostInbox = false,
+  stageReports = false,
   ahnikaOnStage = false,
   soloStageHostTest = false,
   applauseFor,
@@ -115,9 +117,88 @@ export function LoungeRoom({
   const [reviewId, setReviewId] = useState<string | null>(null)
   const [reviewText, setReviewText] = useState('')
   const [reviewing, setReviewing] = useState(false)
+  const [stageHidden, setStageHidden] = useState<Set<string>>(() => new Set())
+  const [stageReportsReady, setStageReportsReady] = useState(false)
+  const [stageReportQueue, setStageReportQueue] = useState<{ id: string; content: string }[]>([])
+  const [stageReportStatus, setStageReportStatus] = useState('')
+  const [stageReporting, setStageReporting] = useState(false)
+  const stageReportRevision = useRef(0)
   const questionRef = useRef<{ id: string; question: string; host: string } | null>(null)
   const inboxRevision = useRef(0)
   const [drafting, setDrafting] = useState(false)
+  useEffect(() => {
+    // Never display a stale private report queue while moderation is unverified.
+    const clearReportView = () => {
+      setStageReportQueue([])
+      setStageReportsReady(false)
+    }
+    clearReportView()
+    setStageHidden(new Set())
+    if (!stageReports) return
+    const controller = new AbortController()
+    let reading = false
+    async function refresh() {
+      if (document.hidden || reading || controller.signal.aborted) return
+      reading = true
+      const revision = stageReportRevision.current
+      const current = () => !document.hidden && !controller.signal.aborted && revision === stageReportRevision.current
+      try {
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(3000)])
+        const res = await fetch('/api/lounge/stage-reports?' + new URLSearchParams({ roomId }), { signal, cache: 'no-store' })
+        const data = res.ok ? await res.json() : null
+        if (!current()) return
+        if (!Array.isArray(data?.hidden)) {
+          clearReportView()
+          return
+        }
+        setStageHidden(prev => new Set([...prev, ...data.hidden]))
+        setStageReportsReady(true)
+        setStageReportQueue(Array.isArray(data.pending) ? data.pending : [])
+      } catch {
+        if (current()) clearReportView()
+      } finally { reading = false }
+    }
+    const visibilityChanged = () => {
+      if (document.hidden) {
+        stageReportRevision.current++
+        clearReportView()
+      } else {
+        void refresh()
+      }
+    }
+    void refresh()
+    const timer = setInterval(() => void refresh(), 3500)
+    document.addEventListener('visibilitychange', visibilityChanged)
+    return () => {
+      controller.abort()
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', visibilityChanged)
+    }
+  }, [roomId, userId, stageReports])
+
+  async function sendStageReport(messageId: string, action?: 'remove' | 'dismiss') {
+    if (!stageReports || stageReporting) return
+    setStageReporting(true)
+    try {
+      const res = await fetch('/api/lounge/stage-reports', {
+        method: action ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomId, messageId, action }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Could not reach Stage moderation.')
+      const hidden = ['hidden_by_laviche','hidden_by_staff'].includes(data.status) || (data.resolved && action === 'remove')
+      if (hidden) setStageHidden(prev => new Set([...prev, messageId]))
+      if (data.resolved) {
+        stageReportRevision.current++
+        setStageReportQueue(prev => prev.filter(item => item.id !== messageId))
+      }
+      setStageReportStatus(data.resolved ? 'Report resolved.' : data.status === 'hidden_by_laviche' ? 'Laviche hid the repeated link.' :
+        data.status === 'hidden_by_staff' ? 'A moderator hid this message.' :
+        data.status === 'dismissed' ? 'A moderator already reviewed this message.' : 'Report sent privately for review.')
+    } catch (err) {
+      setStageReportStatus(err instanceof Error ? err.message : 'Could not reach Stage moderation.')
+    } finally { setStageReporting(false) }
+  }
   const [dryRunPaused, setDryRunPaused] = useState(true)
   const [dryRunResult, setDryRunResult] = useState('')
   const [selectedHost, setDraftHost] = useState('ahnika')
@@ -178,6 +259,18 @@ export function LoungeRoom({
   const canDraft = conciergeDrafts && (privateRoom ? rehearsalDraftModerator : isStaff || premiereDraftModerator)
 
   useEffect(() => {
+    // A private inbox is only valid for the current room, account and visible tab.
+    const clearReview = () => {
+      setPendingQuestions([])
+      setInboxModerator(false)
+      setReviewId(null)
+      setReviewText('')
+    }
+    const clearInbox = () => {
+      setOwnQuestions([])
+      clearReview()
+    }
+    clearInbox()
     if (!stageHostInbox) return
     const abort = new AbortController()
     let reading = false
@@ -185,23 +278,44 @@ export function LoungeRoom({
       if (document.hidden || reading || abort.signal.aborted) return
       reading = true
       const revision = inboxRevision.current
+      const current = () => !abort.signal.aborted && !document.hidden && revision === inboxRevision.current
       try {
-        const res = await fetch(`/api/lounge/stage-questions?roomId=${encodeURIComponent(roomId)}`, { signal: abort.signal, cache: 'no-store' })
-        if (!res.ok) return
-        const data = await res.json()
-        if (!abort.signal.aborted && revision === inboxRevision.current && Array.isArray(data.mine) && Array.isArray(data.pending)) {
-          setOwnQuestions(data.mine)
-          setPendingQuestions(data.pending)
-          setInboxModerator(data.moderator === true)
+        const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(4000)])
+        const res = await fetch(`/api/lounge/stage-questions?roomId=${encodeURIComponent(roomId)}`, { signal, cache: 'no-store' })
+        const data = res.ok ? await res.json() : null
+        if (!current()) return
+        if (!Array.isArray(data?.mine) || !Array.isArray(data?.pending)) {
+          clearInbox()
+          return
         }
-      } catch { /* preserve the last confirmed receipts */ }
-      finally { reading = false }
+        setOwnQuestions(data.mine)
+        if (data.moderator === true) {
+          setPendingQuestions(data.pending)
+          setInboxModerator(true)
+        } else {
+          clearReview()
+        }
+      } catch {
+        if (current()) clearInbox()
+      } finally { reading = false }
+    }
+    const visibilityChanged = () => {
+      if (document.hidden) {
+        inboxRevision.current++
+        clearInbox()
+      } else {
+        void refresh()
+      }
     }
     void refresh()
     const timer = setInterval(() => void refresh(), 5000)
-    document.addEventListener('visibilitychange', refresh)
-    return () => { abort.abort(); clearInterval(timer); document.removeEventListener('visibilitychange', refresh) }
-  }, [roomId, stageHostInbox])
+    document.addEventListener('visibilitychange', visibilityChanged)
+    return () => {
+      abort.abort()
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', visibilityChanged)
+    }
+  }, [roomId, userId, stageHostInbox])
 
   async function sendPrivateQuestion(question: string) {
     if (question.length > 600) return
@@ -546,6 +660,17 @@ export function LoungeRoom({
       </div>}
 
       {/* Message list */}
+      {stageReports && stageReportStatus && <p role="status" className="px-3 text-xs text-muted-foreground">{stageReportStatus}</p>}
+      {stageReports && stageReportQueue.length > 0 && (
+        <details className="space-y-2 px-3 py-2">
+          <summary className="cursor-pointer text-sm font-semibold">Private moderation queue</summary>
+          {stageReportQueue.map(item => <div key={item.id} className="space-y-1 text-sm">
+            <p className="whitespace-pre-wrap break-words">{item.content}</p>
+            <button type="button" className="mr-3 underline" disabled={stageReporting} onClick={() => sendStageReport(item.id, 'remove')}>Hide message</button>
+            <button type="button" className="underline" disabled={stageReporting} onClick={() => sendStageReport(item.id, 'dismiss')}>Dismiss report</button>
+          </div>)}
+        </details>
+      )}
       {privateRoom && canDraft && (
         <div className="space-y-1 py-2 text-xs text-muted-foreground">
           <label><input type="checkbox" checked={dryRunPaused}
@@ -558,14 +683,16 @@ export function LoungeRoom({
         onScroll={handleListScroll}
         className="flex-1 overflow-y-auto py-4 space-y-2 relative"
       >
-        {messages.length === 0 ? (
+        {stageReports && !stageReportsReady ? (
+          <p role="status" className="px-3 text-sm text-muted-foreground">Checking room moderation…</p>
+        ) : messages.length === 0 ? (
           <div className="h-full flex items-center justify-center">
             <p className="text-sm text-muted-foreground font-body">
               Quiet in here. Say hi.
             </p>
           </div>
         ) : (
-          messages.map((m) => (
+          messages.filter(m => !stageReports || !stageHidden.has(m.id)).map((m) => (
             <MessageRow
               key={m.id}
               message={m}
@@ -579,6 +706,9 @@ export function LoungeRoom({
               formatHostQuestion={conciergeDrafts}
               canDelete={isStaff || m.user_id === userId}
               onDelete={() => handleDelete(m.id)}
+              onReport={stageReports && m.user_id !== userId && !m.is_staff
+                ? () => sendStageReport(m.id) : undefined}
+              reportDisabled={stageReporting}
               onDraft={!stageHostInbox && canDraft && m.user_id !== userId && /^\[Ask (ahnika|laviche)\] /.test(m.content)
                 ? () => draftConciergeReply(m) : undefined}
               draftDisabled={drafting || Boolean(input.trim())}
@@ -754,6 +884,8 @@ function MessageRow({
   formatHostQuestion,
   canDelete,
   onDelete,
+  onReport,
+  reportDisabled,
   onDraft,
   draftDisabled,
   onDryRun,
@@ -769,6 +901,8 @@ function MessageRow({
   formatHostQuestion: boolean
   canDelete: boolean
   onDelete: () => void
+  onReport?: () => void
+  reportDisabled?: boolean
   onDraft?: () => void
   draftDisabled?: boolean
   onDryRun?: () => void
@@ -806,6 +940,8 @@ function MessageRow({
         {onDraft && <button type="button" onClick={onDraft} disabled={draftDisabled}
           className="text-xs text-primary underline disabled:opacity-50">Draft host reply</button>}
         {onDryRun && <button type="button" onClick={onDryRun} className="text-xs text-primary underline">Dry run</button>}
+        {onReport && <button type="button" onClick={onReport} disabled={reportDisabled}
+          className="text-xs text-muted-foreground underline disabled:opacity-50">Report</button>}
         {canDelete && (
           <button
             onClick={onDelete}

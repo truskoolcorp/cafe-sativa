@@ -3,7 +3,7 @@ const fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript
 const assert = require('node:assert/strict'), { test } = require('node:test')
 const ID = '12345678-1234-1234-1234-123456789abc'
 const CONVERSATION = 'abcdef12-1234-1234-1234-123456789abc'
-function client({ blockedStorage = false } = {}) {
+function client({ blockedStorage = false, hostParam = null, roomTextHosts = [], galleryWork = null, zariaVoice = false } = {}) {
   const hooks = [], effects = [], timers = new Map(), requests = [], items = new Map()
   let index = 0, tree, authListener, timerId = 0
   const jsx = (type, props, key) => ({ type, props: props ?? {}, key })
@@ -30,16 +30,18 @@ function client({ blockedStorage = false } = {}) {
     console: { error() {} },
     setTimeout: (fn, delay) => { const id = ++timerId; timers.set(id, { fn, delay }); return id },
     clearTimeout: id => timers.delete(id),
-    fetch: (url, init) => new Promise((resolve, reject) => {
+    fetch: (url, init) => url === '/api/concierge/room-text-hosts'
+      ? Promise.resolve({ ok: true, json: async () => ({ hosts: roomTextHosts }) })
+      : new Promise((resolve, reject) => {
       requests.push({ url, init, resolve })
       init.signal?.addEventListener('abort', () => reject(Error('Aborted')))
     }),
   }
   function load(file) {
-    const scope = { ...globals, process:{env:{}}, exports: {}, require(name) {
+    const scope = { ...globals, process: { env: zariaVoice ? { NEXT_PUBLIC_CS_ZARIA_GALLERY_CHAT: 'true' } : {} }, exports: {}, require(name) {
       if (name === 'react') return react
       if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'Fragment' }
-      if (name === 'next/navigation') return { useSearchParams: () => ({ get: () => null }) }
+      if (name === 'next/navigation') return { useSearchParams: () => ({ get: key => key === 'host' ? hostParam : key === 'work' ? galleryWork : null }) }
       if (name === 'next/link' || name === 'next/image') return { __esModule: true, default: name }
       if (name === 'lucide-react') return new Proxy({}, { get: (_, key) => String(key) })
       if (name.endsWith('/supabase/client')) return { createClient: () => ({ auth: {
@@ -49,9 +51,10 @@ function client({ blockedStorage = false } = {}) {
       if (name.endsWith('/ui/button')) return { Button: 'Button' }
       if (name.endsWith('/utils')) return { cn: (...args) => args.filter(Boolean).join(' ') }
       if (name.endsWith('/LiveVoiceConversation')) return { __esModule: true, default: 'LiveVoiceConversation' }
-      if (name === '@/lib/concierge/browser-session') return load('lib/concierge/browser-session.ts')
+      if (name === '@/lib/content/public-rooms') return load('lib/content/public-rooms.ts')
       if (name === '@/lib/gallery/zaria') return load('lib/gallery/zaria.ts')
-      if (name === './request') return load('lib/concierge/request.ts')
+      if (name === '@/lib/concierge/browser-session') return load('lib/concierge/browser-session.ts')
+      if (name === './request' || name === '@/lib/concierge/request') return load('lib/concierge/request.ts')
       throw Error(name)
     } }
     vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), {
@@ -67,7 +70,7 @@ function client({ blockedStorage = false } = {}) {
   const flush = async () => {
     render()
     while (effects.length) effects.shift()()
-    await Promise.resolve(); await Promise.resolve()
+    await new Promise(resolve => setImmediate(resolve))
     render()
     while (effects.length) effects.shift()()
     render()
@@ -75,8 +78,14 @@ function client({ blockedStorage = false } = {}) {
   render()
   return {
     flush, requests, items,
+    links: () => all(tree).filter(node => node?.props?.href).map(node => node.props.href),
     textarea: () => all(tree).find(node => node?.type === 'textarea'),
     text: () => all(tree).filter(node => typeof node === 'string').join(' '),
+    hostCards: () => all(tree).filter(node => node?.type === 'article').map(node => ({
+      text: all(node).filter(child => typeof child === 'string').join(' '),
+      links: all(node).filter(child => child?.props?.href).map(child => child.props.href),
+      chat: all(node).find(child => child?.type === 'button')?.props['aria-label'],
+    })),
     type(text) { all(tree).find(node => node?.type === 'textarea').props.onChange({ target: { value: text } }); render() },
     send() { return all(tree).find(node => node?.type === 'Button' && node.props.size === 'lg').props.onClick() },
     switchHost(host) { all(tree).find(node => node?.type === 'button' && node.key === host).props.onClick() },
@@ -158,4 +167,78 @@ test('origin 403 preserves conversation; only a conversation-specific 403 clears
   const fresh = h.send()
   assert.equal(JSON.parse(h.requests.at(-1).init.body).conversation_id, null)
   h.respond(); await fresh
+})
+
+
+test('room hosts have one card with a room link and a chat action only where offered', async () => {
+  const h = client()
+  await h.flush()
+  assert.match(h.text(), /Meet the room hosts/)
+  assert.doesNotMatch(h.text(), /Available to chat/)
+  const cards = h.hostCards()
+  assert.equal(cards.length, 6)
+  assert.equal(cards.filter(card => card.text.includes('Ahnika Merlot')).length, 1)
+  assert.equal(cards.filter(card => card.text.includes('Laviche Cárdenas')).length, 1)
+  assert.deepEqual(cards.filter(card => card.chat).map(card => [card.links[0], card.chat]), [
+    ['/stage', 'Start chat with Ahnika Merlot'], ['/bar', 'Start chat with Laviche Cárdenas'],
+  ])
+  for (const destination of ['/gallery#curator-heading', '/kitchen#room-host', '/cigar-lounge#room-host', '/at-the-table#room-schedule']) {
+    assert.ok(cards.some(card => card.links.includes(destination) && !card.chat), destination)
+  }
+  assert.match(h.text(), /Travel concierge/)
+  h.switchHost('ahnika')
+  await h.flush()
+  assert.match(h.text(), /Start a conversation with\s+Ahnika/)
+})
+
+test('an unverified Zaria deep link does not open a different host without a choice', async () => {
+  const h = client({ hostParam: 'zaria' })
+  await h.flush()
+  assert.match(h.text(), /Zaria\s+isn’t available to chat here right now/)
+  assert.equal(h.textarea(), undefined)
+  assert.equal(h.requests.length, 0)
+  h.switchHost('ahnika')
+  await h.flush()
+  assert.match(h.text(), /Start a conversation with\s+Ahnika/)
+  assert.ok(h.textarea())
+})
+
+test('approved room text hosts each open the intended chat without voice controls', async () => {
+  for (const [id, name] of [['andromeda','Andromeda'],['aurelio','Don Aurelio'],['zaria','Zaria']]) {
+    const h = client({ roomTextHosts: ['andromeda','aurelio','zaria'] })
+    await h.flush()
+    assert.equal(h.hostCards().filter(card => card.chat).length, 5)
+    h.switchHost(id)
+    await h.flush()
+    assert.match(h.text(), new RegExp(`Start a conversation with\\s+${name}`))
+    assert.doesNotMatch(h.text(), /Start voice conversation/)
+    h.type('Hello')
+    const response = h.send()
+    assert.equal(JSON.parse(h.requests[0].init.body).host, id)
+    h.respond()
+    await response
+  }
+})
+
+test('ordinary Ahnika room deep link keeps selecting Ahnika', async () => {
+  const h = client({ hostParam: 'ahnika' })
+  await h.flush()
+  assert.match(h.text(), /Start a conversation with\s+Ahnika/)
+  assert.ok(h.textarea())
+})
+
+test('Zaria artwork deep links retain verified Gallery navigation and the private voice entry', async () => {
+  const h = client({ hostParam: 'zaria', roomTextHosts: ['zaria'], galleryWork: 'blue-hour', zariaVoice: true })
+  await h.flush()
+  h.type('Tell me about this artwork')
+  const reply = h.send()
+  assert.equal(JSON.parse(h.requests[0].init.body).room_id, 'blue-hour')
+  h.respond(200, { message: 'A synthetic description', conversation_id: CONVERSATION, gallery_links: [{label:'Blue Hour',path:'/gallery/blue-hour'},{label:'Invalid',path:'https://example.invalid'}] })
+  await reply
+  await h.flush()
+  assert.ok(h.links().includes('/gallery/blue-hour'))
+  assert.ok(!h.links().includes('https://example.invalid'))
+  h.switchHost('ahnika')
+  await h.flush()
+  assert.ok(!h.links().includes('/gallery/blue-hour'))
 })

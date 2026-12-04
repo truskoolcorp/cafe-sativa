@@ -3,6 +3,8 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { verifiedMusicBytes } from '@/lib/content/music-release-server'
 import { approvedRelease } from '@/lib/content/music-release-contract'
+import { isExistingAhnikaArchive, readStageReplayApprovals, stageReplayAsset, stageReplayDue, stageReplayEventMatches, stageReplayMatches, STAGE_REPLAY_BUCKET, STAGE_REPLAY_COLUMNS } from '@/lib/content/stage-replay'
+import { assertStageAsAiredSource, readStageAsAiredReceipts, readStageReplayEvent } from '@/lib/content/stage-replay-server'
 import { loungeMembershipTier } from '@/lib/lounge-membership'
 
 export const dynamic = 'force-dynamic'
@@ -17,21 +19,46 @@ export async function GET(req:NextRequest) {
   if(!entitled)return NextResponse.json({entitled:false,items:[]},{headers:noStore})
   const db=createAdminClient()
   const now=new Date().toISOString()
-  const {data,error}=await db.from('cs_vip_recordings').select('id,title,description,release_at').eq('status','published').not('approved_at','is',null).lte('release_at',now).order('release_at',{ascending:false}).limit(50)
+  const {data,error}=await db.from('cs_vip_recordings').select(STAGE_REPLAY_COLUMNS).eq('status','published').not('approved_at','is',null).lte('release_at',now).order('release_at',{ascending:false}).limit(50)
   if(error)return NextResponse.json({error:'Replay catalog unavailable'},{status:503,headers:noStore})
   const id=req.nextUrl.searchParams.get('play')
+  let stageApprovals: ReturnType<typeof readStageReplayApprovals> = []
+  const stageRows=(data||[]).filter(row=>row.storage_bucket===STAGE_REPLAY_BUCKET && (!id || row.id===id))
+  if(stageRows.length){
+    try { stageApprovals=readStageReplayApprovals(process.env.CS_STAGE_REPLAY_APPROVALS).filter(isExistingAhnikaArchive) } catch { /* A bad legacy manifest does not hide other replays. */ }
+    if(process.env.CS_STAGE_AS_AIRED_REPLAY_ENABLED==='true'){
+      const remaining=stageRows.filter(row=>!stageApprovals.some(approval=>approval.eventId===row.id))
+      try { stageApprovals.push(...await readStageAsAiredReceipts(db,remaining.map(row=>row.id))) } catch { /* Missing production evidence hides only newly automated replays. */ }
+    }
+  }
+  const stageApprovalFor=(row: NonNullable<typeof data>[number])=>stageApprovals.find(approval=>stageReplayDue(approval,Date.parse(now))&&stageReplayMatches(approval,row))
+  const items=(data||[]).filter(row=>row.storage_bucket!==STAGE_REPLAY_BUCKET||stageApprovalFor(row))
   if(id){
     if(!/^[0-9a-f-]{36}$/i.test(id))return NextResponse.json({error:'Invalid replay'},{status:400,headers:noStore})
-    const visible=(data||[]).some(record=>record.id===id)
+    const visible=items.find(record=>record.id===id)
     if(!visible)return NextResponse.json({error:'Replay unavailable'},{status:404,headers:noStore})
-    const result=await db.from('cs_vip_recordings').select('storage_bucket,storage_path').eq('id',id).eq('status','published').not('approved_at','is',null).lte('release_at',now).maybeSingle()
+    const result=await db.from('cs_vip_recordings').select(STAGE_REPLAY_COLUMNS).eq('id',id).eq('status','published').not('approved_at','is',null).lte('release_at',now).maybeSingle()
     if(result.error || !result.data)return NextResponse.json({error:'Replay unavailable'},{status:404,headers:noStore})
-    // Music releases bind the reviewed master bytes, not just a mutable storage path.
-    const music=await db.from('cs_music_releases').select('*').eq('id',id).maybeSingle()
-    if(music.error)return NextResponse.json({error:'Replay verification unavailable'},{status:503,headers:noStore})
-    if(music.data){
-      if(!approvedRelease(music.data)||!music.data.vip_ready)return NextResponse.json({error:'Replay unavailable'},{status:404,headers:noStore})
-      try{await verifiedMusicBytes(db,music.data.manifest.master)}catch{return NextResponse.json({error:'Reviewed recording unavailable'},{status:503,headers:noStore})}
+    if(result.data.storage_bucket!==visible.storage_bucket||result.data.storage_path!==visible.storage_path)return NextResponse.json({error:'Replay unavailable'},{status:404,headers:noStore})
+    if(result.data.storage_bucket===STAGE_REPLAY_BUCKET){
+      const approval=stageApprovalFor(result.data)
+      if(!approval)return NextResponse.json({error:'Replay unavailable'},{status:404,headers:noStore})
+      try{
+        if(!stageReplayEventMatches(approval,await readStageReplayEvent(db,approval.eventId)))return NextResponse.json({error:'Replay unavailable'},{status:404,headers:noStore})
+        const bytes=await verifiedMusicBytes(db,stageReplayAsset(approval))
+        if(!isExistingAhnikaArchive(approval)){
+          const current=await assertStageAsAiredSource(db,approval.eventId,Date.now())
+          if(!stageReplayMatches(current.approval,result.data)||bytes.length!==current.mediaBytes)return NextResponse.json({error:'Replay unavailable'},{status:404,headers:noStore})
+        }
+      }catch{return NextResponse.json({error:'Reviewed recording unavailable'},{status:503,headers:noStore})}
+    }else{
+      // Music releases bind the reviewed master bytes, not just a mutable storage path.
+      const music=await db.from('cs_music_releases').select('*').eq('id',id).maybeSingle()
+      if(music.error)return NextResponse.json({error:'Replay verification unavailable'},{status:503,headers:noStore})
+      if(music.data){
+        if(!approvedRelease(music.data)||!music.data.vip_ready)return NextResponse.json({error:'Replay unavailable'},{status:404,headers:noStore})
+        try{await verifiedMusicBytes(db,music.data.manifest.master)}catch{return NextResponse.json({error:'Reviewed recording unavailable'},{status:503,headers:noStore})}
+      }
     }
     const bucket=await db.storage.getBucket(result.data.storage_bucket)
     if(bucket.error||!bucket.data||bucket.data.public)return NextResponse.json({error:'Replay private storage unavailable'},{status:503,headers:noStore})
@@ -39,5 +66,5 @@ export async function GET(req:NextRequest) {
     if(signed.error || !signed.data)return NextResponse.json({error:'Replay temporarily unavailable'},{status:503,headers:noStore})
     return NextResponse.json({url:signed.data.signedUrl,expiresInSeconds:120},{headers:noStore})
   }
-  return NextResponse.json({entitled:true,items:data||[]},{headers:noStore})
+  return NextResponse.json({entitled:true,items:items.map(({id,title,description,release_at})=>({id,title,description,release_at}))},{headers:noStore})
 }

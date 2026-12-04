@@ -23,7 +23,7 @@ function harness(options = {}) {
       then(resolve) {
         if (table === 'memberships') return Promise.resolve(resolve({ data: options.membership ?? null, error: options.membershipError ?? null }))
         if (table === 'host_conversations') return Promise.resolve(resolve({ data: {
-          id: ID, user_id: options.conversationUser ?? null, session_id: ID, host_agent: 'laviche', ended_at: null,
+          id: ID, user_id: options.conversationUser ?? null, session_id: ID, host_agent: options.conversationHost ?? 'laviche', ended_at: null,
         }, error: options.conversationError ?? null }))
         return Promise.resolve(resolve({ data: inserting ? null : [], error: inserting ? options.persistError ?? null : options.historyError ?? null }))
       },
@@ -31,10 +31,11 @@ function harness(options = {}) {
     return query
   } }
   function load(file) {
-    const context = { exports: {}, Date: TestDate, Intl, URL, Set, console: { error() {} },
+    const context = { exports: {}, Date: TestDate, Intl, URL, Set, AbortSignal, console: { error() {} },
       process: { env: options.configured ? { ANTHROPIC_API_KEY: 'synthetic-only' } : {} },
       require(name) {
-        if (name === 'node:crypto') return require('node:crypto')
+        if (name === '@/lib/gallery/zaria-answer') return { zariaGrounding: async selection => { calls.gallerySelection = selection; return {liveProgramming:'Verified synthetic Gallery catalogue',links:[{label:'Blue Hour',path:'/gallery/blue-hour'}]} } }
+        if (name === '@/lib/gallery/zaria-voice-v1') return { privateZariaMember: () => null }
         if (name === 'next/server') return { NextResponse: class {
           static json(body, init = {}) { return { body, status: init.status ?? 200, headers: init.headers ?? {} } }
         } }
@@ -47,7 +48,10 @@ function harness(options = {}) {
             return { content: options.providerContent ?? [{ type: 'text', text: 'Synthetic general reply' }] }
           } }
         } }
-        if (name.endsWith('/concierge-canon')) return { canonicalConciergeHost: async () => ({ context: 'Approved identity' }) }
+        if (name.endsWith('/concierge-canon')) return {
+          canonicalConciergeHost: async () => ({ context: 'Approved identity' }),
+          canonicalRoomTextHosts: async () => options.roomTextCanon ?? {},
+        }
         if (name.endsWith('/content/site')) return { getSiteContent: async () => {
           if (options.featureError) throw new Error('Synthetic feature outage')
           return []
@@ -56,18 +60,12 @@ function harness(options = {}) {
           calls.eventOptions = opts
           return (options.events ?? [event]).filter(e => !opts.futureOnly || Date.parse(e.starts_at) >= now)
         } }
-        if (name === '@/app/gallery/debut-work') return { debutWork: {
-          id: 'editorial-brass-meets-tide', slug: 'where-the-brass-meets-the-tide',
-          title: 'Where the Brass Meets the Tide', artist_name: 'Café Sativa Studio',
-          description: 'A brass saxophone at an open window, with the last light of sunset on the water.',
-          kind: 'digital', primary_image_url: '/gallery/where-the-brass-meets-the-tide-display.webp',
-        } }
         if (name.endsWith('/supabase/server')) return { createClient: () => ({ auth: { getUser: async () => {
           calls.auth++
           return { data: { user: options.userId ? { id: options.userId } : null } }
         } } }) }
         if (name.endsWith('/supabase/admin')) return { createAdminClient: () => admin }
-        if (name.endsWith('/personas')) return { getHost: host => ({ id: host, system_prompt: 'Approved host' }) }
+        if (name.endsWith('/personas')) return { ...load('lib/concierge/personas.ts'), getHost: host => ({ id: host, system_prompt: 'Approved host' }) }
         if (name.endsWith('/rate-limit')) return { checkRateLimit: async params => {
           calls.rate.push(params)
           return options.usageUnavailable ? { allowed: false, unavailable: true, message: 'Availability check failed', resetsInSeconds: 30 }
@@ -94,6 +92,23 @@ function harness(options = {}) {
     message: 'Hi Laviche. For the Hit Em premiere, when does it start in Dallas, is it free, and where do I join the shared live chat?',
     session_id: ID, surface: 'web-chat', ...body }), headers: { get: name => name === 'origin' ? options.origin ?? null : null } }) }
 }
+test('room text hosts use their own approved persona and reject another host’s conversation', async () => {
+  for (const [host,name] of [['andromeda','Andromeda Zouganelis'],['aurelio','Don Aurelio Vanté'],['zaria','Zaria Solenne']]) {
+    const options = { configured: true, roomTextCanon: { [host]: { context: `Approved context for ${name}` } } }
+    const approved = harness({ ...options, conversationHost: host })
+    assert.equal((await approved.post({ host, message: 'Tell me about your room', conversation_id: ID })).status, 200)
+    assert.ok(approved.calls.modelRequest.system.includes(name))
+    assert.ok(approved.calls.modelRequest.system.includes(`Approved context for ${name}`))
+    const wrong = harness(options)
+    assert.equal((await wrong.post({ host, message: 'Hello', conversation_id: ID })).status, 403)
+    assert.equal(wrong.calls.provider, 0)
+    assert.equal(wrong.calls.writes.length, 0)
+    const unverified = harness({ configured: true })
+    assert.equal((await unverified.post({ host, message: 'Hello' })).status, 503)
+    assert.equal(unverified.calls.provider, 0)
+    assert.equal(unverified.calls.writes.length, 0)
+  }
+})
 test('upcoming Ask replies receive no expired Hit Em event even when memory might recall it', async () => {
   const h = harness({ configured: true, now: Date.parse('2026-11-22T20:00:00Z') })
   assert.equal((await h.post({ message: 'What is coming up in the next three weeks?' })).status, 200)
@@ -279,4 +294,12 @@ test('model extraction retains provider payload and persists exact blank-respons
   assert.equal(h.calls.modelRequest.messages[0].content, 'Hello Laviche')
   assert.match(h.calls.modelRequest.system, /Approved host\nCurrent approved GLYPH canonical context/)
   assert.match(h.calls.modelRequest.system, /Approved identity\nVerified website programming:/)
+})
+
+test('Zaria text route grounds selected artwork without changing other room host routing', async () => {
+  const h = harness({configured:true, conversationHost:'zaria', roomTextCanon:{zaria:{context:'Approved Gallery identity'}}})
+  const reply = await h.post({host:'zaria',message:'Tell me about this artwork',room_id:'blue-hour',conversation_id:ID})
+  assert.equal(reply.status,200)
+  assert.equal(h.calls.gallerySelection,'blue-hour')
+  assert.equal(reply.body.gallery_links[0].path,'/gallery/blue-hour')
 })

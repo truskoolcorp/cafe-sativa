@@ -69,6 +69,8 @@ function fixturePage(file, rows, zariaEnabled=false) {
     '@/lib/gallery/zaria': { zariaChatEnabled: () => zariaEnabled, zariaPortraitEnabled: () => zariaEnabled, zariaGalleryHref: slug => '/ask?host=zaria'+(slug?'&work='+slug:'') },
     '@/lib/content/venue-covers': { approvedVenueCovers: async () => ({ gallery: still }) },
     '@/components/ui/badge': { Badge },
+    '@/components/events/RoomHero': { RoomHero: ({room,tagline,description,children}) => React.createElement('section', {'data-room-hero':room}, React.createElement('h1',null,tagline), React.createElement('p',null,description), React.createElement('a',{href:'#curator-heading'},'Meet Zaria'), children) },
+    '@/components/events/SiteFeatures': { SiteFeatures: () => null },
     './debut-work': { debutWork }, '../debut-work': { debutWork },
     './ZariaPortrait': { ZariaPortrait: () => zariaEnabled
       ? React.createElement('span', {'data-fixture': 'canonical-portrait'})
@@ -111,10 +113,10 @@ async function main() {
   const privateIndex=renderToStaticMarkup(await fixturePage(indexFile, rows, true)({ searchParams: {} }))
   const privateDetail=renderToStaticMarkup(await fixturePage(detailFile, rows, true)({ params: { slug: product.slug } }))
   assert.match(privateIndex, /href="\/ask\?host=zaria"[^>]*>Talk to Zaria/)
-  assert.match(privateIndex, /data-fixture="canonical-portrait"/)
+  assert.match(privateIndex, /data-room-hero="gallery"/)
   assert.ok(privateDetail.includes('href="/ask?host=zaria&amp;work='+product.slug+'"'))
   assert.match(gallery, /Digital art/)
-  assert.match(gallery, /data-fixture-zaria-portrait="offline"/)
+  assert.match(gallery, /data-room-hero="gallery"/)
   assert.match(detail, /Digital art/)
   assert.match(gallery, /Some works in the Gallery are created wholly or partly with AI\./)
   assert.doesNotMatch(gallery + detail, /Synthetic NFT hidden|AI-generated|AI-assisted|Ask Zaria|\/ask\?|Buy now|Connect wallet/)
@@ -159,8 +161,8 @@ async function main() {
       const cardGrid = await page.getByRole('link', { name: /where the brass meets the tide/i }).evaluate(el => getComputedStyle(el.parentElement).gridTemplateColumns.split(' ').length)
       assert.equal(cardGrid, name === 'mobile' ? 1 : 4)
       await page.screenshot({ path: path.join(Out, 'gallery-' + name + '.png'), fullPage: true })
-      await page.keyboard.press('Tab')
-      const step = page.getByRole('link', { name: 'Step inside' })
+      const step = page.getByRole('link', { name: 'Look inside' })
+      await step.focus()
       assert.equal(await step.evaluate(el => el === document.activeElement), true)
       await page.keyboard.press('Enter')
       assert.equal(await page.locator('html').evaluate(() => location.hash), '#inside-gallery')

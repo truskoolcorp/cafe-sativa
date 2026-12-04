@@ -24,8 +24,10 @@ import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { createChatStorage } from '@/lib/concierge/browser-session'
-import {galleryWorkSlug,zariaChatEnabled,zariaChatDisplay,ZARIA_DISPLAY_PORTRAIT} from '@/lib/gallery/zaria'
+import { galleryWorkSlug, zariaChatEnabled, zariaChatDisplay } from '@/lib/gallery/zaria'
 import LiveVoiceConversation from '@/components/LiveVoiceConversation'
+import { isRoomTextHost, type ConciergeRequest, type RoomTextHostId } from '@/lib/concierge/request'
+import { publicRoomHostDirectory, roomDirectoryHost } from '@/lib/content/public-rooms'
 
 /**
  * /ask — visitor-facing chat with the Café Sativa AI hosts.
@@ -34,7 +36,7 @@ import LiveVoiceConversation from '@/components/LiveVoiceConversation'
  * restyle is visual-only. Everything behavioral is copied verbatim
  * from the pre-restyle version:
  *
- *   - Three hosts (Laviche maître d', Ginger travel, Ahnika style)
+ *   - Three chat hosts: Laviche, Ahnika, and Ginger
  *     selectable via tab bar or ?host=<id> URL param
  *   - Anonymous session id lives in localStorage (matches the mall
  *     key pattern) so rate-limit buckets and conversation memory
@@ -49,7 +51,7 @@ import LiveVoiceConversation from '@/components/LiveVoiceConversation'
  *
  * Visual changes:
  *
- *   - Host tab bar redesigned as three cards with distinct icons
+ *   - Host selection starts from the room cards or Ginger’s travel card
  *     (Rose/Compass/Sparkles) so visitors can tell them apart at
  *     a glance. Icon choice matches each host's domain.
  *   - Messages use semantic primary/card colors instead of amber
@@ -61,7 +63,7 @@ import LiveVoiceConversation from '@/components/LiveVoiceConversation'
  *     style consistent with the rest of the site
  */
 
-type HostId = 'laviche' | 'ginger' | 'ahnika' | 'zaria'
+type HostId = ConciergeRequest['host']
 
 type HostMeta = {
   id: HostId
@@ -116,12 +118,33 @@ const HOSTS: HostMeta[] = [
       'Any tips to feel grounded before a show?',
     ],
   },
-  ...(zariaChatEnabled() ? [{
-    id: 'zaria' as const, displayName: 'Zaria', role: 'Gallery curator',
-    tagline: 'Discover the work and the artists behind it.',
-    icon: Sparkles, avatar: ZARIA_DISPLAY_PORTRAIT,
-    suggestions: ['What can I see in the Gallery?', 'Where should I go next?', 'Tell me about the work on display.'],
-  }] : []),
+  {
+    id: 'andromeda',
+    displayName: 'Andromeda',
+    role: 'Kitchen host',
+    tagline: 'Cooking techniques, recipes, and The Kitchen.',
+    icon: Sparkles,
+    avatar: '/rooms/andromeda-kitchen-host.webp',
+    suggestions: ['What can I explore in The Kitchen?', 'How do I build flavor in a vegetable stew?'],
+  },
+  {
+    id: 'aurelio',
+    displayName: 'Don Aurelio',
+    role: 'Cigar Lounge host',
+    tagline: 'Lounge etiquette and programming.',
+    icon: Sparkles,
+    avatar: '/rooms/aurelio-cigar-lounge-host.webp',
+    suggestions: ['What’s the etiquette for visiting the Cigar Lounge?', 'What can I explore in the Lounge?'],
+  },
+  {
+    id: 'zaria',
+    displayName: 'Zaria',
+    role: 'Gallery curator',
+    tagline: 'Art, curating, and The Gallery.',
+    icon: Sparkles,
+    avatar: '/rooms/zaria-gallery-host.webp',
+    suggestions: ['How do I start looking closely at a painting?', 'What can I explore in The Gallery?'],
+  },
 ]
 
 type Message = {
@@ -166,16 +189,22 @@ function getSpeechRecognition(): (new () => SpeechRecognitionLike) | null {
 
 function AskInner() {
   const searchParams = useSearchParams()
-  const hostParam = searchParams.get('host') as HostId | null
-  const galleryWork = hostParam==='zaria' ? galleryWorkSlug(searchParams.get('work')) : null
-  const zariaUnavailable=hostParam==='zaria'&&!zariaChatEnabled()
-  const initialHost: HostId = HOSTS.some((h) => h.id === hostParam)
-    ? (hostParam as HostId)
-    : 'laviche'
+  const hostParam = searchParams.get('host')
+  const galleryWork = hostParam === 'zaria' ? galleryWorkSlug(searchParams.get('work')) : null
+  const requestedChat = HOSTS.find(host => host.id === hostParam)
+  const requestedRoomHost = roomDirectoryHost(hostParam)
+  const [roomTextHosts, setRoomTextHosts] = useState<RoomTextHostId[] | null>(null)
+  const [pickedHostForParam, setPickedHostForParam] = useState<string | null>(null)
+  const needsHostChoice = hostParam !== null && (!requestedChat ||
+    (isRoomTextHost(requestedChat.id) && !roomTextHosts?.includes(requestedChat.id))) && pickedHostForParam !== hostParam
+  const initialHost: HostId = requestedChat?.id ?? 'laviche'
 
   const [activeHost, setActiveHost] = useState<HostId>(initialHost)
+  // Room text hosts retain the registry gate. Zaria alone has a separate, server-authorized live voice pilot.
+  const legacyVoiceHost = isRoomTextHost(activeHost) ? null : activeHost
+  const voiceHost = activeHost === 'zaria' && zariaChatEnabled() ? 'zaria' : legacyVoiceHost
   const [messages, setMessages] = useState<Message[]>([])
-  const [galleryLinks,setGalleryLinks]=useState<{label:string,path:string}[]>([])
+  const [galleryLinks, setGalleryLinks] = useState<{label:string;path:string}[]>([])
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [liveActive, setLiveActive] = useState(false)
@@ -186,13 +215,6 @@ function AskInner() {
 
   // Voice — layered on top of the text concierge, fully optional.
   const [portraitFailures,setPortraitFailures]=useState<Record<string,boolean>>({})
-  const [zariaPortraitAttempt,setZariaPortraitAttempt]=useState(0)
-  const portraitFailed=(id:HostId)=>id==='zaria' ? zariaPortraitAttempt>=2 : Boolean(portraitFailures[id])
-  const portraitSource=(id:HostId, src:string)=>id==='zaria' && zariaPortraitAttempt===1 ? src+'?retry=1' : src
-  const markPortraitFailure=(id:HostId, attempt:number)=>{
-    if(id==='zaria') setZariaPortraitAttempt(prev=>prev===attempt ? Math.min(2,prev+1) : prev)
-    else setPortraitFailures(previous=>({...previous,[id]:true}))
-  }
   const [voiceMode, setVoiceMode] = useState(false) // speak replies aloud
   const [voiceSupported, setVoiceSupported] = useState(true) // server TTS (flips off on 503)
   const [sttSupported, setSttSupported] = useState(false) // browser speech-to-text
@@ -231,6 +253,7 @@ function AskInner() {
         conversationIdRef.current = chatStorage.conversationId(activeHostRef.current, requester)
         voiceTurnRef.current++
         setMessages([])
+        setGalleryLinks([])
         setError(null)
         setRateLimited(null)
         stopListening()
@@ -268,9 +291,21 @@ function AskInner() {
     }
   }, [])
 
+  useEffect(() => {
+    const request = new AbortController()
+    fetch('/api/concierge/room-text-hosts', { signal: request.signal })
+      .then(async res => res.ok ? await res.json() : null)
+      .then(data => {
+        if (!request.signal.aborted) setRoomTextHosts(Array.isArray(data?.hosts) ? data.hosts.filter(isRoomTextHost) : [])
+      })
+      .catch(() => { if (!request.signal.aborted) setRoomTextHosts([]) })
+    return () => request.abort()
+  }, [])
+
   // Host change — clear chat view, load stored conversation id
   useEffect(() => {
     setMessages([])
+        setGalleryLinks([])
     setError(null)
     setRateLimited(null)
     conversationIdRef.current = chatStorage.conversationId(activeHost, requesterRef.current)
@@ -287,7 +322,7 @@ function AskInner() {
 
   async function sendMessage(text?: string) {
     const trimmed = (text ?? input).trim()
-    if (!trimmed || sendingRef.current || liveActive || isSignedIn === null) return
+    if (needsHostChoice || !trimmed || sendingRef.current || liveActive || isSignedIn === null) return
     sendingRef.current = true
     const turn = voiceTurnRef.current
     const requester = requesterRef.current
@@ -320,7 +355,7 @@ function AskInner() {
           session_id: sessionIdRef.current,
           conversation_id: conversationIdRef.current,
           surface: 'web-chat',
-          ...(activeHost==='zaria'&&galleryWork?{room_id:galleryWork}:{}),
+          ...(activeHost === 'zaria' && galleryWork ? { room_id: galleryWork } : {}),
         }),
       })
 
@@ -361,8 +396,8 @@ function AskInner() {
         chatStorage.saveConversation(activeHost, requester, data.conversation_id)
       }
 
-      if(activeHost==='zaria')setGalleryLinks(Array.isArray(data.gallery_links) ? data.gallery_links.filter((row: any)=>
-        typeof row?.label==='string'&&typeof row.path==='string'&&/^\/gallery(?:\/[a-z0-9][a-z0-9-]{0,79})?$/.test(row.path)).slice(0,4):[])
+      if (activeHost === 'zaria') setGalleryLinks(Array.isArray(data.gallery_links) ? data.gallery_links.filter((row: any) =>
+        typeof row?.label === 'string' && typeof row.path === 'string' && /^\/gallery(?:\/[a-z0-9][a-z0-9-]{0,79})?$/.test(row.path)).slice(0,4) : [])
       const replyMsg: Message = {
         role: 'assistant',
         content: data.message,
@@ -437,7 +472,7 @@ function AskInner() {
 
   // Resolve only when playback finishes, so the microphone never transcribes the host.
   async function speak(text: string, host: HostId, ts: number) {
-    if (!voiceSupported || !text.trim()) return
+    if (isRoomTextHost(host) || !voiceSupported || !text.trim()) return
     const turn = voiceTurnRef.current
     const conversational = voiceModeRef.current
     stopListening()
@@ -482,7 +517,7 @@ function AskInner() {
 
   function startListening() {
     const Ctor = getSpeechRecognition()
-    if (!Ctor || recognitionRef.current || sendingRef.current || audioRef.current) return
+    if (needsHostChoice || !Ctor || recognitionRef.current || sendingRef.current || audioRef.current) return
     const rec = new Ctor()
     rec.lang = 'en-US'
     rec.continuous = false
@@ -551,12 +586,11 @@ function AskInner() {
     }
   }
 
-  if(zariaUnavailable)return <main className="max-w-3xl mx-auto p-8 pt-24"><h1 className="text-3xl font-heading">Zaria is not available yet.</h1><a className="underline text-primary" href="/gallery">Return to the Gallery</a></main>
   const activeHostMeta = HOSTS.find((h) => h.id === activeHost)!
   const ActiveHostIcon = activeHostMeta.icon
 
   const hostMark = (size: 'sm' | 'md') => {
-    if (activeHostMeta.avatar && !portraitFailed(activeHost)) {
+    if (activeHostMeta.avatar && !portraitFailures[activeHost]) {
       return (
         <span
           className={cn(
@@ -565,8 +599,8 @@ function AskInner() {
           )}
         >
           <Image
-            key={portraitSource(activeHost,activeHostMeta.avatar)} src={portraitSource(activeHost,activeHostMeta.avatar)}
-            onError={()=>markPortraitFailure(activeHost,zariaPortraitAttempt)}
+            src={activeHostMeta.avatar}
+            onError={()=>setPortraitFailures(previous=>({...previous,[activeHost]:true}))}
             unoptimized
             alt=""
             width={24}
@@ -583,6 +617,23 @@ function AskInner() {
     )
   }
 
+  const roomHosts = publicRoomHostDirectory()
+  const otherChatHosts = HOSTS.filter(host => !roomHosts.some(room => room.hostId === host.id))
+
+  function chooseChatHost(host: HostId) {
+    if (isRoomTextHost(host)) {
+      if (!roomTextHosts?.includes(host)) return
+      voiceModeRef.current = false
+      setVoiceMode(false)
+      setLiveActive(false)
+      stopListening()
+      stopAudio()
+    }
+    setPickedHostForParam(hostParam)
+    setActiveHost(host)
+    window.requestAnimationFrame?.(() => document.getElementById('host-conversation')?.focus())
+  }
+
   return (
     <div className="pt-24 pb-12 bg-background min-h-screen">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -595,86 +646,19 @@ function AskInner() {
             Talk to one of the hosts.
           </h1>
           <p className="text-base md:text-lg text-muted-foreground font-body mt-4 max-w-2xl leading-relaxed">
-            Ask about events, membership, travel, merch. Our hosts each
-            cover a different part of the house — pick whoever fits your
-            question.
+            <a href="#room-host-directory" className="font-semibold text-primary underline">Meet the room hosts</a> to visit their rooms or start a chat where offered. <a href="#other-chat-hosts" className="font-semibold text-primary underline">Ask Ginger</a> for travel help.
           </p>
         </div>
 
-        {/* Host selector — three cards, icon + name + role + tagline */}
-        <div className="mb-6 grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {HOSTS.map((h) => {
-            const active = h.id === activeHost
-            const HostIcon = h.icon
-            return (
-              <button
-                key={h.id}
-                onClick={() => setActiveHost(h.id)}
-                className={cn(
-                  'group relative rounded-xl border p-4 text-left transition-all',
-                  active
-                    ? 'border-primary bg-card'
-                    : 'border-border bg-card/50 hover:border-primary/40 hover:bg-card'
-                )}
-              >
-                <div className="flex items-start gap-3">
-                  <div
-                    className={cn(
-                      'w-9 h-9 rounded-full overflow-hidden flex items-center justify-center shrink-0 border',
-                      h.avatar
-                        ? active
-                          ? 'border-primary/70'
-                          : 'border-primary/30'
-                        : active
-                          ? 'bg-primary/10 border-primary/40'
-                          : 'bg-muted border-border'
-                    )}
-                  >
-                    {h.avatar && !portraitFailed(h.id) ? (
-                      <Image
-                        key={portraitSource(h.id,h.avatar)} src={portraitSource(h.id,h.avatar)}
-                        onError={()=>markPortraitFailure(h.id,zariaPortraitAttempt)}
-                        unoptimized
-                        alt=""
-                        width={36}
-                        height={36}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <HostIcon
-                        className={cn(
-                          'w-4 h-4',
-                          active ? 'text-primary' : 'text-muted-foreground'
-                        )}
-                      />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-baseline gap-2">
-                      <span
-                        className={cn(
-                          'font-heading font-bold',
-                          active ? 'text-foreground' : 'text-foreground/90'
-                        )}
-                      >
-                        {h.displayName}
-                      </span>
-                      <span className="text-xs text-muted-foreground font-body">
-                        {h.role}
-                      </span>
-                    </div>
-                    <p className="text-xs text-muted-foreground font-body mt-1 line-clamp-2">
-                      {h.tagline}
-                    </p>
-                  </div>
-                </div>
-              </button>
-            )
-          })}
-        </div>
-
-        {/* Chat surface */}
-        <div className="flex flex-col rounded-xl border border-border bg-card min-h-[520px]">
+        {needsHostChoice && (
+          <p role="status" className="mb-6 rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">
+            {isRoomTextHost(hostParam) && roomTextHosts === null ? 'Checking chat setup for this host…' : requestedRoomHost ? (
+              <>{requestedRoomHost.name} isn’t available to chat here right now. <Link href={requestedRoomHost.roomHref} className="font-semibold text-primary underline">{requestedRoomHost.label}</Link>, or choose a host below.</>
+            ) : 'That host isn’t available to chat here. Choose a host below.'}
+          </p>
+        )}
+        {/* Do not open a different host on an unavailable deep link. */}
+        {!needsHostChoice && <section id="host-conversation" tabIndex={-1} aria-label={`Chat with ${activeHostMeta.displayName}`} className="flex flex-col rounded-xl border border-border bg-card min-h-[520px] scroll-mt-24">
           {/* Messages */}
           <div className="flex-1 space-y-4 overflow-y-auto p-6 lg:p-8">
             {messages.length === 0 && !sending && (
@@ -728,7 +712,7 @@ function AskInner() {
                         <p className="text-xs tracking-widest uppercase text-primary font-body font-semibold">
                           {activeHostMeta.displayName}
                         </p>
-                        {voiceSupported && activeHost!=='zaria' && (
+                        {legacyVoiceHost && voiceSupported && (
                           <button
                             type="button"
                             disabled={liveActive}
@@ -805,7 +789,7 @@ function AskInner() {
             </div>
           )}
 
-          {activeHost==='zaria'&&galleryLinks.length>0&&<nav aria-label="Gallery suggestions" className="flex flex-wrap gap-3 px-6 py-2 text-sm">{galleryLinks.map(link=><a key={link.path} className="text-primary underline underline-offset-4" href={link.path}>{link.label}</a>)}</nav>}
+          {activeHost === 'zaria' && galleryLinks.length > 0 && <nav aria-label="Gallery suggestions" className="flex flex-wrap gap-3 px-6 py-2 text-sm">{galleryLinks.map(link => <Link key={link.path} className="text-primary underline underline-offset-4" href={link.path}>{link.label}</Link>)}</nav>}
           {/* Error banner */}
           {error && (
             <div className="mx-6 mb-4 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3">
@@ -816,16 +800,16 @@ function AskInner() {
             </div>
           )}
 
-          <div className="px-4 lg:px-6">
-            <LiveVoiceConversation key={activeHost+':'+(activeHost==='zaria'?galleryWork??'':'')} host={activeHost} galleryWork={activeHost==='zaria'?galleryWork:null} conversationId={conversationIdRef.current}
+          {voiceHost && <div className="px-4 lg:px-6">
+            <LiveVoiceConversation key={voiceHost + ':' + (voiceHost === 'zaria' ? galleryWork ?? '' : '')} host={voiceHost} galleryWork={voiceHost === 'zaria' ? galleryWork : null} conversationId={conversationIdRef.current}
               signedIn={Boolean(isSignedIn)} onActive={setLiveActive}
               onStart={() => { voiceModeRef.current = false; setVoiceMode(false); stopListening(); stopAudio() }} />
-          </div>
+          </div>}
 
           {/* Composer */}
           <div className="border-t border-border p-4 lg:p-6">
             <div className="flex items-end gap-3">
-              {sttSupported && activeHost!=='zaria' && (
+              {legacyVoiceHost && sttSupported && (
                 <button
                   type="button"
                   onClick={toggleMic}
@@ -882,9 +866,9 @@ function AskInner() {
               <p className="text-xs text-muted-foreground font-body">
                 {isSignedIn
                   ? `Signed in as ${userEmail}. ${activeHostMeta.displayName} remembers returning guests.`
-                  : 'Anonymous chat. Sign in for a larger message allowance and personalized continuity.'}
+                  : 'You’re chatting as a guest. Sign in so we can remember you next time.'}
               </p>
-              {voiceSupported && activeHost!=='zaria' && (
+              {legacyVoiceHost && voiceSupported && (
                 <button
                   type="button"
                   onClick={toggleVoiceMode}
@@ -907,7 +891,114 @@ function AskInner() {
               )}
             </div>
           </div>
-        </div>
+        </section>}
+        <section aria-labelledby="room-host-directory" className="mt-10">
+          <h2 id="room-host-directory" className="mb-2 font-heading text-2xl font-bold scroll-mt-24">Meet the room hosts</h2>
+          <p className="mb-4 text-sm text-muted-foreground">Visit a host’s room, or start a chat where offered.</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {roomHosts.map(host => {
+              const chatHost = HOSTS.find(candidate => candidate.id === host.hostId &&
+                (!isRoomTextHost(candidate.id) || roomTextHosts?.includes(candidate.id)))
+              const active = chatHost && !needsHostChoice && chatHost.id === activeHost
+              return (
+                <article key={host.hostId} className="flex items-start gap-3 rounded-xl border border-border bg-card/50 p-4">
+                  <Image src={host.image} alt="" width={64} height={48} className="h-12 w-16 shrink-0 rounded-md object-cover object-top" />
+                  <div className="min-w-0">
+                    <h3 className="font-heading font-bold text-foreground">{host.host}</h3>
+                    <p className="text-sm text-muted-foreground">{host.title}</p>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-primary">
+                      <Link href={host.roomHref} className="hover:underline focus-visible:underline">
+                        {chatHost ? `Visit ${host.title}` : host.label}
+                      </Link>
+                      {chatHost && (
+                        <button key={chatHost.id} type="button" aria-label={`Start chat with ${host.host}`}
+                          aria-pressed={active} onClick={() => chooseChatHost(chatHost.id)}
+                          className="font-semibold hover:underline focus-visible:underline">
+                          {isRoomTextHost(chatHost.id) ? 'Start text chat' : 'Start chat'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              )
+            })}
+          </div>
+        </section>
+        <section aria-labelledby="other-chat-hosts" className="mt-8">
+          <h2 id="other-chat-hosts" className="mb-3 font-heading text-xl font-bold scroll-mt-24">Travel concierge</h2>
+          <div className="mb-6 grid gap-3 sm:grid-cols-2">
+            {otherChatHosts.map((h) => {
+              const active = !needsHostChoice && h.id === activeHost
+              const HostIcon = h.icon
+              return (
+                <button
+                  key={h.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => chooseChatHost(h.id)}
+                  className={cn(
+                    'group relative rounded-xl border p-4 text-left transition-all',
+                    active
+                      ? 'border-primary bg-card'
+                      : 'border-border bg-card/50 hover:border-primary/40 hover:bg-card'
+                  )}
+                >
+                  <div className="flex items-start gap-3">
+                    <div
+                      className={cn(
+                        'w-9 h-9 rounded-full overflow-hidden flex items-center justify-center shrink-0 border',
+                        h.avatar
+                          ? active
+                            ? 'border-primary/70'
+                            : 'border-primary/30'
+                          : active
+                            ? 'bg-primary/10 border-primary/40'
+                            : 'bg-muted border-border'
+                      )}
+                    >
+                      {h.avatar && !portraitFailures[h.id] ? (
+                        <Image
+                          src={h.avatar}
+                          onError={()=>setPortraitFailures(previous=>({...previous,[h.id]:true}))}
+                          unoptimized
+                          alt=""
+                          width={36}
+                          height={36}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <HostIcon
+                          className={cn(
+                            'w-4 h-4',
+                            active ? 'text-primary' : 'text-muted-foreground'
+                          )}
+                        />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-baseline gap-2">
+                        <span
+                          className={cn(
+                            'font-heading font-bold',
+                            active ? 'text-foreground' : 'text-foreground/90'
+                          )}
+                        >
+                          {h.displayName}
+                        </span>
+                        <span className="text-xs text-muted-foreground font-body">
+                          {h.role}
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted-foreground font-body mt-1 line-clamp-2">
+                        {h.tagline}
+                      </p>
+                    </div>
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+        </section>
       </div>
     </div>
   )

@@ -1,6 +1,7 @@
 'use client'
 import Link from 'next/link'
 import Image from 'next/image'
+import { PUBLIC_ROOMS } from '@/lib/content/public-rooms'
 
 /**
  * Site footer.
@@ -16,11 +17,8 @@ import Image from 'next/image'
  */
 
 const EXPLORE_LINKS = [
-  { href: '/stage', label: 'The Stage' },
-  { href: '/gallery', label: 'The Gallery' },
-  { href: '/kitchen', label: 'The Kitchen' },
-  { href: '/cigar-lounge', label: 'Cigar Lounge' },
   { href: '/events', label: 'Events' },
+  ...Object.values(PUBLIC_ROOMS).map((room) => ({ href: room.href, label: room.title })),
   { href: '/ask', label: 'Ask a Host' },
 ]
 

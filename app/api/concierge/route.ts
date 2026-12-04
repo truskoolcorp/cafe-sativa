@@ -1,17 +1,16 @@
-import {zariaGrounding} from '@/lib/gallery/zaria-answer'
-import {zariaChatEnabled} from '@/lib/gallery/zaria'
-import {privateZariaMember} from '@/lib/gallery/zaria-voice-v1'
-import { canonicalConciergeHost } from '@/lib/content/concierge-canon'
+import { zariaGrounding } from '@/lib/gallery/zaria-answer'
+import { privateZariaMember } from '@/lib/gallery/zaria-voice-v1'
+import { canonicalConciergeHost, canonicalRoomTextHosts } from '@/lib/content/concierge-canon'
 import { getSiteContent } from '@/lib/content/site'
 import { getUpcomingEvents, type EventRow } from '@/lib/events'
 import Anthropic from '@anthropic-ai/sdk'
 import { createClient as createServerSupabase } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { getHost } from '@/lib/concierge/personas'
+import { getHost, getRoomTextHost } from '@/lib/concierge/personas'
 import { checkPrivateZariaRateLimit, checkRateLimit, type Tier } from '@/lib/concierge/rate-limit'
 import { getMemoryContext } from '@/lib/concierge/memory'
 import { chronologicalMessages } from '@/lib/concierge/history'
-import { validateConciergeRequest } from '@/lib/concierge/request'
+import { isRoomTextHost, validateConciergeRequest } from '@/lib/concierge/request'
 import { conciergeAdmissionDenial, conciergeRequesterValid, conciergeRequesterMatches, hasDurableIdentity } from '@/lib/concierge/capability'
 import { conciergeOriginAllowed } from '@/lib/concierge/request-origin'
 import { loungeMembershipTier } from '@/lib/lounge-membership'
@@ -25,7 +24,7 @@ import { stageHostIsPerforming, STAGE_HOST_ON_STAGE } from '@/lib/events/stage-h
  * POST /api/concierge
  *
  * Body: {
- *   host: 'laviche' | 'ginger' | 'ahnika',
+ *   host: a configured text host,
  *   message: string,
  *   session_id?: string,     // opaque guest identifier; website generates UUIDs
  *   conversation_id?: string, // for multi-turn continuity
@@ -91,8 +90,11 @@ async function handlePost(req: Request) {
   const parsed = validateConciergeRequest(value)
   if (!parsed.valid) return jsonWithCors({ error: parsed.error }, { status: 400, request: req })
   const body = parsed.body
-  if(body.host==='zaria'&&(!zariaChatEnabled()||body.surface!=='web-chat'))return jsonWithCors({error:'Zaria is not available on this surface.'},{status:404,request:req,noStore:true})
-  const host = getHost(body.host)!
+  const roomTextHost = isRoomTextHost(body.host) ? body.host : null
+  if (roomTextHost && body.surface !== 'web-chat') {
+    return jsonWithCors({ error: 'This host is available through the Café Sativa website chat.' }, { status: 400, request: req, noStore: true })
+  }
+  const host = roomTextHost ? getRoomTextHost(roomTextHost) : getHost(body.host)!
   const surface = body.surface
   const performing = () => jsonWithCors({ error: STAGE_HOST_ON_STAGE, code: 'host_performing' }, { status: 409, request: req, noStore: true })
   if (stageHostIsPerforming(host.id)) return performing()
@@ -106,7 +108,7 @@ async function handlePost(req: Request) {
     return jsonWithCors({ error: 'Chat identity is temporarily unavailable.', code: 'auth_unavailable' }, { status: 503, request: req, noStore: true })
   }
   const userId = userData?.user?.id ?? null
-  const privateZariaQa=body.host==='zaria'?privateZariaMember(req.url,userId):null
+  const privateZariaQa = body.host === 'zaria' ? privateZariaMember(req.url, userId) : null
 
   const sessionId = body.session_id
   if (!conciergeRequesterMatches(req, userId, sessionId)) {
@@ -122,7 +124,7 @@ async function handlePost(req: Request) {
   // Resolve tier
   const admin = createAdminClient()
   let tier: Tier = userId ? 'explorer' : 'anonymous'
-  if (userId&&!privateZariaQa) {
+  if (userId && !privateZariaQa) {
     const { data: memRow, error: membershipError } = await admin
       .from('memberships')
       .select('tier, status, current_period_end')
@@ -149,7 +151,11 @@ async function handlePost(req: Request) {
   }
 
   let canonicalHost
-  try {canonicalHost=await canonicalConciergeHost(host.id)}catch{}
+  try {
+    canonicalHost = roomTextHost
+      ? (await canonicalRoomTextHosts(AbortSignal.timeout(2500)))[roomTextHost]
+      : await canonicalConciergeHost(host.id)
+  } catch {}
   if(!canonicalHost)return jsonWithCors({error:'The approved host context is temporarily unavailable. Please retry; no substitute identity was used.'},{status:503,request:req})
   let liveProgramming='Current programming could not be verified. Do not invent dates or availability.'
   let verifiedEvents: EventRow[] = []
@@ -159,8 +165,8 @@ async function handlePost(req: Request) {
     liveProgramming=JSON.stringify({features:features.slice(0,6).map(item=>({title:item.title,category:item.site_category,releaseAt:item.release_at,released:item.released,overview:item.copy_final.slice(0,1200)})),events:events.map(conciergeEventFacts)})
   }catch{}
 
-  const gallery = host.id==='zaria' ? await zariaGrounding(body.room_id) : null
-  if(gallery) liveProgramming = gallery.liveProgramming
+  const gallery = host.id === 'zaria' ? await zariaGrounding(body.room_id) : null
+  if (gallery) liveProgramming = gallery.liveProgramming
 
   // Find or create conversation. We key by (user_id or session_id) +
   // host_agent. Same user talking to Laviche on web and again on mall
@@ -370,7 +376,7 @@ async function handlePost(req: Request) {
       conversation_id: conversationId,
       host: host.id,
       remaining: rate.remaining,
-      ...(gallery?{gallery_links:gallery.links}:{}),
+      ...(gallery ? { gallery_links: gallery.links } : {}),
       memory_saved: !persistError,
       ...(persistError ? { warning: 'Your reply was delivered, but this turn could not be saved for future conversation memory.' } : {}),
     },

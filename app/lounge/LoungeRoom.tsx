@@ -122,31 +122,59 @@ export function LoungeRoom({
   const [stageReportQueue, setStageReportQueue] = useState<{ id: string; content: string }[]>([])
   const [stageReportStatus, setStageReportStatus] = useState('')
   const [stageReporting, setStageReporting] = useState(false)
+  const stageReportRevision = useRef(0)
   const questionRef = useRef<{ id: string; question: string; host: string } | null>(null)
   const inboxRevision = useRef(0)
   const [drafting, setDrafting] = useState(false)
   useEffect(() => {
+    // Never display a stale private report queue while moderation is unverified.
+    const clearReportView = () => {
+      setStageReportQueue([])
+      setStageReportsReady(false)
+    }
+    clearReportView()
+    setStageHidden(new Set())
     if (!stageReports) return
-    setStageReportsReady(false)
     const controller = new AbortController()
-    let timer: ReturnType<typeof setTimeout>
+    let reading = false
     async function refresh() {
+      if (document.hidden || reading || controller.signal.aborted) return
+      reading = true
+      const revision = stageReportRevision.current
+      const current = () => !document.hidden && !controller.signal.aborted && revision === stageReportRevision.current
       try {
-        const res = await fetch('/api/lounge/stage-reports?' + new URLSearchParams({ roomId }), { signal: controller.signal })
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(3000)])
+        const res = await fetch('/api/lounge/stage-reports?' + new URLSearchParams({ roomId }), { signal, cache: 'no-store' })
         const data = res.ok ? await res.json() : null
-        if (controller.signal.aborted) return
-        if (Array.isArray(data?.hidden)) setStageHidden(prev => new Set([...prev, ...data.hidden]))
-        setStageReportsReady(Array.isArray(data?.hidden))
-        setStageReportQueue(Array.isArray(data?.pending) ? data.pending : [])
+        if (!current()) return
+        if (!Array.isArray(data?.hidden)) {
+          clearReportView()
+          return
+        }
+        setStageHidden(prev => new Set([...prev, ...data.hidden]))
+        setStageReportsReady(true)
+        setStageReportQueue(Array.isArray(data.pending) ? data.pending : [])
       } catch {
-        if (!controller.signal.aborted) { setStageReportQueue([]); setStageReportsReady(false) }
-      } finally {
-        if (!controller.signal.aborted) timer = setTimeout(refresh, 3500)
+        if (current()) clearReportView()
+      } finally { reading = false }
+    }
+    const visibilityChanged = () => {
+      if (document.hidden) {
+        stageReportRevision.current++
+        clearReportView()
+      } else {
+        void refresh()
       }
     }
     void refresh()
-    return () => { controller.abort(); clearTimeout(timer) }
-  }, [roomId, stageReports])
+    const timer = setInterval(() => void refresh(), 3500)
+    document.addEventListener('visibilitychange', visibilityChanged)
+    return () => {
+      controller.abort()
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', visibilityChanged)
+    }
+  }, [roomId, userId, stageReports])
 
   async function sendStageReport(messageId: string, action?: 'remove' | 'dismiss') {
     if (!stageReports || stageReporting) return
@@ -160,7 +188,10 @@ export function LoungeRoom({
       if (!res.ok) throw new Error(data.error || 'Could not reach Stage moderation.')
       const hidden = ['hidden_by_laviche','hidden_by_staff'].includes(data.status) || (data.resolved && action === 'remove')
       if (hidden) setStageHidden(prev => new Set([...prev, messageId]))
-      if (data.resolved) setStageReportQueue(prev => prev.filter(item => item.id !== messageId))
+      if (data.resolved) {
+        stageReportRevision.current++
+        setStageReportQueue(prev => prev.filter(item => item.id !== messageId))
+      }
       setStageReportStatus(data.resolved ? 'Report resolved.' : data.status === 'hidden_by_laviche' ? 'Laviche hid the repeated link.' :
         data.status === 'hidden_by_staff' ? 'A moderator hid this message.' :
         data.status === 'dismissed' ? 'A moderator already reviewed this message.' : 'Report sent privately for review.')

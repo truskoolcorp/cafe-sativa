@@ -228,6 +228,18 @@ export function LoungeRoom({
   const canDraft = conciergeDrafts && (privateRoom ? rehearsalDraftModerator : isStaff || premiereDraftModerator)
 
   useEffect(() => {
+    // A private inbox is only valid for the current room, account and visible tab.
+    const clearReview = () => {
+      setPendingQuestions([])
+      setInboxModerator(false)
+      setReviewId(null)
+      setReviewText('')
+    }
+    const clearInbox = () => {
+      setOwnQuestions([])
+      clearReview()
+    }
+    clearInbox()
     if (!stageHostInbox) return
     const abort = new AbortController()
     let reading = false
@@ -235,23 +247,44 @@ export function LoungeRoom({
       if (document.hidden || reading || abort.signal.aborted) return
       reading = true
       const revision = inboxRevision.current
+      const current = () => !abort.signal.aborted && !document.hidden && revision === inboxRevision.current
       try {
-        const res = await fetch(`/api/lounge/stage-questions?roomId=${encodeURIComponent(roomId)}`, { signal: abort.signal, cache: 'no-store' })
-        if (!res.ok) return
-        const data = await res.json()
-        if (!abort.signal.aborted && revision === inboxRevision.current && Array.isArray(data.mine) && Array.isArray(data.pending)) {
-          setOwnQuestions(data.mine)
-          setPendingQuestions(data.pending)
-          setInboxModerator(data.moderator === true)
+        const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(4000)])
+        const res = await fetch(`/api/lounge/stage-questions?roomId=${encodeURIComponent(roomId)}`, { signal, cache: 'no-store' })
+        const data = res.ok ? await res.json() : null
+        if (!current()) return
+        if (!Array.isArray(data?.mine) || !Array.isArray(data?.pending)) {
+          clearInbox()
+          return
         }
-      } catch { /* preserve the last confirmed receipts */ }
-      finally { reading = false }
+        setOwnQuestions(data.mine)
+        if (data.moderator === true) {
+          setPendingQuestions(data.pending)
+          setInboxModerator(true)
+        } else {
+          clearReview()
+        }
+      } catch {
+        if (current()) clearInbox()
+      } finally { reading = false }
+    }
+    const visibilityChanged = () => {
+      if (document.hidden) {
+        inboxRevision.current++
+        clearInbox()
+      } else {
+        void refresh()
+      }
     }
     void refresh()
     const timer = setInterval(() => void refresh(), 5000)
-    document.addEventListener('visibilitychange', refresh)
-    return () => { abort.abort(); clearInterval(timer); document.removeEventListener('visibilitychange', refresh) }
-  }, [roomId, stageHostInbox])
+    document.addEventListener('visibilitychange', visibilityChanged)
+    return () => {
+      abort.abort()
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', visibilityChanged)
+    }
+  }, [roomId, userId, stageHostInbox])
 
   async function sendPrivateQuestion(question: string) {
     if (question.length > 600) return

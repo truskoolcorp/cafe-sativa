@@ -48,3 +48,7 @@ The previously published archive remains unchanged by request. Its existing repl
 The original “Already Gone” premiere does not have a database end time. The adapter uses its existing canonical Q&A cutoff only when the original premiere identity still matches and the stored end is absent. Later programs must supply their own stored end.
 
 The manifest, flags, and private storage are operational prerequisites. This change supplies no media, schedule changes, live configuration, or approval for any show.
+
+## December 4 storage readback
+
+The production replay bucket remains private. It contains one MP4 matching the existing published “Already Gone” archive row, but no locked master approval, production recorder source, or derived as-aired receipt objects in the three documented prefixes. This verifies stored state only: it does not prove full capture, correct transitions or allowed/denied playback. Preserve the existing archive, and do not enable automatic publication on this readback.

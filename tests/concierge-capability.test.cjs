@@ -60,6 +60,8 @@ function harness({ env = {}, userId = null, authError = null } = {}) {
       process: { env: { ANTHROPIC_API_KEY: 'synthetic-test-only', ...env } },
       console: { error() {} }, fetch() { throw Error('Real network is forbidden in this test') },
       require(name) {
+        if (name === 'node:crypto') return require('node:crypto')
+        if (name === '@/app/gallery/debut-work') return load('app/gallery/debut-work.ts')
         if (Object.hasOwn(mocks, name)) return mocks[name]
         if (name.startsWith('@/')) return load(name.slice(2) + '.ts')
         if (name.startsWith('.')) return load(path.join(path.dirname(file), name) + '.ts')

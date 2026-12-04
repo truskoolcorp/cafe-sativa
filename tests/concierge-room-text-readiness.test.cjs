@@ -9,6 +9,7 @@ function harness({ rows = [], live = true, configured = true, origin = true, adm
   function load(file) {
     const c = { exports: {}, AbortSignal, process: { env: configured ? { ANTHROPIC_API_KEY: 'test-only' } : {} },
       require(name) {
+        if (name === '@/lib/gallery/zaria') return load('lib/gallery/zaria.ts')
         if (name.endsWith('/glyph-live')) return { liveGlyphCharacters: async () => { reads++; return { live, characters: rows } } }
         if (name.endsWith('/host-portraits')) return { PUBLIC_HOST_CHARACTERS: {} }
         if (name.endsWith('/request-origin')) return { conciergeOriginAllowed: () => origin }

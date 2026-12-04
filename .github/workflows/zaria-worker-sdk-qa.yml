@@ -60,7 +60,7 @@ jobs:
           docker build --tag zaria-worker:qacheck .
           test "$(docker inspect -f '{{.Config.User}}' zaria-worker:qacheck)" = "10001:10001"
           guard="$(docker run --rm --network none zaria-worker:qacheck 2>&1)" && exit 1
-          test "$guard" = "Private Zaria worker unavailable"
+          test "$guard" = "Private pilot disabled"
           docker run --rm -i --network none zaria-worker:qacheck python - <<'PY'
           from core import Settings, Unavailable
           from livekit.plugins import silero

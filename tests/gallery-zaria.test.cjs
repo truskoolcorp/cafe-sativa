@@ -227,5 +227,9 @@ test('Zaria renders the public approved portrait derivative and keeps generated 
   assert.equal(policy.zariaChatDisplay('*[Explore the Gallery](/gallery)** — first stop'), 'Explore the Gallery — first stop')
   assert.equal(policy.zariaChatDisplay('## Try this\n\n**An artwork** and _its artist_.'), 'Try this\n\nAn artwork and its artist.')
   assert.equal(policy.zariaChatDisplay('[Safe link label](https://untrusted.invalid)'), 'Safe link label')
-  assert.match(fs.readFileSync('app/ask/page.tsx','utf8'),/avatar: ZARIA_DISPLAY_PORTRAIT/)
+  // The current approved room-host directory uses the standardized Gallery photo.
+  const ask = fs.readFileSync('app/ask/page.tsx','utf8')
+  assert.match(ask,/id: 'zaria',[\s\S]*?avatar: '\/rooms\/zaria-gallery-host\.webp'/)
+  assert.match(ask,/zariaChatDisplay\(m\.content\)/)
+  assert.match(fs.readFileSync('lib/content/public-rooms.ts','utf8'),/gallery: \{[^\n]*image: '\/rooms\/zaria-gallery-host\.webp'/)
 })

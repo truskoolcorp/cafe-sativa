@@ -21,6 +21,13 @@ The flyer ID is shared by the two channel observations; it is not two independen
 
 For later verification, retain a brand-scoped provider export and exact approved bindings separately. Run `scripts/stage-metricool-receipt.cjs` where the required binding fields are present, then verify each Meta permalink independently. The reconciler requires the provider identifier to match the exact linked post and holds observations with nonempty first comments or enabled link shortening. Do not requeue these historical posts to resolve missing evidence.
 
+### December 4 channel post analytics cross-check
+
+An additional read-only query of Metricool brand 7605217's Facebook and Instagram **post analytics** (November 29–December 2, Central), separate from its planner export, returned one feed-post observation per channel. Each caption exactly matched the corresponding November 30 planner reminder. This is channel analytics evidence via Metricool, not a direct logged-out observation or retrospective approval binding.
+
+- **Instagram — corroborated by channel analytics:** planner `438915077` and the analytics row both point to [DgYpTYciPiZ](https://www.instagram.com/p/DgYpTYciPiZ/). The analytics row supplies the Instagram media ID `18134777251696413` and reported organic reach of 5. It does not establish independent public visibility.
+- **Facebook — exact destination unresolved:** planner `438116011` lists [1194631929759567](https://facebook.com/1172464628642964/posts/1194631929759567). The same caption appears in post analytics under raw ID `105363501666032_1194631943092899` with permalink [1194631943092899](https://facebook.com/1172464628642964/posts/1194631943092899). Neither permalink was independently readable on December 4. Keep both observations separate until the Page activity or a direct view confirms which post was published; the mismatch alone does not prove duplicate publication or authorize a repost.
+
 ## Still open
 
 - Moderation, private handoff and show-phase behavior on the protected deployment with two real, separately signed-in attendees, a scoped moderator, and server writes isolated from production.

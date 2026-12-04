@@ -62,11 +62,18 @@ export function validStageProgram(program: StageProgram) {
 }
 
 export function validStageProgramCta(cta: StageProgramCta) {
-  if (!idPattern.test(cta.id) || !cta.label.trim()) return false
-  if (cta.verification === 'held') return !cta.destination && Boolean(cta.heldReason?.trim())
-  if (!cta.destination || !cta.verificationEvidence?.trim()) return false
+  if (!cta || typeof cta.id !== 'string' || idPattern.exec(cta.id)?.[0] !== cta.id ||
+      typeof cta.label !== 'string' || !cta.label.trim() ||
+      !['artist', 'music', 'product', 'event', 'membership'].includes(cta.kind)) return false
+  if (cta.verification === 'held') {
+    return cta.destination === undefined && typeof cta.heldReason === 'string' && Boolean(cta.heldReason.trim())
+  }
+  if (cta.verification !== 'verified' || typeof cta.verificationEvidence !== 'string' || !cta.verificationEvidence.trim() ||
+      typeof cta.destination !== 'string' || !/^https:\/\/[^/]/.test(cta.destination) ||
+      /[\s\\\u0000-\u001f\u007f]/u.test(cta.destination)) return false
   try {
-    return new URL(cta.destination).protocol === 'https:'
+    const url = new URL(cta.destination)
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port
   } catch {
     return false
   }

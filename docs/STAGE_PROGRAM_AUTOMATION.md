@@ -98,6 +98,8 @@ A show is interactive only when at least one real audience capability is live an
 
 Chat requires authenticated moderator controls, rate limiting, block/remove capability, audit history, and a visible report path. AI hosts may assist moderation but may not silently change policy, publish private data, or override a human moderator.
 
+Reusable Stage plans may define poll and trivia cues as offsets from the approved performance start. Keep the cue plan server-side; audience responses must be scoped to the exact signed-in room and show, and a trivia answer may be sent only after both its reveal time and a confirmed reveal for that cue. The chat tally can use a complete server-side snapshot: a signed-in attendee's first visible, in-window, stand-alone option ID counts, and the output contains only aggregate option totals. It holds on partial or contradictory inputs. The model does not read chat on its own, open a widget, or prove moderated participation. Until those checks are hosted and verified, use the approved chat fallback and host-led tally.
+
 ## Commerce and attribution
 
 Every shoppable or affiliate action must carry:

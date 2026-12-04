@@ -586,6 +586,7 @@ function AskInner() {
     }
   }
 
+  const voiceRequester = requesterRef.current
   const activeHostMeta = HOSTS.find((h) => h.id === activeHost)!
   const ActiveHostIcon = activeHostMeta.icon
 
@@ -801,9 +802,15 @@ function AskInner() {
           )}
 
           {voiceHost && <div className="px-4 lg:px-6">
-            <LiveVoiceConversation key={voiceHost + ':' + (voiceHost === 'zaria' ? galleryWork ?? '' : '')} host={voiceHost} galleryWork={voiceHost === 'zaria' ? galleryWork : null} conversationId={conversationIdRef.current}
-              signedIn={Boolean(isSignedIn)} onActive={setLiveActive}
-              onStart={() => { voiceModeRef.current = false; setVoiceMode(false); stopListening(); stopAudio() }} />
+            <LiveVoiceConversation key={voiceHost + ':' + voiceRequester + ':' + (voiceHost === 'zaria' ? galleryWork ?? '' : '')} host={voiceHost} galleryWork={voiceHost === 'zaria' ? galleryWork : null} conversationId={conversationIdRef.current}
+              signedIn={Boolean(isSignedIn)} requester={voiceRequester} onActive={setLiveActive}
+              onConversation={id => {
+                if (!mountedRef.current || activeHostRef.current !== voiceHost || requesterRef.current !== voiceRequester) return false
+                conversationIdRef.current = id
+                chatStorage.saveConversation(voiceHost, voiceRequester, id)
+                return true
+              }}
+              onStart={() => { if (sendingRef.current) return false; voiceModeRef.current = false; setVoiceMode(false); stopListening(); stopAudio(); return true }} />
           </div>}
 
           {/* Composer */}

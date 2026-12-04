@@ -179,6 +179,7 @@ test('session endpoint signs Zaria admission only with the isolated key and choo
  let user={id:grant.userId,is_anonymous:false}
  let selectedHost='zaria'
  const signatures=[]
+ let inserts=0, recentId=null, lastInsert=null
  class Token{
   constructor(key,secret,opts){this.key=key;this.secret=secret;this.opts=opts}
   addGrant(value){this.grant=value}
@@ -189,14 +190,14 @@ test('session endpoint signs Zaria admission only with the isolated key and choo
   '@/lib/gallery/zaria':policy,'@/lib/gallery/zaria-voice-v1':bridge,'@/lib/gallery/zaria-answer':{zariaGrounding:async()=>({links:[]})},
   'livekit-server-sdk':{AccessToken:Token,RoomConfiguration:Config,RoomAgentDispatch:Config,TrackSource:{MICROPHONE:1}},
   '@/lib/supabase/server':{createClient:()=>({auth:{getUser:async()=>({data:{user}})}})},
-  '@/lib/supabase/admin':{createAdminClient:()=>({from:()=>({select(){return this},eq(){return this},async maybeSingle(){return{data:{user_id:grant.userId,session_id:null,host_agent:selectedHost,ended_at:null}}}})})},
+  '@/lib/supabase/admin':{createAdminClient:()=>({from:()=>({columns:'',select(c){this.columns=c;return this},eq(){return this},gte(){return this},is(){return this},order(){return this},limit(){return this},insert(v){inserts++;lastInsert=v;return this},async single(){return{data:{id:grant.conversationId}}},async maybeSingle(){return{data:this.columns==='id'?(recentId?{id:recentId}:null):{user_id:grant.userId,session_id:null,host_agent:selectedHost,ended_at:null}}}})})},
   '@/lib/content/concierge-canon':{canonicalConciergeHost:async()=>({voiceId:policy.ZARIA_VOICE.id})},
   '@/lib/concierge/conversation-access':compile('lib/concierge/conversation-access.ts'),
   '@/lib/concierge/livekit-session':grants,
   '@/lib/events/stage-host-availability':{stageHostIsPerforming:()=>false},
  })
- const makeRequest=()=>new Request(origin+'/api/concierge/livekit/session',{method:'POST',
-  headers:{origin,'content-type':'application/json'},body:JSON.stringify({host:selectedHost,conversation_id:grant.conversationId})})
+ const makeRequest=(id=grant.conversationId,requester=`user:${grant.userId}`)=>new Request(origin+'/api/concierge/livekit/session',{method:'POST',
+  headers:{origin,'content-type':'application/json','x-concierge-requester':requester},body:JSON.stringify({host:selectedHost,conversation_id:id})})
  try{
   assert.equal((await session.GET(new Request(origin+'/api/concierge/livekit/session?host=zaria'))).status,200)
   const allowed=await session.POST(makeRequest())
@@ -216,6 +217,21 @@ test('session endpoint signs Zaria admission only with the isolated key and choo
   assert.equal((await shared.json()).server_url,cfg.LIVEKIT_URL)
   assert.equal(signatures[1].key,cfg.LIVEKIT_API_KEY)
   assert.equal(signatures[1].agent,'cafe-sativa-hosts')
+  assert.equal((await session.POST(makeRequest(null))).status,400)
+  selectedHost='zaria'
+  process.env.CS_ZARIA_PREVIEW_LIVEKIT_URL=cfg.CS_ZARIA_PREVIEW_LIVEKIT_URL
+  assert.equal((await session.POST(makeRequest(null,'user:wrong'))).status,403)
+  assert.equal(inserts,0)
+  const first=await session.POST(makeRequest(null))
+  assert.equal(first.status,201)
+  assert.equal((await first.json()).conversation_id,grant.conversationId)
+  assert.equal(inserts,1)
+  assert.equal(lastInsert.user_id,grant.userId)
+  assert.equal(lastInsert.host_agent,'zaria')
+  assert.equal(lastInsert.session_id,null)
+  recentId=grant.conversationId
+  assert.equal((await session.POST(makeRequest(null))).status,201)
+  assert.equal(inserts,1)
  }finally{
   for(const [key,value] of Object.entries(saved)){if(value===undefined)delete process.env[key];else process.env[key]=value}
  }

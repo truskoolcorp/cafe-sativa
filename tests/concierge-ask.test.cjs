@@ -80,6 +80,7 @@ function client({ blockedStorage = false, hostParam = null, roomTextHosts = [], 
     flush, requests, items,
     links: () => all(tree).filter(node => node?.props?.href).map(node => node.props.href),
     textarea: () => all(tree).find(node => node?.type === 'textarea'),
+    voice: () => all(tree).find(node => node?.type === 'LiveVoiceConversation')?.props,
     text: () => all(tree).filter(node => typeof node === 'string').join(' '),
     hostCards: () => all(tree).filter(node => node?.type === 'article').map(node => ({
       text: all(node).filter(child => typeof child === 'string').join(' '),
@@ -241,4 +242,22 @@ test('Zaria artwork deep links retain verified Gallery navigation and the privat
   h.switchHost('ahnika')
   await h.flush()
   assert.ok(!h.links().includes('/gallery/blue-hour'))
+})
+
+test('Zaria voice-first shares the server-issued conversation with subsequent text and rejects stale identity callbacks', async () => {
+  const h=client({hostParam:'zaria',roomTextHosts:['zaria'],zariaVoice:true})
+  await h.flush()
+  h.changeUser(ID)
+  await h.flush()
+  const voice=h.voice()
+  assert.equal(voice.conversationId,null)
+  assert.equal(voice.requester,`user:${ID}`)
+  assert.equal(voice.onConversation(CONVERSATION),true)
+  await h.flush()
+  h.type('Continue by text')
+  const send=h.send()
+  assert.equal(JSON.parse(h.requests[0].init.body).conversation_id,CONVERSATION)
+  h.respond();await send
+  h.changeUser('another-user');await h.flush()
+  assert.equal(voice.onConversation(CONVERSATION),false)
 })

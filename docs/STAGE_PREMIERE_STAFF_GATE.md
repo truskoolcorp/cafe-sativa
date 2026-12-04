@@ -24,3 +24,9 @@ The protected test needs an explicit preview-only room/window binding across the
 Record the exact commit/deployment and separate application session roles before the run. Verify that the report persists in the isolated database and that both viewers see the suppression, while the ordinary-message report and sensitive question remain visible only to scoped staff. Verify the performer is blocked during playback (including at the database write boundary) but can reply on either side, and that Laviche stays available during playback. Neither synthetic tests nor playback-only rehearsal satisfy these checks.
 
 If any required hosted receipt is missing, leave public activation off and report the actual blocker.
+
+## December 4 database readback
+
+Production recorded the Stage premiere report lane as migration `20261203225303`; the repository file is versioned `20261128191753_stage_premiere_report_lane.sql`. Read-only comparison confirmed the deployed bodies of the report, report-state, staff-review and performer-write-gate functions exactly match the repository bodies after trimming leading/trailing whitespace. The three report function grants are visible to `service_role`, not `anon` or `authenticated`, and the performer write trigger is enabled. Do not replay the migration solely because the repository timestamp differs; reconcile migration history through the normal database release review before any future migration operation.
+
+The isolated rehearsal project, checked separately, did not have either preview-only report/answer function or the rehearsal slot table. It had no active viewer or moderator invitations. Installing and validating those pieces in the authorized isolated environment is a separate gate. Production catalog parity is not a signed-in rehearsal, a grant, or authority to turn on public staff features.

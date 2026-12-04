@@ -28,6 +28,12 @@ An additional read-only query of Metricool brand 7605217's Facebook and Instagra
 - **Instagram — corroborated by channel analytics:** planner `438915077` and the analytics row both point to [DgYpTYciPiZ](https://www.instagram.com/p/DgYpTYciPiZ/). The analytics row supplies the Instagram media ID `18134777251696413` and reported organic reach of 5. It does not establish independent public visibility.
 - **Facebook — exact destination unresolved:** planner `438116011` lists [1194631929759567](https://facebook.com/1172464628642964/posts/1194631929759567). The same caption appears in post analytics under raw ID `105363501666032_1194631943092899` with permalink [1194631943092899](https://facebook.com/1172464628642964/posts/1194631943092899). Neither permalink was independently readable on December 4. Keep both observations separate until the Page activity or a direct view confirms which post was published; the mismatch alone does not prove duplicate publication or authorize a repost.
 
+## December 5 production interaction ledger check
+
+A read-only aggregate checked the dedicated `ahnika-already-gone` room from doors (December 1 at 05:45 UTC) up to, but not including, the production event's stored end (06:16:39.700 UTC). Exactly one matching room was present. Its production ledger contained zero persisted Lounge chat messages, Stage host questions, or Stage premiere reports created during that window. No attendee identifiers or message contents were read.
+
+This does not establish that nobody attended, that chats or moderation were exercised, or that the service failed. It does establish that these production records cannot serve as evidence of a staffed interaction. Host moderation and private handoff remain unverified; do not reopen the historical room or backfill exercise traffic.
+
 ## Still open
 
 - Moderation, private handoff and show-phase behavior on the protected deployment with two real, separately signed-in attendees, a scoped moderator, and server writes isolated from production.

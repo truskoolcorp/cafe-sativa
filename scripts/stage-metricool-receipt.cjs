@@ -18,25 +18,40 @@ function localTime(time) {
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}`
 }
 
+// The exact-caption canary never delegates extra copy or URL rewriting to Metricool.
+function hasUnreviewedPostOptions(post) {
+  return (post.firstCommentText != null && post.firstCommentText !== '') ||
+    (post.shortener != null && post.shortener !== false)
+}
+
 function parsePublicUrl(input, network) {
   if (typeof input !== 'string') return null
   try {
     const url = new URL(input)
     if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash) return null
     if (network === 'facebook' && ['facebook.com', 'www.facebook.com'].includes(url.hostname)) {
-      const path = /^\/(?:reel\/\d+|[^/]+\/posts\/[\w-]+)\/?$/.test(url.pathname)
-      const permalink = ['/permalink.php', '/story.php'].includes(url.pathname) &&
-        /^\w+$/.test(url.searchParams.get('story_fbid') ?? '') && decimal.test(url.searchParams.get('id') ?? '')
-      if (path || permalink) {
+      const pathKey = /^\/(?:reel\/(\d+)|[^/]+\/posts\/([\w-]+))\/?$/.exec(url.pathname)
+      const storyKeys = url.searchParams.getAll('story_fbid')
+      const permalink = ['/permalink.php', '/story.php'].includes(url.pathname) && storyKeys.length === 1 &&
+        /^\w+$/.test(storyKeys[0]) && decimal.test(url.searchParams.get('id') ?? '')
+      if (pathKey || permalink) {
         const page = /^\/(\d+)\/posts\//.exec(url.pathname)?.[1]
         const permalinkPages = permalink ? url.searchParams.getAll('id') : []
-        return { href: url.href, pageId: page ?? (permalinkPages.length === 1 ? permalinkPages[0] : null) }
+        return { href: url.href, pageId: page ?? (permalinkPages.length === 1 ? permalinkPages[0] : null), postKey: pathKey?.[1] ?? pathKey?.[2] ?? storyKeys[0] }
       }
     }
-    if (network === 'instagram' && ['instagram.com', 'www.instagram.com'].includes(url.hostname) &&
-        /^\/(?:p|reel)\/[\w-]+\/?$/.test(url.pathname)) return { href: url.href }
+    if (network === 'instagram' && ['instagram.com', 'www.instagram.com'].includes(url.hostname)) {
+      const postKey = /^\/(?:p|reel)\/([\w-]+)\/?$/.exec(url.pathname)?.[1]
+      if (postKey) return { href: url.href, postKey }
+    }
   } catch { /* An unfamiliar link is not evidence. */ }
   return null
+}
+
+function providerPostKey(value, network) {
+  if (/^[A-Za-z0-9_-]+$/.exec(value)?.[0] === value) return value
+  // Metricool's Café Sativa Instagram observations may use a permalink as the ID.
+  return network === 'instagram' ? parsePublicUrl(value, network)?.postKey : undefined
 }
 
 function readStageReceipts(bindings, observations, now = Date.now()) {
@@ -68,12 +83,14 @@ function readStageReceipts(bindings, observations, now = Date.now()) {
         digest(post.text) !== captionSha256 || post.publicationDate?.timezone !== zone ||
         post.publicationDate?.dateTime !== localTime(scheduled) || post.autoPublish !== true || post.draft !== false ||
         !Array.isArray(post.media) || post.media.length !== 1 || post.media[0] !== mediaUrl ||
-        !Array.isArray(post.providers) || post.providers.length !== 1 || post.providers[0]?.network !== network) return result('binding_mismatch')
+        !Array.isArray(post.providers) || post.providers.length !== 1 || post.providers[0]?.network !== network ||
+        hasUnreviewedPostOptions(post)) return result('binding_mismatch')
     const [provider] = post.providers
     if (provider.status === 'PENDING') return result(expired ? 'overdue_unconfirmed' : 'scheduled')
     if (provider.status !== 'PUBLISHED') return result('provider_unconfirmed')
     const link = parsePublicUrl(provider.publicUrl, network)
     if (now < scheduled || typeof provider.id !== 'string' || !provider.id.trim() || !link) return result('provider_unconfirmed')
+    if (providerPostKey(provider.id, network) !== link.postKey) return result('provider_identity_mismatch')
     const evidence = { providerId: provider.id, publicUrl: link.href, publiclyVerified: false }
     if (network === 'facebook' && link.pageId !== expectedFacebookPageId) {
       return { ...result(link.pageId ? 'destination_mismatch' : 'destination_unconfirmed'), ...evidence,
@@ -95,4 +112,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { readStageReceipts }
+module.exports = { readStageReceipts, hasUnreviewedPostOptions }

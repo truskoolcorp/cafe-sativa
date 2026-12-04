@@ -3,6 +3,7 @@
 const { readFileSync } = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { createInterface } = require('node:readline/promises');
+const { setTimeout: pause } = require('node:timers/promises');
 
 const ORIGIN = 'https://www.cafe-sativa.com';
 const INGRESS = '/api/content/stage-recorder';
@@ -103,6 +104,38 @@ async function measureServedMedia(page, plan) {
   }, { path: plan.mediaPath, totalBytes: plan.mediaBytes });
 }
 
+async function submitRecorderPacket(packet, send, beforeRetry) {
+  // Reuse the exact signed witnesses, session IDs and observed timestamps.
+  // The server accepts an identical stored source but never overwrites it.
+  const body = JSON.stringify(packet);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await send(body);
+    if ((result.status === 201 && result.state === 'recorded') ||
+        (result.status === 200 && result.state === 'already_recorded')) return result.state;
+    if (attempt === 0 && [0, 502, 503, 504].includes(result.status)) {
+      await beforeRetry();
+      continue;
+    }
+    throw Error(result.status === 409 ? 'Production held the playback evidence for review; it was not resubmitted' :
+      'Production did not confirm the playback evidence');
+  }
+}
+
+function sendRecorderPacket(page, body) {
+  return page.evaluate(async ({ origin, path, body }) => {
+    if (location.origin !== origin) return { status: 403 };
+    let response;
+    try {
+      response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
+        redirect: 'manual', signal: AbortSignal.timeout(65_000) });
+    } catch { return { status: 0 }; }
+    if (response.type === 'opaqueredirect') return { status: 403 };
+    if (response.status !== 200 && response.status !== 201) return { status: response.status };
+    try { return { status: response.status, state: (await response.json())?.state }; }
+    catch (error) { return { status: error instanceof SyntaxError ? response.status : 0 }; }
+  }, { origin: ORIGIN, path: INGRESS, body });
+}
+
 async function run(plan) {
   const { chromium } = require('playwright');
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
@@ -131,13 +164,11 @@ async function run(plan) {
     const [plays, origin] = await Promise.all([capture, measure]);
     if ((await terminal.question('Did both witnesses hear the actual show audio through the full cut? After the canonical event is marked complete, type HEARD AND COMPLETE to save the private playback evidence: ')).trim() !== 'HEARD AND COMPLETE') return;
     const packet = assembleReport(plan, witnesses, plays.map(p => ({ ...p, audioConfirmed: true })), origin, Date.now());
-    const result = await admin.evaluate(async ({ path, packet }) => {
-      const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(packet), redirect: 'error' });
-      const data = await response.json();
-      return { status: response.status, state: data.state };
-    }, { path: INGRESS, packet });
-    if (![200, 201].includes(result.status)) throw Error(`Recorder held by production (${result.status}); no archive was published by the recorder`);
-    process.stdout.write(`Production source: ${result.state}. Archive publication is a separate worker check.\n`);
+    const state = await submitRecorderPacket(packet, body => sendRecorderPacket(admin, body), async () => {
+      process.stdout.write('No save confirmation from production. Checking once with the identical evidence; no new capture will be created.\n');
+      await pause(1000);
+    });
+    process.stdout.write(`Production source: ${state}. Archive publication is a separate worker check.\n`);
   } finally { terminal.close(); await browser.close(); }
 }
 
@@ -150,4 +181,4 @@ if (require.main === module) {
   }).catch(() => { console.error('Recorder did not confirm a complete production source. Review account, window, duration and exact master bindings.'); process.exitCode = 1; });
 }
 
-module.exports = { parsePlan, assembleReport };
+module.exports = { parsePlan, assembleReport, submitRecorderPacket };

@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
-const { validStageProgram, validStageActivityPlan, stageActivityForAudience } = require('../lib/events/stage-program.ts')
+const { validStageProgram, validStageActivityPlan, stageActivityForAudience, stageActivityTally } = require('../lib/events/stage-program.ts')
 
 const poll = {
   id: 'opening-poll', kind: 'poll', prompt: 'What set would you like next?',
@@ -62,4 +62,41 @@ test('future prompts, private fields, and trivia answer IDs stay out of the audi
   assert.equal(revealed.correctOptionId, 'a')
   assert.deepEqual(stageActivityForAudience(plan, 145_000, confirm), [])
   assert.deepEqual(stageActivityForAudience(plan, NaN, confirm), [])
+})
+
+const scope = {
+  programId: 'sample-program', roomId: 'sample-room', cueId: trivia.id, offsetMs: 132_000,
+  confirmedReveals: new Set([trivia.id]), complete: true,
+}
+const row = (messageId, overrides = {}) => ({
+  messageId, programId: scope.programId, roomId: scope.roomId, attendeeId: 'first-attendee',
+  role: 'signed_in_attendee', visible: true, offsetMs: 120_000, text: ' A ', ...overrides,
+})
+
+test('tally uses the earliest valid stand-alone choice per scoped attendee and returns only totals', () => {
+  const rows = [
+    row('later-message', { offsetMs: 125_000, text: 'b' }), row('first-message'),
+    row('second-message', { attendeeId: 'second-attendee', text: 'b' }),
+    row('first-message'),
+    row('guest-message', { attendeeId: 'guest', role: 'guest' }), row('staff-message', { attendeeId: 'staff', role: 'staff' }),
+    row('hidden-message', { attendeeId: 'hidden', visible: false }), row('other-room', { attendeeId: 'other', roomId: 'elsewhere' }),
+    row('other-show', { attendeeId: 'other-show', programId: 'elsewhere' }),
+    row('early-message', { attendeeId: 'early', offsetMs: 119_999 }),
+    row('late-message', { attendeeId: 'late', offsetMs: 130_000 }),
+    row('qa-message', { attendeeId: 'qa', text: 'Q: Is the answer A?' }),
+    row('ordinary-chat', { attendeeId: 'ordinary', text: 'I think the answer is A' }),
+  ]
+  const expected = { cueId: trivia.id, total: 2, counts: [{ optionId: 'a', count: 1 }, { optionId: 'b', count: 1 }] }
+  assert.deepEqual(stageActivityTally(plan, scope, rows), expected)
+  assert.deepEqual(stageActivityTally(plan, scope, rows.toReversed()), expected)
+})
+
+test('tally holds until confirmed reveal and rejects incomplete or contradictory evidence', () => {
+  assert.equal(stageActivityTally(plan, { ...scope, offsetMs: 131_999 }, [row('one')]), null)
+  assert.equal(stageActivityTally(plan, { ...scope, confirmedReveals: new Set() }, [row('one')]), null)
+  assert.equal(stageActivityTally(plan, { ...scope, complete: false }, [row('one')]), null)
+  assert.equal(stageActivityTally(plan, scope, Array(5_001)), null)
+  assert.equal(stageActivityTally(plan, scope, [row('one'), row('one', { text: 'b' })]), null)
+  const tied = stageActivityTally(plan, scope, [row('second', { text: 'b' }), row('first')])
+  assert.deepEqual(tied.counts, [{ optionId: 'a', count: 1 }, { optionId: 'b', count: 0 }])
 })

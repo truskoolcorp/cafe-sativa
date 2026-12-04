@@ -69,3 +69,22 @@ test('rejects the repeated Chicago hour that the provider local timestamp cannot
   post.publicationDate.dateTime = '2026-11-01T01:30:00'
   assert.throws(() => captureStageApprovals(manifest, snapshot, Date.parse('2026-10-31T20:06:00Z')), /ambiguous Central time/)
 })
+
+test('checks the pending export within fifteen minutes of capture', () => {
+  const { manifest, snapshot } = fixture()
+  assert.equal(captureStageApprovals(manifest, snapshot, Date.parse('2026-11-29T20:20:00Z')).bindings.length, 1)
+  assert.throws(() => captureStageApprovals(manifest, snapshot, Date.parse('2026-11-29T20:20:01Z')), /export is stale/)
+})
+
+test('holds unreviewed first comments, shortened links and malformed binding fields', () => {
+  const { approval, post, manifest, snapshot, now } = fixture()
+  post.firstCommentText = 'Another destination'
+  assert.throws(() => captureStageApprovals(manifest, snapshot, now), /unreviewed first comment/)
+  post.firstCommentText = ''
+  post.shortener = true
+  assert.throws(() => captureStageApprovals(manifest, snapshot, now), /link shortening/)
+  post.shortener = false
+  assert.equal(captureStageApprovals(manifest, snapshot, now).bindings.length, 1)
+  approval.mediaSha256 += '\n'
+  assert.throws(() => captureStageApprovals(manifest, snapshot, now), /invalid or duplicate binding/)
+})

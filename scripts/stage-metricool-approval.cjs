@@ -4,6 +4,7 @@ const { readFileSync } = require('node:fs')
 
 const brandId = '7605217'
 const timezone = 'America/Chicago'
+const MAX_EXPORT_AGE_MS = 15 * 60_000
 const id = /^\d{1,20}$/
 const uuid = /^-?\d{1,20}$/
 const sha256 = /^[a-f0-9]{64}$/
@@ -14,7 +15,7 @@ const clock = new Intl.DateTimeFormat('en-CA', {
   timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
 })
-const matches = (re, value) => typeof value === 'string' && re.test(value)
+const matches = (re, value) => typeof value === 'string' && re.exec(value)?.[0] === value
 const numeric = value => Number.isSafeInteger(value) ? String(value) : value
 
 function utc(value) {
@@ -46,6 +47,7 @@ function captureStageApprovals(manifest, snapshot, now = Date.now()) {
         !matches(asset, mediaUrl) || !matches(sha256, mediaSha256) || !matches(ref, approvalRef)) fail('invalid or duplicate binding')
     const scheduled = utc(scheduledAt)
     if (!(utc(approvedAt) <= captured && captured <= now && now < scheduled)) fail('approval and capture must precede publication')
+    if (now - captured > MAX_EXPORT_AGE_MS) fail('provider export is stale; capture a fresh pending export')
     const dateTime = local(scheduled)
     if (local(scheduled - 3_600_000) === dateTime || local(scheduled + 3_600_000) === dateTime) fail('ambiguous Central time')
     if (network === 'facebook' ? !matches(id, expectedFacebookPageId) || snapshot.facebookPageId !== expectedFacebookPageId :
@@ -60,6 +62,9 @@ function captureStageApprovals(manifest, snapshot, now = Date.now()) {
         post.media.length !== 1 || post.media[0] !== mediaUrl || !Array.isArray(post.providers) ||
         post.providers.length !== 1 || provider?.network !== network || provider.status !== 'PENDING' ||
         provider.id || provider.publicUrl) fail('post is not an exact pending match')
+    // This canary binds the caption and one approved asset only. Do not attest to extra copy or rewritten links.
+    if ((post.firstCommentText != null && post.firstCommentText !== '') ||
+        (post.shortener != null && post.shortener !== false)) fail('unreviewed first comment or link shortening')
     // A provider contradiction blocks capture; absent provider metadata never creates approval.
     if (post.postApprovalData != null && post.postApprovalData.approvalStatus !== 'approved') fail('provider approval is not approved')
     seenIds.add(postId)

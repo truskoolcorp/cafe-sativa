@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { cronAuthorized } from '@/lib/content/auth'
 import { verifiedMusicBytes } from '@/lib/content/music-release-server'
 import { isExistingAhnikaArchive, publishStageReplay, readStageReplayApprovals, stageReplayDue, stageReplayMatches, stageReplayRow, STAGE_REPLAY_COLUMNS } from '@/lib/content/stage-replay'
-import { assertStageAsAiredSource, prepareRecentStageAsAiredReceipt, readRecentStageAsAiredReceipts, readStageReplayEvent } from '@/lib/content/stage-replay-server'
+import { assertStageAsAiredSource, prepareRecentStageAsAiredReceipt, readRecentStageAsAiredReceipts, readStageReplayEvent, scanRecentStageRecorderGaps } from '@/lib/content/stage-replay-server'
 import { createAdminClient } from '@/lib/supabase/admin'
 
 export const dynamic = 'force-dynamic'
@@ -66,6 +66,12 @@ export async function GET(req: NextRequest) {
     catch { outcomes.legacy_approval_unavailable = 1 }
     let asAired: typeof legacy = []
     if (process.env.CS_STAGE_AS_AIRED_REPLAY_ENABLED === 'true' && process.env.VERCEL_ENV === 'production') {
+      try {
+        const gaps = await scanRecentStageRecorderGaps(db, now)
+        if (gaps.missing) outcomes.as_aired_recorder_missing = gaps.missing
+        if (gaps.unavailable) outcomes.as_aired_recorder_gap_read_unavailable = gaps.unavailable
+        if (gaps.capped) outcomes.as_aired_scan_capped = 1
+      } catch { outcomes.as_aired_recorder_gap_read_unavailable = 1 }
       try {
         const prepared = await prepareRecentStageAsAiredReceipt(db, now)
         if (prepared.prepared) outcomes.as_aired_prepared = prepared.prepared

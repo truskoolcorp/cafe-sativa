@@ -7,6 +7,8 @@ import { makeStageAsAiredReceipt, readStageProductionPlayback, MAX_STAGE_PLAYBAC
 type Admin = ReturnType<typeof createAdminClient>
 const receiptName = /^([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\.json$/
 const scanLimit = 25
+const recorderGapScanLimit = 10
+const recorderDeliveryGraceMs = 30 * 60_000
 
 async function privateReceiptStorage(db: Admin) {
   const { data: bucket, error } = await db.storage.getBucket(STAGE_REPLAY_BUCKET)
@@ -94,6 +96,33 @@ export async function assertStageAsAiredSource(db: Admin, id: string, now: numbe
   ])
   if (actual !== derived.receipt) throw Error('Stage evidence changed or was not derived')
   return derived
+}
+
+export async function scanRecentStageRecorderGaps(db: Admin, now: number) {
+  const storage = await privateReceiptStorage(db)
+  // Scan locked approvals, not just evidence already filed by the recorder.
+  const { data, error } = await storage.list(STAGE_LOCKED_APPROVAL_PREFIX, {
+    limit: recorderGapScanLimit + 1, sortBy: { column: 'created_at', order: 'desc' },
+  })
+  if (error || !data) throw Error('Stage recorder gap scan failed')
+  const counts = { missing: 0, unavailable: 0, capped: data.length > recorderGapScanLimit }
+  const entries = data.slice(0, recorderGapScanLimit)
+  for (let i = 0; i < entries.length; i += 5) {
+    await Promise.all(entries.slice(i, i + 5).map(async entry => {
+      try {
+        const eventId = receiptName.exec(entry.name)?.[1]
+        if (!eventId) return
+        const raw = await downloadSmallJson(storage, STAGE_LOCKED_APPROVAL_PREFIX, entry, MAX_STAGE_PLAYBACK_EVIDENCE_BYTES)
+        const [approval, extra] = readStageReplayApprovals(`[${raw}]`)
+        if (!approval || extra || approval.eventId !== eventId || approval.approvedAt > approval.startsAt) throw Error('Invalid locked recorder approval')
+        if (isExistingAhnikaArchive(approval) || now < Date.parse(approval.endsAt) + recorderDeliveryGraceMs) return
+        const event = await readStageReplayEvent(db, eventId)
+        if (!stageReplayEventMatches(approval, event)) return
+        if (!await lookup(storage, STAGE_PRODUCTION_PLAYBACK_PREFIX, entry.name)) counts.missing++
+      } catch { counts.unavailable++ }
+    }))
+  }
+  return counts
 }
 
 export async function prepareRecentStageAsAiredReceipt(db: Admin, now: number) {

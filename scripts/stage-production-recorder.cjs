@@ -10,14 +10,37 @@ const INGRESS = '/api/content/stage-recorder';
 const MAX_BYTES = 50 * 1024 * 1024;
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
+const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const MEDIA_PATH = /^\/api\/events\/(?:[a-z0-9-]+\/)*[a-z0-9-]+$/;
+const RUNDOWN_REF = /^[A-Za-z0-9][A-Za-z0-9._:/-]{1,159}$/;
+const UTC_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+function canonicalInstant(value) {
+  if (typeof value !== 'string' || !UTC_INSTANT.test(value)) return false;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
+}
+
+function completeTimeline(timeline, runtimeMs) {
+  if (!Array.isArray(timeline) || ![3, 4].includes(timeline.length)) return false;
+  let cursor = 0;
+  const order = ['intro', 'handoff', 'performance', 'closing'];
+  for (const [i, segment] of timeline.entries()) {
+    if (!segment || segment.kind !== order[i] || segment.source !== 'production_master' ||
+        segment.startMs !== cursor || !Number.isSafeInteger(segment.endMs) || segment.endMs <= cursor) return false;
+    cursor = segment.endMs;
+  }
+  return cursor === runtimeMs;
+}
 
 function parsePlan(plan) {
-  if (!plan || !UUID.test(plan.eventId) || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(plan.eventSlug) ||
-      !/^\/api\/events\/[a-z0-9/-]+$/.test(plan.mediaPath) || plan.mediaPath.includes('//') ||
-      plan.eventSlug === 'ahnika-already-gone' || !DIGEST.test(plan.sha256) ||
+  if (!plan || typeof plan !== 'object' || Array.isArray(plan) ||
+      !Object.entries({ eventId: UUID, eventSlug: SLUG, mediaPath: MEDIA_PATH, sha256: DIGEST, rundownRef: RUNDOWN_REF })
+        .every(([key, pattern]) => typeof plan[key] === 'string' && pattern.exec(plan[key])?.[0] === plan[key]) ||
+      plan.eventId === '5a840b1f-3f80-45c5-a701-815827feb73b' || plan.eventSlug === 'ahnika-already-gone' ||
       !Number.isSafeInteger(plan.mediaBytes) || plan.mediaBytes < 1 || plan.mediaBytes > MAX_BYTES ||
       !Number.isSafeInteger(plan.runtimeMs) || plan.runtimeMs < 1 || plan.runtimeMs > 120 * 60_000 ||
-      !Number.isFinite(Date.parse(plan.releaseAt)) || typeof plan.rundownRef !== 'string' || !Array.isArray(plan.timeline)) throw Error('Invalid production recorder plan');
+      !canonicalInstant(plan.releaseAt) || !completeTimeline(plan.timeline, plan.runtimeMs)) throw Error('Invalid production recorder plan');
   return plan;
 }
 
@@ -174,10 +197,29 @@ async function run(plan) {
 
 if (require.main === module) {
   Promise.resolve().then(() => {
-    if (process.argv.length !== 3) throw Error('Usage: node scripts/stage-production-recorder.cjs <approved-plan.json>');
-    const source = readFileSync(process.argv[2], 'utf8');
-    if (Buffer.byteLength(source) > 16_384) throw Error('Recorder plan too large');
-    return run(parsePlan(JSON.parse(source)));
+    const args = process.argv.slice(2);
+    const checkOnly = args[0] === '--check-plan';
+    if (checkOnly) args.shift();
+    if (args.length !== 1) {
+      console.error('Usage: node scripts/stage-production-recorder.cjs [--check-plan] <approved-plan.json>');
+      process.exitCode = 1;
+      return;
+    }
+    let plan;
+    try {
+      const source = readFileSync(args[0], 'utf8');
+      if (Buffer.byteLength(source) > 16_384) throw Error('Recorder plan too large');
+      plan = parsePlan(JSON.parse(source));
+    } catch {
+      console.error('Recorder plan failed preflight. Check the event ID, same-origin media path, UTC release time and contiguous full-show rundown.');
+      process.exitCode = 1;
+      return;
+    }
+    if (checkOnly) {
+      console.log('Recorder plan preflight passed locally. Production approval, playback and archive are not verified.');
+      return;
+    }
+    return run(plan);
   }).catch(() => { console.error('Recorder did not confirm a complete production source. Review account, window, duration and exact master bindings.'); process.exitCode = 1; });
 }
 

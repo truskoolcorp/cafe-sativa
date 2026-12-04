@@ -1,8 +1,8 @@
 import 'server-only'
 import { ahnikaLegacyReplayEnd } from '@/lib/events/ahnika-premiere-window'
 import type { createAdminClient } from '@/lib/supabase/admin'
-import { isExistingAhnikaArchive, MAX_STAGE_AS_AIRED_BYTES, readStageAsAiredApproval, readStageReplayApprovals, stageReplayEventMatches, stageReplayAsset, STAGE_AS_AIRED_PREFIX, STAGE_REPLAY_BUCKET, type StageReplayApproval } from '@/lib/content/stage-replay'
-import { makeStageAsAiredReceipt, MAX_STAGE_PLAYBACK_EVIDENCE_BYTES, STAGE_LOCKED_APPROVAL_PREFIX, STAGE_PRODUCTION_PLAYBACK_PREFIX } from '@/lib/content/stage-replay-evidence'
+import { isExistingAhnikaArchive, MAX_STAGE_AS_AIRED_BYTES, readStageAsAiredApproval, readStageReplayApprovals, stageReplayDue, stageReplayEventMatches, stageReplayAsset, STAGE_AS_AIRED_PREFIX, STAGE_REPLAY_BUCKET, type StageReplayApproval } from '@/lib/content/stage-replay'
+import { makeStageAsAiredReceipt, readStageProductionPlayback, MAX_STAGE_PLAYBACK_EVIDENCE_BYTES, STAGE_LOCKED_APPROVAL_PREFIX, STAGE_PRODUCTION_PLAYBACK_PREFIX } from '@/lib/content/stage-replay-evidence'
 
 type Admin = ReturnType<typeof createAdminClient>
 const receiptName = /^([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\.json$/
@@ -46,7 +46,7 @@ export async function readLockedStageRecorderApproval(db: Admin, id: string) {
 export async function storeStageRecorderReport(db: Admin, id: string, evidence: string, now: number,
   verify: (asset: ReturnType<typeof stageReplayAsset>) => Promise<{ length: number }>) {
   const { storage, name, raw } = await readLockedStageRecorderApproval(db, id)
-  const derived = makeStageAsAiredReceipt(raw, evidence, id, now)
+  const derived = readStageProductionPlayback(raw, evidence, id, now)
   const { approval, mediaBytes } = derived
   if (!stageReplayEventMatches(approval, await readStageReplayEvent(db, id))) throw Error('Stage event has not completed')
   const existing = await lookup(storage, STAGE_PRODUCTION_PLAYBACK_PREFIX, name)
@@ -69,7 +69,7 @@ async function downloadReceipt(storage: ReceiptStorage, entry: ReceiptEntry) {
   return readStageAsAiredApproval(await downloadSmallJson(storage, STAGE_AS_AIRED_PREFIX, entry, MAX_STAGE_AS_AIRED_BYTES), eventId)
 }
 
-async function deriveFromPrivateSources(storage: ReceiptStorage, evidence: ReceiptEntry, now: number) {
+async function deriveFromPrivateSources(storage: ReceiptStorage, evidence: ReceiptEntry, now: number, requireRelease = true) {
   const eventId = receiptName.exec(evidence.name)?.[1]
   if (!eventId) throw Error('Invalid Stage playback evidence name')
   const locked = await lookup(storage, STAGE_LOCKED_APPROVAL_PREFIX, evidence.name)
@@ -78,7 +78,7 @@ async function deriveFromPrivateSources(storage: ReceiptStorage, evidence: Recei
     downloadSmallJson(storage, STAGE_LOCKED_APPROVAL_PREFIX, locked, MAX_STAGE_PLAYBACK_EVIDENCE_BYTES),
     downloadSmallJson(storage, STAGE_PRODUCTION_PLAYBACK_PREFIX, evidence, MAX_STAGE_PLAYBACK_EVIDENCE_BYTES),
   ])
-  return makeStageAsAiredReceipt(approval, playback, eventId, now)
+  return (requireRelease ? makeStageAsAiredReceipt : readStageProductionPlayback)(approval, playback, eventId, now)
 }
 
 export async function assertStageAsAiredSource(db: Admin, id: string, now: number) {
@@ -107,7 +107,8 @@ export async function prepareRecentStageAsAiredReceipt(db: Admin, now: number) {
     try {
       if (!receiptName.test(candidate.name) || !candidate.id) throw Error('Invalid Stage playback object')
       if (await lookup(storage, STAGE_AS_AIRED_PREFIX, candidate.name)) continue
-      const { approval, receipt } = await deriveFromPrivateSources(storage, candidate, now)
+      const { approval, receipt } = await deriveFromPrivateSources(storage, candidate, now, false)
+      if (!stageReplayDue(approval, now)) continue
       if (!stageReplayEventMatches(approval, await readStageReplayEvent(db, approval.eventId))) throw Error('Stage event not completed')
       if (Buffer.byteLength(receipt) > MAX_STAGE_AS_AIRED_BYTES) throw Error('Stage receipt too large')
       const { error: writeError } = await storage.upload(`${STAGE_AS_AIRED_PREFIX}/${candidate.name}`, receipt, { contentType: 'application/json', upsert: false })

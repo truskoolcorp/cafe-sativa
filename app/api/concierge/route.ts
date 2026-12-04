@@ -1,3 +1,5 @@
+import { zariaGrounding } from '@/lib/gallery/zaria-answer'
+import { privateZariaMember } from '@/lib/gallery/zaria-voice-v1'
 import { canonicalConciergeHost, canonicalRoomTextHosts } from '@/lib/content/concierge-canon'
 import { getSiteContent } from '@/lib/content/site'
 import { getUpcomingEvents, type EventRow } from '@/lib/events'
@@ -5,7 +7,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { createClient as createServerSupabase } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getHost, getRoomTextHost } from '@/lib/concierge/personas'
-import { checkRateLimit, type Tier } from '@/lib/concierge/rate-limit'
+import { checkPrivateZariaRateLimit, checkRateLimit, type Tier } from '@/lib/concierge/rate-limit'
 import { getMemoryContext } from '@/lib/concierge/memory'
 import { chronologicalMessages } from '@/lib/concierge/history'
 import { isRoomTextHost, validateConciergeRequest } from '@/lib/concierge/request'
@@ -106,6 +108,7 @@ async function handlePost(req: Request) {
     return jsonWithCors({ error: 'Chat identity is temporarily unavailable.', code: 'auth_unavailable' }, { status: 503, request: req, noStore: true })
   }
   const userId = userData?.user?.id ?? null
+  const privateZariaQa = body.host === 'zaria' ? privateZariaMember(req.url, userId) : null
 
   const sessionId = body.session_id
   if (!conciergeRequesterMatches(req, userId, sessionId)) {
@@ -121,7 +124,7 @@ async function handlePost(req: Request) {
   // Resolve tier
   const admin = createAdminClient()
   let tier: Tier = userId ? 'explorer' : 'anonymous'
-  if (userId) {
+  if (userId && !privateZariaQa) {
     const { data: memRow, error: membershipError } = await admin
       .from('memberships')
       .select('tier, status, current_period_end')
@@ -132,7 +135,9 @@ async function handlePost(req: Request) {
   }
 
   // Rate limit
-  const rate = await checkRateLimit({ userId, sessionId, tier })
+  const rate = privateZariaQa
+    ? await checkPrivateZariaRateLimit(userId!)
+    : await checkRateLimit({ userId, sessionId, tier })
   if (!rate.allowed) {
     return jsonWithCors(
       {
@@ -159,6 +164,9 @@ async function handlePost(req: Request) {
     verifiedEvents = events
     liveProgramming=JSON.stringify({features:features.slice(0,6).map(item=>({title:item.title,category:item.site_category,releaseAt:item.release_at,released:item.released,overview:item.copy_final.slice(0,1200)})),events:events.map(conciergeEventFacts)})
   }catch{}
+
+  const gallery = host.id === 'zaria' ? await zariaGrounding(body.room_id) : null
+  if (gallery) liveProgramming = gallery.liveProgramming
 
   // Find or create conversation. We key by (user_id or session_id) +
   // host_agent. Same user talking to Laviche on web and again on mall
@@ -264,7 +272,7 @@ async function handlePost(req: Request) {
 
   // Exact launch FAQ answers are grounded in the fresh public event record.
   // They still pass ownership/rate checks and persist like any other turn.
-  let replyText = verifiedPremiereAnswer(body.message, verifiedEvents)
+  let replyText = gallery ? null : verifiedPremiereAnswer(body.message, verifiedEvents)
   if (stageHostIsPerforming(host.id)) return performing()
   if (replyText === null) {
     if (!anthropicKey) {
@@ -368,6 +376,7 @@ async function handlePost(req: Request) {
       conversation_id: conversationId,
       host: host.id,
       remaining: rate.remaining,
+      ...(gallery ? { gallery_links: gallery.links } : {}),
       memory_saved: !persistError,
       ...(persistError ? { warning: 'Your reply was delivered, but this turn could not be saved for future conversation memory.' } : {}),
     },

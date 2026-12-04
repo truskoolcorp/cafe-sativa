@@ -24,6 +24,7 @@ import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { createChatStorage } from '@/lib/concierge/browser-session'
+import { galleryWorkSlug, zariaChatEnabled, zariaChatDisplay } from '@/lib/gallery/zaria'
 import LiveVoiceConversation from '@/components/LiveVoiceConversation'
 import { isRoomTextHost, type ConciergeRequest, type RoomTextHostId } from '@/lib/concierge/request'
 import { publicRoomHostDirectory, roomDirectoryHost } from '@/lib/content/public-rooms'
@@ -189,17 +190,23 @@ function getSpeechRecognition(): (new () => SpeechRecognitionLike) | null {
 function AskInner() {
   const searchParams = useSearchParams()
   const hostParam = searchParams.get('host')
+  const galleryWork = hostParam === 'zaria' ? galleryWorkSlug(searchParams.get('work')) : null
   const requestedChat = HOSTS.find(host => host.id === hostParam)
   const requestedRoomHost = roomDirectoryHost(hostParam)
   const [roomTextHosts, setRoomTextHosts] = useState<RoomTextHostId[] | null>(null)
+  const [roomHostCheckFailed, setRoomHostCheckFailed] = useState(false)
+  const [roomHostCheckRevision, setRoomHostCheckRevision] = useState(0)
   const [pickedHostForParam, setPickedHostForParam] = useState<string | null>(null)
   const needsHostChoice = hostParam !== null && (!requestedChat ||
     (isRoomTextHost(requestedChat.id) && !roomTextHosts?.includes(requestedChat.id))) && pickedHostForParam !== hostParam
   const initialHost: HostId = requestedChat?.id ?? 'laviche'
 
   const [activeHost, setActiveHost] = useState<HostId>(initialHost)
-  const voiceHost = isRoomTextHost(activeHost) ? null : activeHost
+  // Room text hosts retain the registry gate. Zaria alone has a separate, server-authorized live voice pilot.
+  const legacyVoiceHost = isRoomTextHost(activeHost) ? null : activeHost
+  const voiceHost = activeHost === 'zaria' && zariaChatEnabled() ? 'zaria' : legacyVoiceHost
   const [messages, setMessages] = useState<Message[]>([])
+  const [galleryLinks, setGalleryLinks] = useState<{label:string;path:string}[]>([])
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
   const [liveActive, setLiveActive] = useState(false)
@@ -248,6 +255,7 @@ function AskInner() {
         conversationIdRef.current = chatStorage.conversationId(activeHostRef.current, requester)
         voiceTurnRef.current++
         setMessages([])
+        setGalleryLinks([])
         setError(null)
         setRateLimited(null)
         stopListening()
@@ -287,18 +295,33 @@ function AskInner() {
 
   useEffect(() => {
     const request = new AbortController()
-    fetch('/api/concierge/room-text-hosts', { signal: request.signal })
-      .then(async res => res.ok ? await res.json() : null)
-      .then(data => {
-        if (!request.signal.aborted) setRoomTextHosts(Array.isArray(data?.hosts) ? data.hosts.filter(isRoomTextHost) : [])
-      })
-      .catch(() => { if (!request.signal.aborted) setRoomTextHosts([]) })
-    return () => request.abort()
-  }, [])
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let attempts = 0
+    const retryDelays = [2000, 5000, 15000]
+    async function check() {
+      try {
+        const res = await fetch('/api/concierge/room-text-hosts', { signal: request.signal, cache: 'no-store' })
+        if (!res.ok) throw new Error('Host directory verification unavailable')
+        const data = await res.json()
+        if (!Array.isArray(data?.hosts)) throw new Error('Host directory response unavailable')
+        if (request.signal.aborted) return
+        setRoomTextHosts(data.hosts.filter(isRoomTextHost))
+        setRoomHostCheckFailed(false)
+      } catch {
+        if (request.signal.aborted) return
+        // Unknown is not the same as confirmed unavailable. Never invent approval.
+        setRoomHostCheckFailed(true)
+        if (attempts < retryDelays.length) timer = setTimeout(() => { void check() }, retryDelays[attempts++])
+      }
+    }
+    void check()
+    return () => { request.abort(); if (timer !== undefined) clearTimeout(timer) }
+  }, [roomHostCheckRevision])
 
   // Host change — clear chat view, load stored conversation id
   useEffect(() => {
     setMessages([])
+        setGalleryLinks([])
     setError(null)
     setRateLimited(null)
     conversationIdRef.current = chatStorage.conversationId(activeHost, requesterRef.current)
@@ -348,6 +371,7 @@ function AskInner() {
           session_id: sessionIdRef.current,
           conversation_id: conversationIdRef.current,
           surface: 'web-chat',
+          ...(activeHost === 'zaria' && galleryWork ? { room_id: galleryWork } : {}),
         }),
       })
 
@@ -388,6 +412,8 @@ function AskInner() {
         chatStorage.saveConversation(activeHost, requester, data.conversation_id)
       }
 
+      if (activeHost === 'zaria') setGalleryLinks(Array.isArray(data.gallery_links) ? data.gallery_links.filter((row: any) =>
+        typeof row?.label === 'string' && typeof row.path === 'string' && /^\/gallery(?:\/[a-z0-9][a-z0-9-]{0,79})?$/.test(row.path)).slice(0,4) : [])
       const replyMsg: Message = {
         role: 'assistant',
         content: data.message,
@@ -576,6 +602,7 @@ function AskInner() {
     }
   }
 
+  const voiceRequester = requesterRef.current
   const activeHostMeta = HOSTS.find((h) => h.id === activeHost)!
   const ActiveHostIcon = activeHostMeta.icon
 
@@ -642,7 +669,9 @@ function AskInner() {
 
         {needsHostChoice && (
           <p role="status" className="mb-6 rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">
-            {isRoomTextHost(hostParam) && roomTextHosts === null ? 'Checking chat setup for this host…' : requestedRoomHost ? (
+            {isRoomTextHost(hostParam) && roomHostCheckFailed ? (
+              <>We’re having trouble checking {requestedRoomHost?.name ?? 'this host'}’s availability. We’ll retry automatically. <button type="button" className="font-semibold text-primary underline" onClick={() => setRoomHostCheckRevision(n => n + 1)}>Retry now</button>{requestedRoomHost && <> or <Link href={requestedRoomHost.roomHref} className="text-primary underline">{requestedRoomHost.label}</Link></>}.</>
+            ) : isRoomTextHost(hostParam) && roomTextHosts === null ? 'Checking chat setup for this host…' : requestedRoomHost ? (
               <>{requestedRoomHost.name} isn’t available to chat here right now. <Link href={requestedRoomHost.roomHref} className="font-semibold text-primary underline">{requestedRoomHost.label}</Link>, or choose a host below.</>
             ) : 'That host isn’t available to chat here. Choose a host below.'}
           </p>
@@ -702,7 +731,7 @@ function AskInner() {
                         <p className="text-xs tracking-widest uppercase text-primary font-body font-semibold">
                           {activeHostMeta.displayName}
                         </p>
-                        {voiceHost && voiceSupported && (
+                        {legacyVoiceHost && voiceSupported && (
                           <button
                             type="button"
                             disabled={liveActive}
@@ -719,7 +748,7 @@ function AskInner() {
                         )}
                       </div>
                     )}
-                    <p className="whitespace-pre-wrap">{m.content}</p>
+                    <p className="whitespace-pre-wrap">{activeHost === 'zaria' && !isUser ? zariaChatDisplay(m.content) : m.content}</p>
                   </div>
                 </div>
               )
@@ -779,6 +808,7 @@ function AskInner() {
             </div>
           )}
 
+          {activeHost === 'zaria' && galleryLinks.length > 0 && <nav aria-label="Gallery suggestions" className="flex flex-wrap gap-3 px-6 py-2 text-sm">{galleryLinks.map(link => <Link key={link.path} className="text-primary underline underline-offset-4" href={link.path}>{link.label}</Link>)}</nav>}
           {/* Error banner */}
           {error && (
             <div className="mx-6 mb-4 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3">
@@ -790,15 +820,21 @@ function AskInner() {
           )}
 
           {voiceHost && <div className="px-4 lg:px-6">
-            <LiveVoiceConversation key={voiceHost} host={voiceHost} conversationId={conversationIdRef.current}
-              signedIn={Boolean(isSignedIn)} onActive={setLiveActive}
-              onStart={() => { voiceModeRef.current = false; setVoiceMode(false); stopListening(); stopAudio() }} />
+            <LiveVoiceConversation key={voiceHost + ':' + voiceRequester + ':' + (voiceHost === 'zaria' ? galleryWork ?? '' : '')} host={voiceHost} galleryWork={voiceHost === 'zaria' ? galleryWork : null} conversationId={conversationIdRef.current}
+              signedIn={Boolean(isSignedIn)} requester={voiceRequester} onActive={setLiveActive}
+              onConversation={id => {
+                if (!mountedRef.current || activeHostRef.current !== voiceHost || requesterRef.current !== voiceRequester) return false
+                conversationIdRef.current = id
+                chatStorage.saveConversation(voiceHost, voiceRequester, id)
+                return true
+              }}
+              onStart={() => { if (sendingRef.current) return false; voiceModeRef.current = false; setVoiceMode(false); stopListening(); stopAudio(); return true }} />
           </div>}
 
           {/* Composer */}
           <div className="border-t border-border p-4 lg:p-6">
             <div className="flex items-end gap-3">
-              {voiceHost && sttSupported && (
+              {legacyVoiceHost && sttSupported && (
                 <button
                   type="button"
                   onClick={toggleMic}
@@ -857,7 +893,7 @@ function AskInner() {
                   ? `Signed in as ${userEmail}. ${activeHostMeta.displayName} remembers returning guests.`
                   : 'You’re chatting as a guest. Sign in so we can remember you next time.'}
               </p>
-              {voiceHost && voiceSupported && (
+              {legacyVoiceHost && voiceSupported && (
                 <button
                   type="button"
                   onClick={toggleVoiceMode}

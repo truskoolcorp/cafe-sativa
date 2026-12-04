@@ -1,3 +1,4 @@
+import { zariaChatEnabled, zariaGalleryHref } from '@/lib/gallery/zaria'
 import { RoomHero } from "@/components/events/RoomHero"
 import { SiteFeatures } from "@/components/events/SiteFeatures"
 import { approvedVenueCovers } from '@/lib/content/venue-covers'
@@ -111,6 +112,7 @@ export default async function GalleryPage({ searchParams }: { searchParams: { ki
             <p className="text-xs uppercase tracking-[0.24em] text-primary">02 / Curator’s perspective</p>
             <h2 id="curator-heading" className="scroll-mt-24 font-heading text-4xl mt-3">Meet Zaria Solenne.</h2>
             <p className="text-muted-foreground mt-4 max-w-xl leading-relaxed">Discover the creative practice behind the work, explore different media, and learn how collecting supports artists. Only approved pieces and confirmed exhibition details appear here.</p>
+            {zariaChatEnabled() && <Link href={zariaGalleryHref()} className="inline-flex mt-6 px-5 py-3 rounded-sm border border-primary text-primary focus-visible:outline focus-visible:outline-2">Talk to Zaria</Link>}
           </div>
         </div>
       </section>

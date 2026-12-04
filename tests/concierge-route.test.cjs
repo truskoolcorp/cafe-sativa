@@ -34,6 +34,8 @@ function harness(options = {}) {
     const context = { exports: {}, Date: TestDate, Intl, URL, Set, AbortSignal, console: { error() {} },
       process: { env: options.configured ? { ANTHROPIC_API_KEY: 'synthetic-only' } : {} },
       require(name) {
+        if (name === '@/lib/gallery/zaria-answer') return { zariaGrounding: async selection => { calls.gallerySelection = selection; return {liveProgramming:'Verified synthetic Gallery catalogue',links:[{label:'Blue Hour',path:'/gallery/blue-hour'}]} } }
+        if (name === '@/lib/gallery/zaria-voice-v1') return { privateZariaMember: () => null }
         if (name === 'next/server') return { NextResponse: class {
           static json(body, init = {}) { return { body, status: init.status ?? 200, headers: init.headers ?? {} } }
         } }
@@ -292,4 +294,12 @@ test('model extraction retains provider payload and persists exact blank-respons
   assert.equal(h.calls.modelRequest.messages[0].content, 'Hello Laviche')
   assert.match(h.calls.modelRequest.system, /Approved host\nCurrent approved GLYPH canonical context/)
   assert.match(h.calls.modelRequest.system, /Approved identity\nVerified website programming:/)
+})
+
+test('Zaria text route grounds selected artwork without changing other room host routing', async () => {
+  const h = harness({configured:true, conversationHost:'zaria', roomTextCanon:{zaria:{context:'Approved Gallery identity'}}})
+  const reply = await h.post({host:'zaria',message:'Tell me about this artwork',room_id:'blue-hour',conversation_id:ID})
+  assert.equal(reply.status,200)
+  assert.equal(h.calls.gallerySelection,'blue-hour')
+  assert.equal(reply.body.gallery_links[0].path,'/gallery/blue-hour')
 })

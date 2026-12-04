@@ -4,12 +4,13 @@ const vm = require('node:vm')
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 
-function harness({ rows = [], live = true, configured = true, origin = true, admission = true } = {}) {
+function harness({ rows = [], live = true, configured = true, origin = true, admission = true, failures = 0 } = {}) {
   let reads = 0
   function load(file) {
     const c = { exports: {}, AbortSignal, process: { env: configured ? { ANTHROPIC_API_KEY: 'test-only' } : {} },
       require(name) {
-        if (name.endsWith('/glyph-live')) return { liveGlyphCharacters: async () => { reads++; return { live, characters: rows } } }
+        if (name === '@/lib/gallery/zaria') return load('lib/gallery/zaria.ts')
+        if (name.endsWith('/glyph-live')) return { liveGlyphCharacters: async () => { reads++; if (reads <= failures) throw Error('Synthetic registry outage'); return { live, characters: rows } } }
         if (name.endsWith('/host-portraits')) return { PUBLIC_HOST_CHARACTERS: {} }
         if (name.endsWith('/request-origin')) return { conciergeOriginAllowed: () => origin }
         if (name.endsWith('/capability')) return { conciergeCapability: () => ({ text_admissions_enabled: admission }) }
@@ -49,4 +50,16 @@ test('disabled admission, absent model config, and foreign origins do not query 
     assert.deepEqual(await (await h.get()).json(), { hosts: [] })
     assert.equal(h.reads(), 0)
   }
+})
+
+test('temporary registry errors are retried and distinguished from an approved empty directory', async () => {
+  const recovered=harness({failures:1,rows:[row('zaria-solenne')]})
+  assert.deepEqual(await (await recovered.get()).json(),{hosts:['zaria']})
+  assert.equal(recovered.reads(),2)
+  const failed=harness({failures:2})
+  const response=await failed.get()
+  assert.equal(response.status,503)
+  assert.equal(response.headers.get('retry-after'),'5')
+  assert.deepEqual(await response.json(),{hosts:[],status:'temporary_unavailable'})
+  assert.equal(failed.reads(),2)
 })

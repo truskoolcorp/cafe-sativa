@@ -3,9 +3,9 @@ const fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript
 const assert = require('node:assert/strict'), { test } = require('node:test')
 const ID = '12345678-1234-1234-1234-123456789abc'
 const CONVERSATION = 'abcdef12-1234-1234-1234-123456789abc'
-function client({ blockedStorage = false, hostParam = null, roomTextHosts = [] } = {}) {
+function client({ blockedStorage = false, hostParam = null, roomTextHosts = [], galleryWork = null, zariaVoice = false, directoryFailures = 0 } = {}) {
   const hooks = [], effects = [], timers = new Map(), requests = [], items = new Map()
-  let index = 0, tree, authListener, timerId = 0
+  let index = 0, tree, authListener, timerId = 0, directoryAttempts = 0
   const jsx = (type, props, key) => ({ type, props: props ?? {}, key })
   const react = {
     Suspense: 'Suspense',
@@ -31,17 +31,17 @@ function client({ blockedStorage = false, hostParam = null, roomTextHosts = [] }
     setTimeout: (fn, delay) => { const id = ++timerId; timers.set(id, { fn, delay }); return id },
     clearTimeout: id => timers.delete(id),
     fetch: (url, init) => url === '/api/concierge/room-text-hosts'
-      ? Promise.resolve({ ok: true, json: async () => ({ hosts: roomTextHosts }) })
+      ? Promise.resolve({ ok: ++directoryAttempts > directoryFailures, json: async () => ({ hosts: roomTextHosts }) })
       : new Promise((resolve, reject) => {
       requests.push({ url, init, resolve })
       init.signal?.addEventListener('abort', () => reject(Error('Aborted')))
     }),
   }
   function load(file) {
-    const scope = { ...globals, exports: {}, require(name) {
+    const scope = { ...globals, process: { env: zariaVoice ? { NEXT_PUBLIC_CS_ZARIA_GALLERY_CHAT: 'true' } : {} }, exports: {}, require(name) {
       if (name === 'react') return react
       if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'Fragment' }
-      if (name === 'next/navigation') return { useSearchParams: () => ({ get: () => hostParam }) }
+      if (name === 'next/navigation') return { useSearchParams: () => ({ get: key => key === 'host' ? hostParam : key === 'work' ? galleryWork : null }) }
       if (name === 'next/link' || name === 'next/image') return { __esModule: true, default: name }
       if (name === 'lucide-react') return new Proxy({}, { get: (_, key) => String(key) })
       if (name.endsWith('/supabase/client')) return { createClient: () => ({ auth: {
@@ -52,6 +52,7 @@ function client({ blockedStorage = false, hostParam = null, roomTextHosts = [] }
       if (name.endsWith('/utils')) return { cn: (...args) => args.filter(Boolean).join(' ') }
       if (name.endsWith('/LiveVoiceConversation')) return { __esModule: true, default: 'LiveVoiceConversation' }
       if (name === '@/lib/content/public-rooms') return load('lib/content/public-rooms.ts')
+      if (name === '@/lib/gallery/zaria') return load('lib/gallery/zaria.ts')
       if (name === '@/lib/concierge/browser-session') return load('lib/concierge/browser-session.ts')
       if (name === './request' || name === '@/lib/concierge/request') return load('lib/concierge/request.ts')
       throw Error(name)
@@ -79,6 +80,7 @@ function client({ blockedStorage = false, hostParam = null, roomTextHosts = [] }
     flush, requests, items,
     links: () => all(tree).filter(node => node?.props?.href).map(node => node.props.href),
     textarea: () => all(tree).find(node => node?.type === 'textarea'),
+    voice: () => all(tree).find(node => node?.type === 'LiveVoiceConversation')?.props,
     text: () => all(tree).filter(node => typeof node === 'string').join(' '),
     hostCards: () => all(tree).filter(node => node?.type === 'article').map(node => ({
       text: all(node).filter(child => typeof child === 'string').join(' '),
@@ -92,6 +94,7 @@ function client({ blockedStorage = false, hostParam = null, roomTextHosts = [] }
     respond(status = 200, body = { message: 'Synthetic reply', conversation_id: CONVERSATION }) {
       requests.at(-1).resolve({ status, ok: status >= 200 && status < 300, json: async () => body })
     },
+    retryDirectory() { const item = [...timers.entries()].find(([,timer]) => timer.delay === 2000); if (!item) throw Error('No retry scheduled'); timers.delete(item[0]); item[1].fn() },
     expireRequest() { [...timers.values()].find(timer => timer.delay === 65000).fn() },
   }
 }
@@ -223,5 +226,50 @@ test('ordinary Ahnika room deep link keeps selecting Ahnika', async () => {
   const h = client({ hostParam: 'ahnika' })
   await h.flush()
   assert.match(h.text(), /Start a conversation with\s+Ahnika/)
+  assert.ok(h.textarea())
+})
+
+test('Zaria artwork deep links retain verified Gallery navigation and the private voice entry', async () => {
+  const h = client({ hostParam: 'zaria', roomTextHosts: ['zaria'], galleryWork: 'blue-hour', zariaVoice: true })
+  await h.flush()
+  h.type('Tell me about this artwork')
+  const reply = h.send()
+  assert.equal(JSON.parse(h.requests[0].init.body).room_id, 'blue-hour')
+  h.respond(200, { message: 'A synthetic description', conversation_id: CONVERSATION, gallery_links: [{label:'Blue Hour',path:'/gallery/blue-hour'},{label:'Invalid',path:'https://example.invalid'}] })
+  await reply
+  await h.flush()
+  assert.ok(h.links().includes('/gallery/blue-hour'))
+  assert.ok(!h.links().includes('https://example.invalid'))
+  h.switchHost('ahnika')
+  await h.flush()
+  assert.ok(!h.links().includes('/gallery/blue-hour'))
+})
+
+test('Zaria voice-first shares the server-issued conversation with subsequent text and rejects stale identity callbacks', async () => {
+  const h=client({hostParam:'zaria',roomTextHosts:['zaria'],zariaVoice:true})
+  await h.flush()
+  h.changeUser(ID)
+  await h.flush()
+  const voice=h.voice()
+  assert.equal(voice.conversationId,null)
+  assert.equal(voice.requester,`user:${ID}`)
+  assert.equal(voice.onConversation(CONVERSATION),true)
+  await h.flush()
+  h.type('Continue by text')
+  const send=h.send()
+  assert.equal(JSON.parse(h.requests[0].init.body).conversation_id,CONVERSATION)
+  h.respond();await send
+  h.changeUser('another-user');await h.flush()
+  assert.equal(voice.onConversation(CONVERSATION),false)
+})
+
+test('temporary room directory failure retains the requested host and automatically recovers without choosing another host', async () => {
+  const h=client({hostParam:'zaria',roomTextHosts:['zaria'],directoryFailures:1,zariaVoice:true})
+  await h.flush()
+  assert.match(h.text(),/trouble checking/)
+  assert.equal(h.textarea(),undefined)
+  assert.equal(h.requests.length,0)
+  h.retryDirectory();await h.flush()
+  assert.match(h.text(),/Start a conversation with\s+Zaria/)
   assert.ok(h.textarea())
 })

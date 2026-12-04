@@ -6,6 +6,7 @@ import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import { Badge } from '@/components/ui/badge'
 import { debutWork } from '../debut-work'
+import { zariaChatEnabled, zariaGalleryHref } from '@/lib/gallery/zaria'
 
 /** Read-only detail for published, approved physical and digital artwork. */
 
@@ -14,6 +15,7 @@ export const dynamic = 'force-dynamic'
 type Params = { params: { slug: string } }
 
 type DisplayProduct = {
+  slug: string
   title: string
   artist_name: string
   description: string | null
@@ -148,6 +150,8 @@ export default async function ProductDetailPage({ params }: Params) {
                 </span>
               </p>
             </div>
+
+            {zariaChatEnabled() && <Link href={zariaGalleryHref(product.slug)} className="inline-flex text-primary underline underline-offset-4">Ask Zaria about this work</Link>}
 
 
             {/* Price card */}

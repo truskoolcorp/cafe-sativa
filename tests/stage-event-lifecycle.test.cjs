@@ -15,9 +15,9 @@ function fixture({ production = true, authorized = true, stale = false, scanErro
     queries.push(calls)
     const query = { then(resolve) {
       const updating = calls.some(([verb]) => verb === 'update')
-      resolve(updating ? { data: [{ id: 'test-ended' }] } : scanError ? { error: 'scan-error' } : { data: stale ? [{ id: 'test-stale' }] : [] })
+      resolve(updating ? { data: [{ id: 'test-ended' }] } : scanError ? { error: 'scan-error' } : { data: stale ? [{ slug: 'test-stale', starts_at: '2026-12-02T21:00:00Z' }] : [] })
     } }
-    for (const op of ['update', 'select', 'eq', 'in', 'not', 'is', 'lte', 'limit']) {
+    for (const op of ['update', 'select', 'eq', 'in', 'not', 'is', 'lte', 'order', 'limit']) {
       query[op] = (...args) => { calls.push([op, ...args]); return query }
     }
     return query
@@ -51,10 +51,13 @@ test('stale missing ends are read-only and reported after 24 hours', async () =>
   assert.equal(result.status, 200)
   assert.equal(result.body.outcomes.stale_stage_schedule_detected, 1)
   assert.deepEqual(structuredClone(queries[1]), [
-    ['from', 'events'], ['select', 'id'], ['eq', 'category', 'stage'], ['in', 'status', ['scheduled', 'live']],
-    ['is', 'ends_at', null], ['lte', 'starts_at', '2026-12-03T01:00:00.000Z'], ['limit', 1],
+    ['from', 'events'], ['select', 'slug,starts_at'], ['eq', 'category', 'stage'], ['in', 'status', ['scheduled', 'live']],
+    ['is', 'ends_at', null], ['lte', 'starts_at', '2026-12-03T01:00:00.000Z'],
+    ['order', 'starts_at', { ascending: true }], ['order', 'slug', { ascending: true }], ['limit', 11],
   ])
   assert.equal(warnings.length, 1)
+  assert.deepEqual(structuredClone(warnings[0][1]), { observed: 1, sampleCapped: false,
+    affected: [{ slug: 'test-stale', startsAt: '2026-12-02T21:00:00.000Z' }] })
 })
 
 test('stage lifecycle dependency errors surface without publishing a replay', async () => {

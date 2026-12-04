@@ -111,3 +111,38 @@ test('does not accept extra copy or rewritten links in a publication observation
   }
   assert.equal(readStageReceipts([fb], exportFor({ ...p, firstCommentText: '', shortener: false }), at(0))[0].state, 'provider_reported_published')
 })
+
+const completedAt = '2026-12-01T00:02:00Z'
+const analyticsRow = (network, nativeId, publicUrl) => ({ network, nativeId, publicUrl, publishedAt: completedAt, caption })
+const igUrl = 'https://www.instagram.com/p/g1/'
+const fbUrl = 'https://facebook.com/123/posts/789'
+const analyticsExport = (...data) => ({ brandId: '7605217', data })
+
+test('post analytics can corroborate an Instagram shortcode with a separate native ID, never public visibility', () => {
+  const rows = analyticsExport(analyticsRow('instagram', '18134777251696413', igUrl))
+  const [receipt] = readStageReceipts([ig], exportFor(postFor(ig, { status: 'PUBLISHED', id: igUrl, publicUrl: igUrl })), at(180_000), rows)
+  assert.equal(receipt.state, 'provider_reported_published')
+  assert.deepEqual(receipt.postAnalytics, { state: 'corroborated', nativeId: '18134777251696413', publicUrl: igUrl })
+  assert.equal(receipt.publiclyVerified, false)
+})
+
+test('keeps Facebook planner evidence but flags the conflicting exact-caption channel permalink', () => {
+  const planner = exportFor(postFor(fb, { status: 'PUBLISHED', id: '789', publicUrl: fbUrl }))
+  const matching = analyticsRow('facebook', '123_789', fbUrl)
+  const different = analyticsRow('facebook', '123_790', 'https://facebook.com/123/posts/790')
+  assert.equal(readStageReceipts([fb], planner, at(180_000), analyticsExport(matching))[0].postAnalytics.state, 'corroborated')
+  for (const rows of [[different], [matching, different], [{ ...matching, caption: 'changed' }], [{ ...matching, publishedAt: '2026-11-31T00:02:00Z' }]]) {
+    const [receipt] = readStageReceipts([fb], planner, at(180_000), analyticsExport(...rows))
+    assert.equal(receipt.state, 'channel_analytics_conflict')
+    assert.equal(receipt.publicUrl, fbUrl)
+    assert.equal(receipt.publiclyVerified, false)
+  }
+})
+
+test('missing channel analytics never promotes a scheduled receipt or infers a failed post', () => {
+  const scheduled = exportFor(postFor(ig))
+  const published = exportFor(postFor(ig, { status: 'PUBLISHED', id: igUrl, publicUrl: igUrl }))
+  assert.equal(readStageReceipts([ig], scheduled, at(180_000), analyticsExport(analyticsRow('instagram', '123', igUrl)))[0].state, 'scheduled')
+  assert.equal(readStageReceipts([ig], published, at(180_000), analyticsExport())[0].postAnalytics.state, 'not_observed')
+  assert.throws(() => readStageReceipts([ig], published, at(180_000), { brandId: 'other', data: [] }), /Brand-scoped/)
+})

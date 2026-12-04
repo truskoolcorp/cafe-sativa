@@ -54,11 +54,42 @@ function providerPostKey(value, network) {
   return network === 'instagram' ? parsePublicUrl(value, network)?.postKey : undefined
 }
 
-function readStageReceipts(bindings, observations, now = Date.now()) {
+function analyticsPostCheck(analytics, network, planner, captionSha256, scheduled, now) {
+  const candidates = []
+  for (const row of analytics.data) {
+    if (row?.network !== network) continue
+    const link = parsePublicUrl(row.publicUrl, network)
+    const sameKey = link?.postKey === planner.postKey
+    const sameCaption = typeof row.caption === 'string' && digest(row.caption) === captionSha256
+    if (!sameKey && !sameCaption) continue
+    const stamp = typeof row.publishedAt === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(row.publishedAt)
+      ? Date.parse(row.publishedAt) : NaN
+    if (!Number.isFinite(stamp) || new Date(stamp).toISOString() !== row.publishedAt.replace('Z', '.000Z') ||
+        stamp < scheduled || stamp > Math.min(now, scheduled + 30 * 60_000)) {
+      // An out-of-window caption can belong to another campaign, but an already-known post ID must not drift.
+      if (sameKey) candidates.push(null)
+      continue
+    }
+    const id = row.nativeId
+    const nativeKey = typeof id === 'string' && /^\d{1,24}(?:_\d{1,24})?$/.exec(id)?.[0] === id ? id.split('_').at(-1) : null
+    candidates.push(sameKey && sameCaption && nativeKey &&
+      (network === 'facebook' ? nativeKey === planner.postKey && link.pageId === planner.pageId : id === nativeKey)
+      ? { nativeId: id, publicUrl: link.href } : null)
+  }
+  if (!candidates.length) return { state: 'not_observed' }
+  if (candidates.length !== 1 || !candidates[0]) return { state: 'conflicting' }
+  return { state: 'corroborated', ...candidates[0] }
+}
+
+function readStageReceipts(bindings, observations, now = Date.now(), channelAnalytics) {
   // Supply bindings from a trusted, previously recorded approval/scheduling receipt,
   // not values copied from the publication result being evaluated.
   if (!Array.isArray(bindings) || bindings.length === 0 || !Array.isArray(observations?.data) ||
       observations.brandId !== '7605217' || !Number.isFinite(now)) throw new Error('Café Sativa bindings and export required')
+  if (channelAnalytics !== undefined &&
+      (channelAnalytics?.brandId !== '7605217' || !Array.isArray(channelAnalytics?.data))) {
+    throw new Error('Brand-scoped Café Sativa channel analytics required')
+  }
   const seen = new Set()
   return bindings.map(binding => {
     const { postId, postUuid, network, captionSha256, scheduledAt, mediaUrl, expectedFacebookPageId } = binding
@@ -96,16 +127,18 @@ function readStageReceipts(bindings, observations, now = Date.now()) {
       return { ...result(link.pageId ? 'destination_mismatch' : 'destination_unconfirmed'), ...evidence,
         expectedFacebookPageId, permalinkPageId: link.pageId }
     }
-    return { ...result('provider_reported_published'), ...evidence }
+    const postAnalytics = channelAnalytics && analyticsPostCheck(channelAnalytics, network, link, captionSha256, scheduled, now)
+    return { ...result(postAnalytics?.state === 'conflicting' ? 'channel_analytics_conflict' : 'provider_reported_published'), ...evidence,
+      ...(postAnalytics ? { postAnalytics } : {}) }
   })
 }
 
 if (require.main === module) {
   try {
-    const [, , bindingPath, observationPath] = process.argv
-    if (process.argv.length !== 4) throw new Error('Usage: node scripts/stage-metricool-receipt.cjs approved-bindings.json brand-scoped-export.json')
+    const [, , bindingPath, observationPath, analyticsPath] = process.argv
+    if (![4, 5].includes(process.argv.length)) throw new Error('Usage: node scripts/stage-metricool-receipt.cjs approved-bindings.json brand-scoped-export.json [channel-analytics.json]')
     const json = path => JSON.parse(readFileSync(path, 'utf8'))
-    process.stdout.write(JSON.stringify(readStageReceipts(json(bindingPath), json(observationPath)), null, 2) + '\n')
+    process.stdout.write(JSON.stringify(readStageReceipts(json(bindingPath), json(observationPath), Date.now(), analyticsPath && json(analyticsPath)), null, 2) + '\n')
   } catch (error) {
     console.error(error.message)
     process.exitCode = 1

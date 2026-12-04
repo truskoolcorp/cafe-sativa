@@ -194,6 +194,8 @@ function AskInner() {
   const requestedChat = HOSTS.find(host => host.id === hostParam)
   const requestedRoomHost = roomDirectoryHost(hostParam)
   const [roomTextHosts, setRoomTextHosts] = useState<RoomTextHostId[] | null>(null)
+  const [roomHostCheckFailed, setRoomHostCheckFailed] = useState(false)
+  const [roomHostCheckRevision, setRoomHostCheckRevision] = useState(0)
   const [pickedHostForParam, setPickedHostForParam] = useState<string | null>(null)
   const needsHostChoice = hostParam !== null && (!requestedChat ||
     (isRoomTextHost(requestedChat.id) && !roomTextHosts?.includes(requestedChat.id))) && pickedHostForParam !== hostParam
@@ -293,14 +295,28 @@ function AskInner() {
 
   useEffect(() => {
     const request = new AbortController()
-    fetch('/api/concierge/room-text-hosts', { signal: request.signal })
-      .then(async res => res.ok ? await res.json() : null)
-      .then(data => {
-        if (!request.signal.aborted) setRoomTextHosts(Array.isArray(data?.hosts) ? data.hosts.filter(isRoomTextHost) : [])
-      })
-      .catch(() => { if (!request.signal.aborted) setRoomTextHosts([]) })
-    return () => request.abort()
-  }, [])
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let attempts = 0
+    const retryDelays = [2000, 5000, 15000]
+    async function check() {
+      try {
+        const res = await fetch('/api/concierge/room-text-hosts', { signal: request.signal, cache: 'no-store' })
+        if (!res.ok) throw new Error('Host directory verification unavailable')
+        const data = await res.json()
+        if (!Array.isArray(data?.hosts)) throw new Error('Host directory response unavailable')
+        if (request.signal.aborted) return
+        setRoomTextHosts(data.hosts.filter(isRoomTextHost))
+        setRoomHostCheckFailed(false)
+      } catch {
+        if (request.signal.aborted) return
+        // Unknown is not the same as confirmed unavailable. Never invent approval.
+        setRoomHostCheckFailed(true)
+        if (attempts < retryDelays.length) timer = setTimeout(() => { void check() }, retryDelays[attempts++])
+      }
+    }
+    void check()
+    return () => { request.abort(); if (timer !== undefined) clearTimeout(timer) }
+  }, [roomHostCheckRevision])
 
   // Host change — clear chat view, load stored conversation id
   useEffect(() => {
@@ -653,7 +669,9 @@ function AskInner() {
 
         {needsHostChoice && (
           <p role="status" className="mb-6 rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">
-            {isRoomTextHost(hostParam) && roomTextHosts === null ? 'Checking chat setup for this host…' : requestedRoomHost ? (
+            {isRoomTextHost(hostParam) && roomHostCheckFailed ? (
+              <>We’re having trouble checking {requestedRoomHost?.name ?? 'this host'}’s availability. We’ll retry automatically. <button type="button" className="font-semibold text-primary underline" onClick={() => setRoomHostCheckRevision(n => n + 1)}>Retry now</button>{requestedRoomHost && <> or <Link href={requestedRoomHost.roomHref} className="text-primary underline">{requestedRoomHost.label}</Link></>}.</>
+            ) : isRoomTextHost(hostParam) && roomTextHosts === null ? 'Checking chat setup for this host…' : requestedRoomHost ? (
               <>{requestedRoomHost.name} isn’t available to chat here right now. <Link href={requestedRoomHost.roomHref} className="font-semibold text-primary underline">{requestedRoomHost.label}</Link>, or choose a host below.</>
             ) : 'That host isn’t available to chat here. Choose a host below.'}
           </p>

@@ -3,9 +3,9 @@ const fs = require('node:fs'), vm = require('node:vm'), ts = require('typescript
 const assert = require('node:assert/strict'), { test } = require('node:test')
 const ID = '12345678-1234-1234-1234-123456789abc'
 const CONVERSATION = 'abcdef12-1234-1234-1234-123456789abc'
-function client({ blockedStorage = false, hostParam = null, roomTextHosts = [], galleryWork = null, zariaVoice = false } = {}) {
+function client({ blockedStorage = false, hostParam = null, roomTextHosts = [], galleryWork = null, zariaVoice = false, directoryFailures = 0 } = {}) {
   const hooks = [], effects = [], timers = new Map(), requests = [], items = new Map()
-  let index = 0, tree, authListener, timerId = 0
+  let index = 0, tree, authListener, timerId = 0, directoryAttempts = 0
   const jsx = (type, props, key) => ({ type, props: props ?? {}, key })
   const react = {
     Suspense: 'Suspense',
@@ -31,7 +31,7 @@ function client({ blockedStorage = false, hostParam = null, roomTextHosts = [], 
     setTimeout: (fn, delay) => { const id = ++timerId; timers.set(id, { fn, delay }); return id },
     clearTimeout: id => timers.delete(id),
     fetch: (url, init) => url === '/api/concierge/room-text-hosts'
-      ? Promise.resolve({ ok: true, json: async () => ({ hosts: roomTextHosts }) })
+      ? Promise.resolve({ ok: ++directoryAttempts > directoryFailures, json: async () => ({ hosts: roomTextHosts }) })
       : new Promise((resolve, reject) => {
       requests.push({ url, init, resolve })
       init.signal?.addEventListener('abort', () => reject(Error('Aborted')))
@@ -94,6 +94,7 @@ function client({ blockedStorage = false, hostParam = null, roomTextHosts = [], 
     respond(status = 200, body = { message: 'Synthetic reply', conversation_id: CONVERSATION }) {
       requests.at(-1).resolve({ status, ok: status >= 200 && status < 300, json: async () => body })
     },
+    retryDirectory() { const item = [...timers.entries()].find(([,timer]) => timer.delay === 2000); if (!item) throw Error('No retry scheduled'); timers.delete(item[0]); item[1].fn() },
     expireRequest() { [...timers.values()].find(timer => timer.delay === 65000).fn() },
   }
 }
@@ -260,4 +261,15 @@ test('Zaria voice-first shares the server-issued conversation with subsequent te
   h.respond();await send
   h.changeUser('another-user');await h.flush()
   assert.equal(voice.onConversation(CONVERSATION),false)
+})
+
+test('temporary room directory failure retains the requested host and automatically recovers without choosing another host', async () => {
+  const h=client({hostParam:'zaria',roomTextHosts:['zaria'],directoryFailures:1,zariaVoice:true})
+  await h.flush()
+  assert.match(h.text(),/trouble checking/)
+  assert.equal(h.textarea(),undefined)
+  assert.equal(h.requests.length,0)
+  h.retryDirectory();await h.flush()
+  assert.match(h.text(),/Start a conversation with\s+Zaria/)
+  assert.ok(h.textarea())
 })

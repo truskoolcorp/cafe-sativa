@@ -8,18 +8,26 @@ import { createAdminClient } from '@/lib/supabase/admin'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 const headers = { 'Cache-Control': 'private, no-store' }
+const STALE_START_MS = 24 * 60 * 60_000
 
 async function reconcileEndedStageEvents(db: ReturnType<typeof createAdminClient>, now: number) {
   const result = await db.from('events').update({ status: 'ended' })
     .eq('category', 'stage').in('status', ['scheduled', 'live'])
-    .not('ends_at', 'is', null).lte('ends_at', new Date(now).toISOString()).select('id')
+    .not('ends_at', 'is', null).lte('ends_at', new Date(now).toISOString()).lte('starts_at', new Date(now).toISOString()).select('id')
   if (result.error) throw Error('Stage event lifecycle reconciliation failed')
   return result.data?.length ?? 0
 }
 
+async function hasStaleStageEventWithoutEnd(db: ReturnType<typeof createAdminClient>, now: number) {
+  const result = await db.from('events').select('id').eq('category', 'stage').in('status', ['scheduled', 'live'])
+    .is('ends_at', null).lte('starts_at', new Date(now - STALE_START_MS).toISOString()).limit(1)
+  if (result.error) throw Error('Stage stale event scan failed')
+  return Boolean(result.data?.length)
+}
+
 export async function GET(req: NextRequest) {
   if (!cronAuthorized(req.headers.get('authorization'))) return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers })
-  if (process.env.CS_STAGE_REPLAY_PUBLISH_ENABLED !== 'true') return NextResponse.json({ state: 'disabled' }, { headers })
+  if (process.env.VERCEL_ENV !== 'production') return NextResponse.json({ state: 'disabled' }, { headers })
 
   try {
     const now = Date.now()
@@ -30,6 +38,20 @@ export async function GET(req: NextRequest) {
       if (reconciled) outcomes.events_ended = reconciled
     } catch {
       outcomes.lifecycle_reconciliation_unavailable = 1
+    }
+    try {
+      if (await hasStaleStageEventWithoutEnd(db, now)) {
+        outcomes.stale_stage_schedule_detected = 1
+        console.warn('[stage-lifecycle] Elapsed Stage schedule has no end time; no status inferred')
+      }
+    } catch {
+      outcomes.lifecycle_stale_scan_unavailable = 1
+    }
+    if (process.env.CS_STAGE_REPLAY_PUBLISH_ENABLED !== 'true') {
+      const failed = Boolean(outcomes.lifecycle_reconciliation_unavailable || outcomes.lifecycle_stale_scan_unavailable)
+      if (failed) console.warn('[stage-lifecycle] lifecycle check incomplete', outcomes)
+      else if (outcomes.events_ended) console.info('[stage-lifecycle] events reconciled', outcomes)
+      return NextResponse.json({ state: failed ? 'unavailable' : 'replay_disabled', outcomes }, { status: failed ? 503 : 200, headers })
     }
     let legacy: ReturnType<typeof readStageReplayApprovals> = []
     try { legacy = readStageReplayApprovals(process.env.CS_STAGE_REPLAY_APPROVALS).filter(isExistingAhnikaArchive) }
@@ -51,7 +73,7 @@ export async function GET(req: NextRequest) {
     }
     const due = [...legacy, ...asAired].filter(row => stageReplayDue(row, now)).sort((a, b) => a.releaseAt.localeCompare(b.releaseAt) || a.eventId.localeCompare(b.eventId))
     if (!due.length && !Object.keys(outcomes).length) return NextResponse.json({ state: 'no_due_approval' }, { headers })
-    const heldOutcome = () => Object.keys(outcomes).some(key => !['registered', 'already_registered', 'as_aired_scan_capped', 'as_aired_prepared', 'events_ended'].includes(key))
+    const heldOutcome = () => Object.keys(outcomes).some(key => !['registered', 'already_registered', 'as_aired_scan_capped', 'as_aired_prepared', 'events_ended', 'stale_stage_schedule_detected'].includes(key))
     const offset = due.length ? Math.floor(now / (15 * 60 * 1000)) % due.length : 0
     const ordered = [...due.slice(offset), ...due.slice(0, offset)]
     let mediaAttempted = false

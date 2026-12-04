@@ -8,7 +8,7 @@ const now = Date.parse('2026-12-04T01:00:00Z')
 const code = stripTypeScriptTypes(fs.readFileSync(require.resolve('../app/api/content/stage-replay/route.ts'), 'utf8'))
   .replace(/^import .*\n/gm, '').replace(/^export /gm, '')
 
-function fixture({ production = true, authorized = true, stale = false, scanError = false } = {}) {
+function fixture({ production = true, authorized = true, stale = false, scanError = false, recorderGap = false } = {}) {
   const queries = [], warnings = []
   const db = { from(table) {
     const calls = [['from', table]]
@@ -25,15 +25,26 @@ function fixture({ production = true, authorized = true, stale = false, scanErro
   class Clock extends Date { static now() { return now } }
   const get = vm.runInNewContext(code + '\nGET', {
     Date: Clock,
-    process: { env: { VERCEL_ENV: production ? 'production' : 'preview', CS_STAGE_REPLAY_PUBLISH_ENABLED: 'false' } },
+    process: { env: { VERCEL_ENV: production ? 'production' : 'preview', CS_STAGE_REPLAY_PUBLISH_ENABLED: String(recorderGap), CS_STAGE_AS_AIRED_REPLAY_ENABLED: String(recorderGap) } },
     cronAuthorized: () => authorized,
     createAdminClient: () => db,
-    readStageReplayApprovals: () => assert.fail('Replay must not be read when disabled'),
+    readStageReplayApprovals: () => recorderGap ? [] : assert.fail('Replay must not be read when disabled'),
+    isExistingAhnikaArchive: () => false,
+    scanRecentStageRecorderGaps: async () => ({ missing: 1, unavailable: 0, capped: false }),
+    prepareRecentStageAsAiredReceipt: async () => ({ prepared: 0, held: 0, capped: false }),
+    readRecentStageAsAiredReceipts: async () => ({ approvals: [], invalid: 0, scanCapped: false }),
+    publishStageReplay: () => assert.fail('A recorder gap must not authorize publishing'),
     NextResponse: { json: (body, init) => ({ body: structuredClone(body), status: init.status ?? 200 }) },
     console: { info() {}, warn(...args) { warnings.push(args) }, error() {} },
   })
   return { run: () => get({ headers: { get() {} } }), queries, warnings }
 }
+
+test('ended shows with missing recorder evidence surface a held worker outcome without publishing', async () => {
+  const { run, warnings } = fixture({ recorderGap: true })
+  assert.deepEqual(await run(), { status: 503, body: { state: 'held', outcomes: { events_ended: 1, as_aired_recorder_missing: 1 } } })
+  assert.equal(warnings.length, 1)
+})
 
 test('production closes only started Stage events with an elapsed explicit end, even with replay off', async () => {
   const { run, queries } = fixture()

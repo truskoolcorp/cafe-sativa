@@ -14,10 +14,10 @@ const hook = registerHooks({ resolve(specifier, context, next) {
   }
   return next(specifier, context);
 } });
-let makeStageAsAiredReceipt, prepareRecentStageAsAiredReceipt, assertStageAsAiredSource, storeStageRecorderReport;
+let makeStageAsAiredReceipt, prepareRecentStageAsAiredReceipt, assertStageAsAiredSource, storeStageRecorderReport, scanRecentStageRecorderGaps;
 try {
   ({ makeStageAsAiredReceipt } = require('../lib/content/stage-replay-evidence.ts'));
-  ({ prepareRecentStageAsAiredReceipt, assertStageAsAiredSource, storeStageRecorderReport } = require('../lib/content/stage-replay-server.ts'));
+  ({ prepareRecentStageAsAiredReceipt, assertStageAsAiredSource, storeStageRecorderReport, scanRecentStageRecorderGaps } = require('../lib/content/stage-replay-server.ts'));
 } finally { hook.deregister(); }
 const { readStageAsAiredApproval, publishStageReplay, stageReplayAsset } = require('../lib/content/stage-replay.ts');
 
@@ -42,6 +42,50 @@ const evidence = { version: 1, environment: 'production', state: 'completed', mo
   origin: { observedAt: '2026-12-03T07:00:01.000Z', contentType: 'video/mp4', status: 206, bytes: 200, contentRange: 'bytes 0-199/430000' },
 };
 const derive = (ev = evidence, appr = approval, asOf = now) => makeStageAsAiredReceipt(JSON.stringify(appr), JSON.stringify(ev), eventId, asOf);
+
+test('recorder gap scan reports only missing evidence for an exact ended event after its grace period', async () => {
+  let status = 'ended', slug = approval.eventSlug, sourcePresent = false, sourceReadFailed = false, scanCapped = false;
+  const raw = JSON.stringify({ ...approval, releaseAt: '2026-12-05T07:10:00.000Z' });
+  const name = `${eventId}.json`;
+  const item = { id: 'locked', name, metadata: { size: Buffer.byteLength(raw) } };
+  const db = {
+    storage: {
+      getBucket: async () => ({ data: { public: false } }),
+      from: () => ({
+        list: async (prefix, options) => {
+          if (prefix === 'locked-stage-approvals-v1') {
+            assert.equal(options.limit, 11);
+            return { data: [item, ...Array.from({length:scanCapped ? 10 : 0}, (_, i) => ({ name:`folder-${i}` }))] };
+          }
+          assert.equal(prefix, 'production-playback-v1');
+          assert.equal(options.search, name);
+          return sourceReadFailed ? { error:'read failure' } : { data:sourcePresent ? [{ name }] : [] };
+        },
+        download: async key => {
+          assert.equal(key, `locked-stage-approvals-v1/${name}`);
+          return { data:new Blob([raw]) };
+        },
+      }),
+    },
+    from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: {
+      id:eventId, slug, category:'stage', status, starts_at:approval.startsAt, ends_at:approval.endsAt,
+    } }) }) }) }),
+  };
+  const deadline = Date.parse(approval.endsAt) + 30 * 60_000;
+  assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline - 1), { missing:0, unavailable:0, capped:false });
+  assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline), { missing:1, unavailable:0, capped:false });
+  status = 'cancelled';
+  assert.equal((await scanRecentStageRecorderGaps(db, deadline)).missing, 0);
+  status = 'ended';
+  slug = 'wrong-stage';
+  assert.equal((await scanRecentStageRecorderGaps(db, deadline)).missing, 0);
+  slug = approval.eventSlug;
+  sourcePresent = true;
+  assert.equal((await scanRecentStageRecorderGaps(db, deadline)).missing, 0);
+  sourceReadFailed = true;
+  scanCapped = true;
+  assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline), { missing:0, unavailable:1, capped:true });
+});
 
 test('independent evidence produces a deterministic private receipt, with no viewer or debug data', () => {
   const { receipt, mediaBytes } = derive();

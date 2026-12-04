@@ -2,7 +2,15 @@
 
 const { readFileSync } = require('node:fs');
 
-const timestamp = (value) => typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(value) ? Date.parse(value) : NaN;
+function timestamp(value) {
+  if (typeof value !== 'string') return NaN;
+  const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,3}))?Z$/.exec(value);
+  if (!match || match[0] !== value) return NaN;
+  const time = Date.parse(value);
+  if (!Number.isFinite(time)) return NaN;
+  const canonical = `${match[1]}.${(match[2] ?? '').padEnd(3, '0')}Z`;
+  return new Date(time).toISOString() === canonical ? time : NaN;
+}
 const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const digest = /^[a-f0-9]{64}$/;
 const opaque = /^[a-zA-Z0-9_-]{8,128}$/;

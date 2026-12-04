@@ -156,27 +156,33 @@ export function stageActivityTally(
   plan: StageActivityPlan, scope: StageActivityTallyScope, rows: readonly StageActivityChatRow[],
 ) {
   if (!scope || scope.complete !== true || !safeId(scope.programId) || !safeId(scope.roomId) ||
-      !safeId(scope.cueId) || !Array.isArray(rows) || rows.length > 5_000) return null
+      !safeId(scope.cueId) || typeof scope.confirmedReveals?.has !== 'function' ||
+      !Array.isArray(rows) || rows.length > 5_000) return null
   const cue = stageActivityForAudience(plan, scope.offsetMs, scope.confirmedReveals).find(item => item.id === scope.cueId)
   if (cue?.phase !== 'revealed') return null
   const window = plan.cues.find(item => item.id === cue.id)
   if (!window) return null
   const counts = new Map<string, number>(cue.options.map(option => [option.id, 0]))
   type Ballot = { messageId: string; optionId: string; attendeeId: string; offsetMs: number }
-  const receipt = new Map<string, Ballot>()
+  const receipt = new Map<string, StageActivityChatRow>()
   const first = new Map<string, Ballot>()
   for (const row of rows) {
-    if (!row || row.programId !== scope.programId || row.roomId !== scope.roomId ||
-        row.role !== 'signed_in_attendee' || row.visible !== true ||
-        !safeId(row.messageId) || !safeId(row.attendeeId) || !Number.isSafeInteger(row.offsetMs) ||
+    if (!row || row.programId !== scope.programId || row.roomId !== scope.roomId) continue
+    if (!safeId(row.messageId) || !safeId(row.attendeeId) || !Number.isSafeInteger(row.offsetMs) ||
+        typeof row.text !== 'string' || typeof row.visible !== 'boolean' ||
+        !['signed_in_attendee', 'staff', 'guest'].includes(row.role)) return null
+    // Treat conflicting moderation, timing and content as a failed snapshot,
+    // including versions that would otherwise be ineligible to count.
+    const seen = receipt.get(row.messageId)
+    if (seen && (seen.attendeeId !== row.attendeeId || seen.offsetMs !== row.offsetMs ||
+        seen.text !== row.text || seen.visible !== row.visible || seen.role !== row.role)) return null
+    receipt.set(row.messageId, row)
+    if (row.role !== 'signed_in_attendee' || row.visible !== true ||
         row.offsetMs < window.opensAtMs || row.offsetMs >= window.closesAtMs ||
-        typeof row.text !== 'string' || row.text.length > 80) continue
+        row.text.length > 80) continue
     const optionId = row.text.trim().toLowerCase()
     if (!counts.has(optionId)) continue
     const ballot = { messageId: row.messageId, attendeeId: row.attendeeId, offsetMs: row.offsetMs, optionId }
-    const seen = receipt.get(ballot.messageId)
-    if (seen && (seen.attendeeId !== ballot.attendeeId || seen.offsetMs !== ballot.offsetMs || seen.optionId !== ballot.optionId)) return null
-    receipt.set(ballot.messageId, ballot)
     const previous = first.get(ballot.attendeeId)
     if (!previous || ballot.offsetMs < previous.offsetMs ||
         (ballot.offsetMs === previous.offsetMs && ballot.messageId < previous.messageId)) first.set(ballot.attendeeId, ballot)

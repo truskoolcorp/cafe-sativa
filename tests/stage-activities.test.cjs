@@ -95,8 +95,18 @@ test('tally holds until confirmed reveal and rejects incomplete or contradictory
   assert.equal(stageActivityTally(plan, { ...scope, offsetMs: 131_999 }, [row('one')]), null)
   assert.equal(stageActivityTally(plan, { ...scope, confirmedReveals: new Set() }, [row('one')]), null)
   assert.equal(stageActivityTally(plan, { ...scope, complete: false }, [row('one')]), null)
+  assert.equal(stageActivityTally(plan, { ...scope, confirmedReveals: null }, [row('one')]), null)
   assert.equal(stageActivityTally(plan, scope, Array(5_001)), null)
   assert.equal(stageActivityTally(plan, scope, [row('one'), row('one', { text: 'b' })]), null)
   const tied = stageActivityTally(plan, scope, [row('second', { text: 'b' }), row('first')])
   assert.deepEqual(tied.counts, [{ optionId: 'a', count: 1 }, { optionId: 'b', count: 0 }])
+})
+
+test('a conflicting message holds the tally even when one copy would not count', () => {
+  for (const changed of [{ visible: false }, { text: 'ordinary chat' }, { offsetMs: 130_000 }, { role: 'staff' }]) {
+    const conflict = [row('same'), row('same', changed)]
+    assert.equal(stageActivityTally(plan, scope, conflict), null)
+    assert.equal(stageActivityTally(plan, scope, conflict.toReversed()), null)
+  }
+  assert.equal(stageActivityTally(plan, scope, [row('invalid', { attendeeId: '' })]), null)
 })

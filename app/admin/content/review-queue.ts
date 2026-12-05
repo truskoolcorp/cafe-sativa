@@ -1,3 +1,5 @@
+import { ROOM_SITE_CATEGORY } from '@/lib/content/venue-programs'
+
 export type ReviewJob = {
   id: string; title: string; room: string; slot_key: string; status: string
   caption: string; updated_at: string; canonical_asset_id: string | null
@@ -32,7 +34,7 @@ export const websiteHref = (id?: string) => `/admin/website${id ? '?item=' + enc
 export function samePublishedClip(job: ReviewJob, jobs: ReadonlyMap<string, ReviewSource>, items: WebsiteItem[], now = Date.now()) {
   if (!job.output_url || !job.canonical_asset_id || job.status !== 'approved') return undefined
   const matches = items.filter(item => {
-    if (!item.source_job_id || item.source_job_id === job.id || item.status !== 'published' || item.site_category !== job.room || item.title.trim() !== job.title.trim() ||
+    if (!item.source_job_id || item.source_job_id === job.id || item.status !== 'published' || item.site_category !== ROOM_SITE_CATEGORY[job.room] || item.title.trim() !== job.title.trim() ||
       item.media_url !== `/api/content/media/items/${item.id}` || !item.published_at || !(Date.parse(item.published_at) <= now) ||
       (item.scheduled_at && !(Date.parse(item.scheduled_at) <= now))) return false
     const source = jobs.get(item.source_job_id)

@@ -12,6 +12,7 @@ const folder = 'app/admin/content/'
 const bundle = `${umd('react')}\n${umd('react-dom')}\n
 const modules = {};
 const sources = {
+ "@/lib/content/venue-programs": function(exports, require) { ${build('lib/content/venue-programs.ts')} },
  "./review-queue": function(exports, require) { ${build(folder + 'review-queue.ts')} },
  "./WatermarkReview": function(exports, require) { ${build(folder + 'WatermarkReview.tsx')} },
  website: function(exports, require) { ${build('app/admin/SiteContentPanel.tsx')} },

@@ -1,9 +1,13 @@
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
 const fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript')
-const ctx={exports:{}}
-vm.runInNewContext(ts.transpileModule(fs.readFileSync('app/admin/content/review-queue.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,ctx)
-const {samePublishedClip,groupReviewQueue}=ctx.exports
+const load=(file,modules={})=>{
+ const ctx={exports:{},require(name){if(Object.hasOwn(modules,name))return modules[name];throw Error(name)}}
+ vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,ctx)
+ return ctx.exports
+}
+const queueModule=load('app/admin/content/review-queue.ts',{'@/lib/content/venue-programs':load('lib/content/venue-programs.ts')})
+const {samePublishedClip,groupReviewQueue}=queueModule
 const old={id:'original',status:'approved',title:'Kitchen tour',room:'kitchen',canonical_asset_id:'master',output_url:'original.mp4'}
 const reused={...old,id:'reused'}
 const live={id:'page',status:'published',title:old.title,site_category:old.room,source_job_id:old.id,media_url:'/api/content/media/items/page',published_at:'2026-10-20T01:00:00Z'}
@@ -21,4 +25,7 @@ test('only an exact published same-room, same-master, same-purpose replay clears
  assert.equal(queue.history.length,1)
  const updated=groupReviewQueue({jobs:[reused],publishedSources:[old],assets:[asset],websiteItems:[live,{...draft,title:'Different feature'}]},now)
  assert.equal(updated.action.length,1)
+ const venueSource={...old,room:'courtyard'},venueReuse={...reused,room:'courtyard'}
+ assert.equal(samePublishedClip(venueReuse,new Map([[old.id,venueSource]]),[{...live,site_category:'venue'}],now)?.id,live.id)
+ assert.equal(samePublishedClip(venueReuse,new Map([[old.id,{...venueSource,room:'main-lounge'}]]),[{...live,site_category:'venue'}],now),undefined)
 })

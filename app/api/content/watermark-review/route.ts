@@ -1,10 +1,23 @@
 import { NextRequest,NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { inspectVenueBytes, acquireVenueResponse, venueByteStream } from '@/lib/content/venue-watermark'
+import { inspectVenueBytes, reviewedVenueBytes, acquireVenueResponse, venueByteStream } from '@/lib/content/venue-watermark'
 export const dynamic='force-dynamic'
 export const maxDuration=30
 const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{'Cache-Control':'private, no-store'}})
+
+async function reviewBytes(db:ReturnType<typeof createAdminClient>, job:{id:string;output_url:string}, path:string) {
+ if(path===job.output_url)return inspectVenueBytes(db,job)
+ // An export is reviewable only for this job's exact, still-reviewed master.
+ const prefix=`variants/${job.id}/`
+ const parts=path.startsWith(prefix) ? /^([a-f0-9]{64})-(?:feed|landscape)-preserve-frame-v1\/([a-f0-9]{64})\.mp4$/.exec(path.slice(prefix.length)) : null
+ if(!parts)throw Error('Invalid export reference')
+ const source=await reviewedVenueBytes(db,job)
+ if(source.sha256!==parts[1])throw Error('Export source changed')
+ const derived=await inspectVenueBytes(db,{id:job.id,output_url:path})
+ if(derived.sha256!==parts[2])throw Error('Export changed')
+ return derived
+}
 export async function POST(req:NextRequest){
  if(req.headers.get('origin')!==req.nextUrl.origin)return reply({error:'Invalid origin'},403)
  try{
@@ -18,7 +31,8 @@ export async function POST(req:NextRequest){
   const db=createAdminClient(),found=await db.from('cs_content_jobs').select('id,output_url,updated_at').eq('id',body.jobId).maybeSingle()
   if(found.error||!found.data)return reply({error:'Job unavailable'},409)
   const path=body.objectPath||found.data.output_url
-  const actual=await inspectVenueBytes(db,{id:found.data.id,output_url:path})
+  if(typeof path!=='string')return reply({error:'Invalid export reference'},400)
+  const actual=await reviewBytes(db,found.data,path)
   if(actual.sha256!==body.sha256)return reply({error:'Media changed; review exact current bytes'},409)
   const saved=await db.rpc('cs_record_venue_watermark_review',{p_job_id:found.data.id,p_job_revision:found.data.updated_at,p_object_path:path,p_sha256:actual.sha256,p_result:body.result,p_evidence:body.evidence.trim(),p_actor:user.id,p_expected_review_at:body.expectedReviewAt||null})
   if(saved.error||!saved.data)return reply({error:'Review not saved; refresh before retry'},409)
@@ -37,10 +51,11 @@ export async function GET(req:NextRequest){
   release=acquireVenueResponse();if(!release)return reply({error:'Busy'},503)
   const db=createAdminClient(),found=await db.from('cs_content_jobs').select('id,output_url,updated_at').eq('id',id).maybeSingle()
   if(found.error||!found.data)return reply({error:'Job unavailable'},409)
-  const actual=await inspectVenueBytes(db,found.data)
-  const prior=await db.from('cs_venue_media_watermark_reviews').select('reviewed_at,result').eq('job_id',id).eq('object_path',found.data.output_url).eq('sha256',actual.sha256).maybeSingle()
+  const path=req.nextUrl.searchParams.get('objectPath')||found.data.output_url
+  const actual=await reviewBytes(db,found.data,path)
+  const prior=await db.from('cs_venue_media_watermark_reviews').select('reviewed_at,result').eq('job_id',id).eq('object_path',path).eq('sha256',actual.sha256).maybeSingle()
   if(prior.error)return reply({error:'Evidence unavailable'},503)
   handed=true
-  return new NextResponse(venueByteStream(actual.bytes,release),{headers:{'Content-Type':'video/mp4','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','X-Media-Sha256':actual.sha256,'X-Media-Path':found.data.output_url,'X-Review-At':prior.data?.reviewed_at||'','X-Review-Result':prior.data?.result||''}})
+  return new NextResponse(venueByteStream(actual.bytes,release),{headers:{'Content-Type':'video/mp4','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','X-Media-Sha256':actual.sha256,'X-Media-Path':path,'X-Review-At':prior.data?.reviewed_at||'','X-Review-Result':prior.data?.result||''}})
  }catch{return reply({error:'Preview unavailable'},503)}finally{if(!handed)release?.()}
 }

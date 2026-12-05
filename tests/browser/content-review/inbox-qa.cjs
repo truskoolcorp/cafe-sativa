@@ -12,6 +12,7 @@ const folder = 'app/admin/content/'
 const bundle = `${umd('react')}\n${umd('react-dom')}\n
 const modules = {};
 const sources = {
+ "@/lib/content/venue-programs": function(exports, require) { ${build('lib/content/venue-programs.ts')} },
  "./review-queue": function(exports, require) { ${build(folder + 'review-queue.ts')} },
  "./WatermarkReview": function(exports, require) { ${build(folder + 'WatermarkReview.tsx')} },
  website: function(exports, require) { ${build('app/admin/SiteContentPanel.tsx')} },
@@ -45,7 +46,8 @@ async function main() {
     const page = await browser.newPage({viewport:{width:375,height:812},serviceWorkers:'block'})
     page.setDefaultTimeout(8000)
     const errors = [], writes = []
-    let watermark = '', approved = false, denied = false, published = false
+    let watermark = '', approved = false, denied = false, published = false, reused = false, exportWatermark = ''
+    const exportPath=`variants/${job.id}/${'a'.repeat(64)}-landscape-preserve-frame-v1/${'b'.repeat(64)}.mp4`
     page.on('pageerror', e => errors.push(String(e)))
     await page.route('**/*', route => {
       const request = route.request(), url = new URL(request.url())
@@ -55,13 +57,18 @@ async function main() {
       if (url.pathname === '/approved-reference.svg') return route.fulfill({ contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="56"/>' })
       if (url.pathname === '/api/content/review' && request.method()==='GET') {
         if (denied) return route.fulfill({status:401,json:{error:'Sign in with an authorized account.'}})
-        const detail = url.searchParams.has('job'), current = approved ? {...job,status:'approved',updated_at:'review-2'} : job
+        const detail = url.searchParams.has('job'), current = approved ? {...job,status:'approved',updated_at:'review-2',slot_key:reused?'reused-stage':job.slot_key} : job
         const site = approved ? [{id:'exact-site',title:'Stage website preview',site_category:'stage',status:'pending_approval',source_job_id:job.id}] : []
-        return route.fulfill({json:{jobs:detail?[current]:[current,production,stopped],assets:[asset],websiteItems:detail?site:[existingSite,futureSite,...site],generationEnabled:false,monthlyLimitCents:2500,monthlyReservedCents:0}})
+        return route.fulfill({json:{jobs:detail?[current]:[current,production,stopped],assets:[asset],websiteItems:detail?(reused?[]:site):[existingSite,futureSite,...site],relatedWebsiteItems:reused?[{...site[0],id:'published-original',status:'published'}]:[],generationEnabled:false,monthlyLimitCents:2500,monthlyReservedCents:0}})
       }
-      if (url.pathname === '/api/content/watermark-review' && request.method()==='GET') return route.fulfill({body:'fake media for UI QA',headers:{'Content-Type':'video/mp4','X-Media-Sha256':'b'.repeat(64),'X-Media-Path':'preview.mp4','X-Review-At':watermark?'2026-01-01T00:00:00Z':'','X-Review-Result':watermark}})
+      if (url.pathname === '/api/content/video-export') return route.fulfill({status:202,json:{status:'review_required',objectPath:exportPath}})
+      if (url.pathname === '/api/content/watermark-review' && request.method()==='GET') {
+        const derivative=url.searchParams.get('objectPath')===exportPath;
+        const recorded=derivative?exportWatermark:watermark;
+        return route.fulfill({body:'fake media for UI QA',headers:{'Content-Type':'video/mp4','X-Media-Sha256':'b'.repeat(64),'X-Media-Path':derivative?exportPath:'preview.mp4','X-Review-At':recorded?'2026-01-01T00:00:00Z':'','X-Review-Result':recorded}})
+      }
       if (url.pathname === '/api/content/watermark-review' && request.method()==='POST') {
-        writes.push(request.postDataJSON()); watermark = 'pass'
+        const body=request.postDataJSON();writes.push(body);if(body.objectPath===exportPath)exportWatermark='pass';else watermark='pass'
         return route.fulfill({json:{saved:true}})
       }
       if (url.pathname === '/api/content/review' && request.method()==='POST') {
@@ -134,6 +141,22 @@ async function main() {
     assert.equal(writes.length,3)
     assert.equal(writes[2].id,'exact-site')
     assert.equal(writes[2].publishSocial,false)
+    reused=true
+    await page.goto(fixture+'?job='+job.id)
+    await page.getByText('Already used on the website',{exact:true}).waitFor()
+    assert.equal(await page.locator('video').count(),0)
+    assert.equal(await page.getByRole('link',{name:/Open existing website record/}).getAttribute('href'),'/admin/website?item=published-original')
+    await page.locator('summary').filter({hasText:'Optional download copy'}).click()
+    await page.getByRole('button',{name:'Prepare 16:9 copy'}).click()
+    await page.getByText('Copy prepared.',{exact:false}).waitFor()
+    assert.equal(await page.getByRole('alert').count(),0)
+    assert.equal(await page.getByRole('link',{name:'Download reviewed copy'}).count(),0)
+    await page.getByRole('combobox',{name:'Watermark result',exact:true}).selectOption('pass')
+    await page.getByLabel('What did you check?').fill('Synthetic derivative review')
+    await page.getByLabel('I checked the entire video.').check()
+    await page.getByRole('button',{name:'Save watermark check'}).click()
+    await page.getByRole('link',{name:'Download reviewed copy'}).waitFor()
+    assert.equal(writes[3].objectPath,exportPath)
     denied = true
     await page.goto(fixture+'?job='+job.id)
     const signin = page.getByRole('link',{name:'Sign in to Content Review →'})

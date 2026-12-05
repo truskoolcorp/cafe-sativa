@@ -1,4 +1,4 @@
-import { reviewedVenueBytes, inspectVenueBytes } from '@/lib/content/venue-watermark'
+import { reviewedVenueBytes, inspectVenueBytes, VenueWatermarkReviewRequired } from '@/lib/content/venue-watermark'
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -12,6 +12,10 @@ import { preserveFrameFilter, VideoFormat } from '@/lib/content/video-formats'
 const execute = promisify(execFile)
 const MAX_BYTES = 50 * 1024 * 1024
 const VERSION = 'preserve-frame-v1'
+
+export class VariantReviewRequired extends Error {
+  constructor(readonly objectPath: string) { super('Export needs its own watermark check') }
+}
 
 export async function prepareVideoVariant(db: ReturnType<typeof createAdminClient>, job: { id: string; output_url: string }, format: VideoFormat) {
   // Reviewed reuse can reference another job's private canonical master.
@@ -40,7 +44,13 @@ export async function prepareVideoVariant(db: ReturnType<typeof createAdminClien
     } finally { await rm(folder, { recursive: true, force: true }) }
   }
   // A transform/cache is not an independently reviewed public artifact.
-  await reviewedVenueBytes(db,{id:job.id,output_url:path})
+  try {
+    const derivative=await reviewedVenueBytes(db,{id:job.id,output_url:path})
+    if(!path.endsWith(`/${derivative.sha256}.mp4`))throw new Error('Stored derivative changed')
+  } catch(error) {
+    if(error instanceof VenueWatermarkReviewRequired)throw new VariantReviewRequired(path)
+    throw error
+  }
   const signed = await bucket.createSignedUrl(path, 60)
   if (signed.error || !signed.data) throw new Error('Export URL unavailable')
   return { url: signed.data.signedUrl, format, sourceSha256: hash, version: VERSION }

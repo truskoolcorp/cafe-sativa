@@ -23,6 +23,8 @@ type CategoryPageProps = {
   vipGateEnabled?: boolean
   /** Called-out extra section above the grid, optional. */
   intro?: React.ReactNode
+  heroActions?: React.ReactNode
+  beforeSchedule?: React.ReactNode
   recurringProgram?: React.ReactNode
   scheduleTitle?: string
   emptySchedule?: string
@@ -37,6 +39,8 @@ export async function CategoryPage({
   events,
   vipGateEnabled = false,
   intro,
+  heroActions,
+  beforeSchedule,
   afterContent,
   recurringProgram,
   scheduleTitle,
@@ -44,7 +48,7 @@ export async function CategoryPage({
 }: CategoryPageProps) {
   return (
     <>
-      <RoomHero room={category} tagline={tagline} description={description} />
+      <RoomHero room={category} tagline={tagline} description={description}>{heroActions}</RoomHero>
 
       {/* Optional intro block (e.g. "Join VIP for full access") */}
       {intro && (
@@ -54,6 +58,8 @@ export async function CategoryPage({
           </div>
         </section>
       )}
+
+      {beforeSchedule}
 
       {/* Event grid */}
       <section id="room-schedule" className="scroll-mt-24 py-16 md:py-24 bg-background">

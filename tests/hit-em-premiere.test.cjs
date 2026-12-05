@@ -156,8 +156,12 @@ test('legacy watch route redirects to the same public gathering without a sessio
   page.default();assert.deepEqual(paths,['/events/hit-em-release-party'])
 })
 
-function calendarFixture(event,error=false) {
-  return load('app/events/hit-em-release-party/calendar/route.ts',{...policyMock,'next/server':{NextResponse:Response},'@/lib/events/load-hit-em-premiere':{loadHitEmPremiere:async()=>{if(error)throw Error('private-error');return event}}})
+function calendarFixture(event,error=false,now='2026-11-10T06:00:00Z') {
+  const archivePolicy=load('lib/events/past-stage-shows.ts',{
+    './ahnika-premiere-window':{AHNIKA_QA_END:'2026-12-01T06:16:39.700Z',AHNIKA_PREMIERE_START:'2026-12-01T06:00:00.000Z'},
+    './hit-em-premiere':policy,
+  },{Date:class extends Date {static now(){return Date.parse(now)}}})
+  return load('app/events/hit-em-release-party/calendar/route.ts',{...policyMock,'next/server':{NextResponse:Response},'@/lib/events/past-stage-shows':archivePolicy,'@/lib/events/load-hit-em-premiere':{loadHitEmPremiere:async()=>{if(error)throw Error('private-error');return event}}})
 }
 test('calendar is stable, correctly zoned and has no invented duration, attendee or automatic reminder',async()=>{
   const body=policy.hitEmCalendarEvent()
@@ -175,6 +179,17 @@ test('calendar is stable, correctly zoned and has no invented duration, attendee
 })
 test('private, canceled and ended events do not offer new calendar invitations',async()=>{
   for(const event of [null,{state:'canceled'},policy.publicHitEmPremiere({...valid(),status:'ended'})])assert.equal((await calendarFixture(event).GET()).status,404)
+})
+test('a stale scheduled row cannot issue a public calendar file after the page switches to the archive',async()=>{
+  const event=policy.publicHitEmPremiere(valid())
+  assert.equal((await calendarFixture(event,false,'2026-12-03T03:39:59.999Z').GET()).status,200)
+  for(const loaderUnavailable of [false,true]){
+    const response=await calendarFixture(event,loaderUnavailable,'2026-12-03T03:40:00.000Z').GET()
+    assert.equal(response.status,404)
+    assert.equal(response.headers.get('cache-control'),'no-store')
+    assert.equal(response.headers.get('content-disposition'),null)
+    assert.doesNotMatch(await response.text(),/VCALENDAR|private-error/)
+  }
 })
 test('calendar failure is uncached 503 without leaking diagnostics',async()=>{
   const response=await calendarFixture(null,true).GET()

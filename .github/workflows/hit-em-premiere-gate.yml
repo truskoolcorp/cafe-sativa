@@ -10,6 +10,7 @@ on:
       - 'lib/events/hit-em-premiere.ts'
       - 'lib/events/hit-em-preview.ts'
       - 'lib/events/load-hit-em-premiere.ts'
+      - 'lib/events/past-stage-shows.ts'
       - 'lib/events.ts'
       - 'tests/hit-em-premiere.test.cjs'
       - '.github/workflows/hit-em-premiere-gate.yml'

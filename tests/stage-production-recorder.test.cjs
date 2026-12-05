@@ -3,8 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-const { assembleReport, parsePlan, showWitnessAudioDialog } = require('../scripts/stage-production-recorder.cjs');
-const { issueStageWitness, recorderConfiguration, validateStageRecorderSubmission } = require('../lib/content/stage-recorder.ts');
+const { assembleReport, assertRecorderPlanWitnesses, parsePlan, showWitnessAudioDialog } = require('../scripts/stage-production-recorder.cjs');
+const { issueStageWitness, recorderConfiguration, stageRecorderPlanDigest, validateStageRecorderSubmission } = require('../lib/content/stage-recorder.ts');
 
 const eventId = '1682b666-1c2a-4540-8d75-9b62540e2ab6';
 const sha256 = 'a'.repeat(64), mediaBytes = 430_000, runtimeMs = 132_000;
@@ -14,7 +14,11 @@ const now = Date.parse(releaseAt) + 60_000;
 const timeline = [['intro', 0, 28_000], ['handoff', 28_000, 30_000], ['performance', 30_000, 129_700], ['closing', 129_700, runtimeMs]]
   .map(([kind, startMs, endMs]) => ({ kind, startMs, endMs, source: 'production_master' }));
 const plan = parsePlan({ eventId, eventSlug: 'future-locked-stage-fixture', mediaPath: '/api/events/future-locked-stage-fixture/watch', sha256, mediaBytes, runtimeMs, releaseAt, rundownRef: 'run-card:01', timeline });
-const bound = uid => ({ eventId, deploymentId, mediaSha256: sha256, witness: issueStageWitness(key, eventId, deploymentId, uid, eventStart - 1000) });
+const lockedApproval = { eventId, eventSlug: plan.eventSlug, sha256, releaseAt,
+  coverage: { introEndsMs: 28_000, performanceStartsMs: 30_000, performanceEndsMs: 129_700,
+    runtimeMs, runOfShowRef: 'run-card:01' } };
+const bound = uid => ({ eventId, deploymentId, mediaSha256: sha256, planDigest: stageRecorderPlanDigest(lockedApproval),
+  witness: issueStageWitness(key, eventId, deploymentId, uid, eventStart - 1000) });
 const witnesses = [bound('fixture-user-1'), bound('fixture-user-2')];
 const plays = [0, 500].map(delta => ({ firstFrameAt: eventStart + delta, endedAt: eventStart + runtimeMs + delta,
   invalid: false, runtimeMs, audioConfirmed: true, audioConfirmedAt: eventStart + runtimeMs + delta + 50, playedRangesMs: [[0, runtimeMs]] }));
@@ -49,6 +53,20 @@ test('two sessions of the same account, wrong event/hash, bad capture and legacy
   }
   assert.notEqual(issueStageWitness(key, eventId, deploymentId, 'fixture-user-1', now).viewerRef,
     issueStageWitness(key, '11111111-2222-3333-4444-555555555555', deploymentId, 'fixture-user-1', now).viewerRef);
+});
+
+test('preflight checks both signed-in witnesses against the locked plan before recording', () => {
+  assert.doesNotThrow(() => assertRecorderPlanWitnesses(plan, witnesses));
+  for (const change of [
+    { planDigest: undefined }, { planDigest: '0'.repeat(64) }, { deploymentId: 'dpl_DifferentReadyBuild' },
+  ]) assert.throws(() => assertRecorderPlanWitnesses(plan, [witnesses[0], { ...witnesses[1], ...change }]));
+  const changeHandoff = plan.timeline.map(segment => segment.kind === 'handoff' ? { ...segment, endMs: 31_000 } :
+    segment.kind === 'performance' ? { ...segment, startMs: 31_000 } : segment);
+  const changeEnd = plan.timeline.map(segment => segment.kind === 'closing' ? { ...segment, endMs: runtimeMs + 500 } : segment);
+  for (const change of [{ releaseAt: '2026-12-03T07:11:00.000Z' }, { rundownRef: 'run-card:02' },
+    { timeline: changeHandoff }, { timeline: changeEnd, runtimeMs: runtimeMs + 500 }]) {
+    assert.throws(() => assertRecorderPlanWitnesses(parsePlan({ ...plan, ...change }), witnesses));
+  }
 });
 
 test('rejects altered, expired or cross-release witness handles', () => {

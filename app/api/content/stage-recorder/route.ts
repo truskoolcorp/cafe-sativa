@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { isContentAdmin } from '@/lib/content/auth'
 import { verifiedMusicBytes } from '@/lib/content/music-release-server'
-import { issueStageWitness, MAX_STAGE_RECORDER_REQUEST_BYTES, recorderConfiguration, stageRecorderId, STAGE_RECORDER_ORIGIN, validateStageRecorderSubmission } from '@/lib/content/stage-recorder'
+import { issueStageWitness, MAX_STAGE_RECORDER_REQUEST_BYTES, recorderConfiguration, stageRecorderId, stageRecorderPlanDigest, STAGE_RECORDER_ORIGIN, validateStageRecorderSubmission } from '@/lib/content/stage-recorder'
 import { readLockedStageRecorderApproval, storeStageRecorderReport } from '@/lib/content/stage-replay-server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient } from '@/lib/supabase/server'
@@ -45,8 +45,11 @@ export async function GET(request: Request) {
     if (!(start - 4 * 60_000 <= now && now < end)) return json('unavailable', 404)
     const { approval } = await readLockedStageRecorderApproval(createAdminClient(), id)
     if (approval.eventSlug !== event.slug || Date.parse(approval.startsAt) !== start || Date.parse(approval.endsAt) !== end) return json('unavailable', 404)
+    if (approval.coverage.performanceStartsMs <= approval.coverage.introEndsMs ||
+        approval.coverage.runtimeMs > end - start) return json('unavailable', 404)
     const witness = issueStageWitness(config.key, id, config.deploymentId, user.id, now)
-    return NextResponse.json({ eventId: id, deploymentId: config.deploymentId, mediaSha256: approval.sha256, witness }, { headers })
+    return NextResponse.json({ eventId: id, deploymentId: config.deploymentId, mediaSha256: approval.sha256,
+      planDigest: stageRecorderPlanDigest(approval), witness }, { headers })
   } catch { return json('unavailable', 404) }
 }
 

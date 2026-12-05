@@ -18,3 +18,8 @@ test('watch does not query join credentials directly from database view', () => 
  assert.doesNotMatch(watch,/\.from\('tickets'\)/)
  assert.doesNotMatch(watch,/\.select\('[^']*zoom_join_url/)
 })
+test('watch presents the explicit join hold before ticket prompts and live controls', () => {
+ assert.match(watch,/joinResponse\.status === 410/)
+ assert.ok(watch.indexOf('if (joinClosed) return shell') < watch.indexOf('if (!hasTicket) return shell'))
+ assert.match(watch,/This event is no longer open to join\./)
+})

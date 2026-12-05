@@ -4,11 +4,11 @@ import { verifiedMusicBytes } from '@/lib/content/music-release-server'
 import { isExistingAhnikaArchive, publishStageReplay, readStageReplayApprovals, stageReplayDue, stageReplayMatches, stageReplayRow, STAGE_REPLAY_COLUMNS } from '@/lib/content/stage-replay'
 import { assertStageAsAiredSource, prepareRecentStageAsAiredReceipt, readRecentStageAsAiredReceipts, readStageReplayEvent, scanRecentStageRecorderGaps } from '@/lib/content/stage-replay-server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { STALE_STAGE_WITHOUT_END_MS } from '@/lib/events/stage-join-window'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 const headers = { 'Cache-Control': 'private, no-store' }
-const STALE_START_MS = 24 * 60 * 60_000
 const STALE_SAMPLE_LIMIT = 10
 
 async function reconcileEndedStageEvents(db: ReturnType<typeof createAdminClient>, now: number) {
@@ -21,7 +21,7 @@ async function reconcileEndedStageEvents(db: ReturnType<typeof createAdminClient
 
 async function scanStaleStageSchedules(db: ReturnType<typeof createAdminClient>, now: number) {
   const result = await db.from('events').select('slug,starts_at').eq('category', 'stage').in('status', ['scheduled', 'live'])
-    .is('ends_at', null).lte('starts_at', new Date(now - STALE_START_MS).toISOString())
+    .is('ends_at', null).lte('starts_at', new Date(now - STALE_STAGE_WITHOUT_END_MS).toISOString())
     .order('starts_at', { ascending: true }).order('slug', { ascending: true }).limit(STALE_SAMPLE_LIMIT + 1)
   if (result.error || !Array.isArray(result.data)) throw Error('Stage stale event scan failed')
   // Names are only for staff-side runtime logs. API responses retain aggregate outcomes.

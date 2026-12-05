@@ -55,24 +55,40 @@ export async function GET(req: NextRequest) {
     } catch {
       outcomes.lifecycle_stale_scan_unavailable = 1
     }
-    if (process.env.CS_STAGE_REPLAY_PUBLISH_ENABLED !== 'true') {
-      const failed = Boolean(outcomes.lifecycle_reconciliation_unavailable || outcomes.lifecycle_stale_scan_unavailable)
-      if (failed) console.warn('[stage-lifecycle] lifecycle check incomplete', outcomes)
-      else if (outcomes.events_ended) console.info('[stage-lifecycle] events reconciled', outcomes)
-      return NextResponse.json({ state: failed ? 'unavailable' : 'replay_disabled', outcomes }, { status: failed ? 503 : 200, headers })
-    }
-    let legacy: ReturnType<typeof readStageReplayApprovals> = []
-    try { legacy = readStageReplayApprovals(process.env.CS_STAGE_REPLAY_APPROVALS).filter(isExistingAhnikaArchive) }
-    catch { outcomes.legacy_approval_unavailable = 1 }
-    let asAired: typeof legacy = []
-    if (process.env.CS_STAGE_AS_AIRED_REPLAY_ENABLED === 'true' && process.env.VERCEL_ENV === 'production') {
+    const replayPublishing = process.env.CS_STAGE_REPLAY_PUBLISH_ENABLED === 'true'
+    const asAiredPublishing = replayPublishing && process.env.CS_STAGE_AS_AIRED_REPLAY_ENABLED === 'true'
+    // Recorder acceptance needs the read-only health check before either
+    // archive publication switch is turned on.
+    const checkRecorder = process.env.CS_STAGE_RECORDER_ENABLED === 'true' || asAiredPublishing
+    let recorderHeld = false
+    if (checkRecorder) {
       try {
         const gaps = await scanRecentStageRecorderGaps(db, now)
         if (gaps.missing) outcomes.as_aired_recorder_missing = gaps.missing
         if (gaps.invalid) outcomes.as_aired_recorder_invalid = gaps.invalid
         if (gaps.unavailable) outcomes.as_aired_recorder_gap_read_unavailable = gaps.unavailable
         if (gaps.capped) outcomes.as_aired_scan_capped = 1
-      } catch { outcomes.as_aired_recorder_gap_read_unavailable = 1 }
+        recorderHeld = Boolean(gaps.missing || gaps.invalid || gaps.unavailable)
+      } catch {
+        outcomes.as_aired_recorder_gap_read_unavailable = 1
+        recorderHeld = true
+      }
+    }
+    if (checkRecorder && !asAiredPublishing && (recorderHeld || outcomes.as_aired_scan_capped)) {
+      console.warn('[stage-recorder] prepublication receipt check needs attention', outcomes)
+    }
+    if (!replayPublishing) {
+      const failed = Boolean(outcomes.lifecycle_reconciliation_unavailable || outcomes.lifecycle_stale_scan_unavailable)
+      if (failed) console.warn('[stage-lifecycle] lifecycle check incomplete', outcomes)
+      else if (outcomes.events_ended) console.info('[stage-lifecycle] events reconciled', outcomes)
+      return NextResponse.json({ state: failed ? 'unavailable' : recorderHeld ? 'recorder_held' : 'replay_disabled', outcomes },
+        { status: failed || recorderHeld ? 503 : 200, headers })
+    }
+    let legacy: ReturnType<typeof readStageReplayApprovals> = []
+    try { legacy = readStageReplayApprovals(process.env.CS_STAGE_REPLAY_APPROVALS).filter(isExistingAhnikaArchive) }
+    catch { outcomes.legacy_approval_unavailable = 1 }
+    let asAired: typeof legacy = []
+    if (asAiredPublishing) {
       try {
         const prepared = await prepareRecentStageAsAiredReceipt(db, now)
         if (prepared.prepared) outcomes.as_aired_prepared = prepared.prepared

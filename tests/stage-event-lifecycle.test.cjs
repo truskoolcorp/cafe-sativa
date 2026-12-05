@@ -8,8 +8,8 @@ const now = Date.parse('2026-12-04T01:00:00Z')
 const code = stripTypeScriptTypes(fs.readFileSync(require.resolve('../app/api/content/stage-replay/route.ts'), 'utf8'))
   .replace(/^import .*\n/gm, '').replace(/^export /gm, '')
 
-function fixture({ production = true, authorized = true, stale = false, scanError = false, recorderGap = false } = {}) {
-  const queries = [], warnings = []
+function fixture({ production = true, authorized = true, stale = false, scanError = false, recorderGap = false, recorderOnly = false, recorderReadError = false, recorderResult } = {}) {
+  const queries = [], warnings = [], recorderCalls = []
   const db = { from(table) {
     const calls = [['from', table]]
     queries.push(calls)
@@ -25,19 +25,29 @@ function fixture({ production = true, authorized = true, stale = false, scanErro
   class Clock extends Date { static now() { return now } }
   const get = vm.runInNewContext(code + '\nGET', {
     Date: Clock,
-    process: { env: { VERCEL_ENV: production ? 'production' : 'preview', CS_STAGE_REPLAY_PUBLISH_ENABLED: String(recorderGap), CS_STAGE_AS_AIRED_REPLAY_ENABLED: String(recorderGap) } },
+    process: { env: { VERCEL_ENV: production ? 'production' : 'preview', CS_STAGE_REPLAY_PUBLISH_ENABLED: String(recorderGap), CS_STAGE_AS_AIRED_REPLAY_ENABLED: String(recorderGap), CS_STAGE_RECORDER_ENABLED: String(recorderOnly) } },
     cronAuthorized: () => authorized,
     createAdminClient: () => db,
     readStageReplayApprovals: () => recorderGap ? [] : assert.fail('Replay must not be read when disabled'),
     isExistingAhnikaArchive: () => false,
-    scanRecentStageRecorderGaps: async () => ({ missing: 1, unavailable: 0, capped: false }),
-    prepareRecentStageAsAiredReceipt: async () => ({ prepared: 0, held: 0, capped: false }),
-    readRecentStageAsAiredReceipts: async () => ({ approvals: [], invalid: 0, scanCapped: false }),
+    scanRecentStageRecorderGaps: async () => {
+      recorderCalls.push('scan')
+      if (recorderReadError) throw Error('private storage unavailable')
+      return recorderResult ?? { missing: 1, unavailable: 0, capped: false }
+    },
+    prepareRecentStageAsAiredReceipt: async () => {
+      if (!recorderGap) assert.fail('Recorder-only checks must not prepare archive receipts')
+      return { prepared: 0, held: 0, capped: false }
+    },
+    readRecentStageAsAiredReceipts: async () => {
+      if (!recorderGap) assert.fail('Recorder-only checks must not read the publish list')
+      return { approvals: [], invalid: 0, scanCapped: false }
+    },
     publishStageReplay: () => assert.fail('A recorder gap must not authorize publishing'),
     NextResponse: { json: (body, init) => ({ body: structuredClone(body), status: init.status ?? 200 }) },
     console: { info() {}, warn(...args) { warnings.push(args) }, error() {} },
   })
-  return { run: () => get({ headers: { get() {} } }), queries, warnings }
+  return { run: () => get({ headers: { get() {} } }), queries, warnings, recorderCalls }
 }
 
 test('ended shows with missing recorder evidence surface a held worker outcome without publishing', async () => {
@@ -47,13 +57,35 @@ test('ended shows with missing recorder evidence surface a held worker outcome w
 })
 
 test('production closes only started Stage events with an elapsed explicit end, even with replay off', async () => {
-  const { run, queries } = fixture()
+  const { run, queries, recorderCalls } = fixture()
   assert.deepEqual(await run(), { status: 200, body: { state: 'replay_disabled', outcomes: { events_ended: 1 } } })
+  assert.deepEqual(recorderCalls, [])
   assert.deepEqual(structuredClone(queries[0]), [
     ['from', 'events'], ['update', { status: 'ended' }], ['eq', 'category', 'stage'],
     ['in', 'status', ['scheduled', 'live']], ['not', 'ends_at', 'is', null],
     ['lte', 'ends_at', '2026-12-04T01:00:00.000Z'], ['lte', 'starts_at', '2026-12-04T01:00:00.000Z'], ['select', 'id'],
   ])
+})
+
+test('recorder-only health reports missing evidence without enabling replay writes', async () => {
+  const { run, recorderCalls, warnings } = fixture({ recorderOnly: true })
+  assert.deepEqual(await run(), { status: 503, body: { state: 'recorder_held', outcomes: { events_ended: 1, as_aired_recorder_missing: 1 } } })
+  assert.deepEqual(recorderCalls, ['scan'])
+  assert.match(warnings[0][0], /prepublication/)
+})
+
+test('recorder-only health distinguishes invalid, unreadable, and clear evidence', async () => {
+  for (const [options, status, issue] of [
+    [{ recorderResult: { invalid: 1 } }, 503, 'as_aired_recorder_invalid'],
+    [{ recorderReadError: true }, 503, 'as_aired_recorder_gap_read_unavailable'],
+    [{ recorderResult: {} }, 200, null],
+  ]) {
+    const { run, recorderCalls } = fixture({ recorderOnly: true, ...options })
+    assert.deepEqual(await run(), { status, body: {
+      state: issue ? 'recorder_held' : 'replay_disabled', outcomes: { events_ended: 1, ...(issue ? { [issue]: 1 } : {}) },
+    } })
+    assert.deepEqual(recorderCalls, ['scan'])
+  }
 })
 
 test('stale missing ends are read-only and reported after 24 hours', async () => {
@@ -78,8 +110,9 @@ test('stage lifecycle dependency errors surface without publishing a replay', as
 
 test('preview and unauthorized requests do not access the database', async () => {
   for (const [options, status] of [[{ production: false }, 200], [{ authorized: false }, 401]]) {
-    const { run, queries } = fixture(options)
+    const { run, queries, recorderCalls } = fixture({ recorderOnly: true, ...options })
     assert.equal((await run()).status, status)
     assert.equal(queries.length, 0)
+    assert.deepEqual(recorderCalls, [])
   }
 })

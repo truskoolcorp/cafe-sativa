@@ -86,6 +86,9 @@ test('preview preflight checks effective database permissions and counts separat
     await db.exec(file('stage-staff-preview-answers'))
     await db.exec(file('stage-staff-preview-reports'))
     assert.deepEqual(Object.values(await catalog()), [true, true, true, true])
+    await db.exec('revoke usage on schema stage_staff_preview from service_role')
+    assert.equal((await catalog()).private_slot_readable_by_server, false)
+    await db.exec('grant usage on schema stage_staff_preview to service_role')
     assert.equal((await roster()).slot_state, 'missing')
     await db.exec(`
       insert into stage_staff_preview.rehearsal_slot values (true, now()+interval '40 minutes', now()+interval '42 minutes');

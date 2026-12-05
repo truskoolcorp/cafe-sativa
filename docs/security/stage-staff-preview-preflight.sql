@@ -11,6 +11,7 @@ with objects as (
 )
 select
   coalesce(c.relrowsecurity, false)
+    and coalesce(pg_catalog.has_schema_privilege('service_role', c.relnamespace, 'USAGE'), false)
     and coalesce(pg_catalog.has_table_privilege('service_role', slot, 'SELECT'), false)
     and not coalesce(pg_catalog.has_schema_privilege('anon', c.relnamespace, 'USAGE'), true)
     and not coalesce(pg_catalog.has_schema_privilege('authenticated', c.relnamespace, 'USAGE'), true)

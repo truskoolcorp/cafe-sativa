@@ -1,12 +1,92 @@
 'use client'
-import { useEffect, useRef, useState } from 'react'
-type Preview={url:string;sha256:string;objectPath:string;expectedReviewAt:string|null}
-export default function WatermarkReview({jobId,revision}:{jobId:string;revision:string}){
- const [preview,setPreview]=useState<Preview|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[result,setResult]=useState('needs_review'),[evidence,setEvidence]=useState(''),[complete,setComplete]=useState(false),[method,setMethod]=useState('personal')
- const epoch=useRef(0),blob=useRef<string|null>(null)
- useEffect(()=>{epoch.current++;setBusy(false);setPreview(null);setComplete(false);setEvidence('');if(blob.current)URL.revokeObjectURL(blob.current);blob.current=null;return()=>{epoch.current++;if(blob.current)URL.revokeObjectURL(blob.current)}},[jobId,revision])
- async function load(){const current=++epoch.current;setBusy(true);setComplete(false);setEvidence('');setResult('needs_review');setPreview(null);setMessage('Loading exact private bytes…');if(blob.current)URL.revokeObjectURL(blob.current)
-  try{const r=await fetch(`/api/content/watermark-review?jobId=${encodeURIComponent(jobId)}`,{cache:'no-store'});if(!r.ok)throw Error('Private preview unavailable');const b=await r.blob(),sha256=r.headers.get('X-Media-Sha256')||'',objectPath=r.headers.get('X-Media-Path')||'';if(!/^[a-f0-9]{64}$/.test(sha256)||!objectPath)throw Error('Missing exact media proof');if(current!==epoch.current)return;const url=URL.createObjectURL(b);blob.current=url;setPreview({url,sha256,objectPath,expectedReviewAt:r.headers.get('X-Review-At')||null});setMessage('Review the whole clip before saving.') }catch(e){if(current===epoch.current)setMessage(e instanceof Error?e.message:'Unavailable')}finally{if(current===epoch.current)setBusy(false)}}
- async function save(){if(!preview||!complete||!evidence.trim())return;const current=epoch.current;setBusy(true);setMessage('Saving watermark observation…');try{const r=await fetch('/api/content/watermark-review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jobId,...preview,url:undefined,result,fullClipReviewed:complete,evidence:`${method==='assisted'?'AI-assisted inspection, recorded by authenticated operator':'Personal inspection by authenticated operator'}: ${evidence.trim()}`})});const body=await r.json();if(!r.ok||!body.saved)throw Error(body.error||'Not saved');if(current!==epoch.current)return;setMessage('Watermark observation saved. Publication was not approved. Reload before another review.');setPreview(null);setComplete(false)}catch(e){if(current===epoch.current)setMessage(e instanceof Error?e.message:'Not saved')}finally{if(current===epoch.current)setBusy(false)}}
- return <section aria-label="Watermark evidence"><h4>Third-party watermark review</h4><p>Owned ecosystem marks are permitted. This records a media observation only, not permission to publish. Unknown or uninspected media must remain Needs review.</p><button disabled={busy} onClick={load}>Load exact private clip for watermark review</button>{preview&&<><video src={preview.url} controls preload="metadata" style={{maxWidth:'100%',maxHeight:480}}/><p>SHA-256: <code>{preview.sha256}</code></p><label>Inspection attribution <select disabled={busy} value={method} onChange={e=>setMethod(e.target.value)}><option value="personal">Personal inspection</option><option value="assisted">AI-assisted inspection (describe actual coverage)</option></select></label><label>Result <select disabled={busy} value={result} onChange={e=>setResult(e.target.value)}><option value="needs_review">Needs review / uncertain</option><option value="fail">Third-party watermark present</option><option value="pass">No third-party watermark observed</option></select></label><label>Evidence and inspection coverage<textarea disabled={busy} maxLength={800} value={evidence} onChange={e=>setEvidence(e.target.value)}/></label><label><input type="checkbox" disabled={busy} checked={complete} onChange={e=>setComplete(e.target.checked)}/>The entire clip was inspected using the method and coverage described above.</label><button disabled={busy||!complete||!evidence.trim()} onClick={save}>Save watermark observation only</button></>}<p role="status">{message}</p></section>
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import styles from './review.module.css'
+
+type Preview = { url: string; sha256: string; objectPath: string; expectedReviewAt: string | null; recorded: string }
+const checkLabel: Record<string, string> = { pass: 'Passed', fail: 'Third-party mark found', needs_review: 'Needs review' }
+
+export default function WatermarkReview({ jobId, reference, onReady }: { jobId: string; reference?: ReactNode; onReady: (ready: boolean) => void }) {
+  const [preview, setPreview] = useState<Preview | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [result, setResult] = useState('needs_review')
+  const [evidence, setEvidence] = useState('')
+  const [complete, setComplete] = useState(false)
+  const [method, setMethod] = useState('personal')
+  const epoch = useRef(0)
+  const blob = useRef<string | null>(null)
+  const request = useRef<AbortController | null>(null)
+  const clearPreview = useCallback(() => {
+    epoch.current++
+    request.current?.abort()
+    if (blob.current) URL.revokeObjectURL(blob.current)
+    blob.current = null
+  }, [])
+  const load = useCallback(async (notice = '') => {
+    clearPreview()
+    const current = epoch.current
+    const abort = new AbortController()
+    request.current = abort
+    setBusy(true); setPreview(null); setEvidence(''); setComplete(false); setResult('needs_review'); onReady(false); setMessage(notice)
+    try {
+      const r = await fetch(`/api/content/watermark-review?jobId=${encodeURIComponent(jobId)}`, { cache: 'no-store', signal: abort.signal })
+      if (!r.ok) throw Error('The private video could not load. Try again.')
+      const sha256 = r.headers.get('X-Media-Sha256') || '', objectPath = r.headers.get('X-Media-Path') || ''
+      if (!/^[a-f0-9]{64}$/.test(sha256) || !objectPath) throw Error('Could not verify the video. Try again.')
+      const bytes = await r.blob()
+      if (current !== epoch.current) return
+      const url = URL.createObjectURL(bytes)
+      blob.current = url
+      setPreview({ url, sha256, objectPath, expectedReviewAt: r.headers.get('X-Review-At') || null, recorded: r.headers.get('X-Review-Result') || '' })
+      onReady(true)
+    } catch (e) {
+      if (current === epoch.current) setMessage(e instanceof Error ? e.message : 'Preview unavailable.')
+    } finally { if (current === epoch.current) setBusy(false) }
+  }, [clearPreview, jobId, onReady])
+  useEffect(() => { void load(); return clearPreview }, [clearPreview, load])
+
+  async function save() {
+    if (!preview || !complete || !evidence.trim() || busy) return
+    const current = epoch.current
+    setBusy(true); setMessage('Saving watermark check…')
+    try {
+      const r = await fetch('/api/content/watermark-review', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jobId, objectPath: preview.objectPath, sha256: preview.sha256, expectedReviewAt: preview.expectedReviewAt, result,
+          fullClipReviewed: complete, evidence: `${method === 'assisted' ? 'AI-assisted inspection, recorded by authenticated operator' : 'Personal inspection by authenticated operator'}: ${evidence.trim()}` }),
+      })
+      const body = await r.json()
+      if (current !== epoch.current) return
+      if (!r.ok || !body.saved) throw Error(body.error || 'Watermark check was not saved.')
+      await load('Watermark check saved. This did not approve or publish the video.')
+    } catch (e) { if (current === epoch.current) setMessage(e instanceof Error ? e.message : 'Watermark check was not saved.') }
+    finally { if (current === epoch.current) setBusy(false) }
+  }
+  return <section aria-label="Private video and watermark check">
+    <div className={styles.mediaGrid}>
+      <div>
+        <h3>Video to review</h3>
+        {preview ? <video src={preview.url} controls playsInline preload="metadata" className={styles.media} aria-label="Video to review" /> :
+          busy ? <p role="status">Loading private video…</p> : <button className={`${styles.button} ${styles.secondary}`} onClick={() => void load()}>Reload private video</button>}
+      </div>
+      {reference}
+    </div>
+    <details className={styles.details}>
+      <summary>1. Watermark check <span className={styles.badge}>{preview ? checkLabel[preview.recorded] || 'Not recorded' : 'Status unavailable'}</span></summary>
+      <p>Watch the whole video and look for third-party marks. Café Sativa and owned brand marks are allowed.</p>
+      {preview && <fieldset className={styles.form} disabled={busy}>
+        <label>Result <select aria-label="Watermark result" value={result} onChange={e => setResult(e.target.value)}>
+          <option value="needs_review">Needs review / uncertain</option><option value="fail">Third-party watermark present</option><option value="pass">No third-party watermark observed</option>
+        </select></label>
+        <label>What did you check? <textarea maxLength={800} value={evidence} onChange={e => setEvidence(e.target.value)} /></label>
+        <label className={styles.check}><input type="checkbox" checked={complete} onChange={e => setComplete(e.target.checked)} />I checked the entire video.</label>
+        <details><summary>Inspection method and file details</summary>
+          <label>Method <select value={method} onChange={e => setMethod(e.target.value)}><option value="personal">Personal inspection</option><option value="assisted">AI-assisted inspection (describe actual coverage)</option></select></label>
+          <p className={styles.meta}>File hash: <code>{preview.sha256}</code></p>
+        </details>
+        <button type="button" className={`${styles.button} ${styles.primary}`} disabled={!complete || !evidence.trim()} onClick={save}>Save watermark check</button>
+      </fieldset>}
+    </details>
+    {message && <p role="status">{message}</p>}
+  </section>
 }

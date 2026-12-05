@@ -1,164 +1,243 @@
 'use client'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import WatermarkReview from './WatermarkReview'
+import { clipHref, clipState, currentReference, groupReviewQueue, roomLabel, websiteHref, type ReviewAsset, type ReviewData, type ReviewGroup, type ReviewJob, type WebsiteItem } from './review-queue'
 import styles from './review.module.css'
 
-const checks = { geometry: 'Room layout matches the reference', furniture: 'Furniture and materials match', lighting: 'Lighting remains believable and consistent', noPeople: 'No people or invented characters appear', noInventedText: 'No invented logos or distorted text appear', captionAccuracy: 'Caption accurately describes the virtual venue' }
-const pilotSlot = '2026-10-07:bar'
-const plannerUrl = 'https://app.metricool.com/planner/calendar?blogId=7605217'
-const guidance: Record<string, string> = {
-  planned: 'Review the reference before starting a clip.',
-  blocked: 'Resolve the setup requirements shown below before running this clip.',
-  generating: 'The worker checks for finished footage every 15 minutes. Refresh this view for its preview.',
-  pending_qa: 'Play the video, compare it with the reference, then complete the checks below.',
-  approved: 'Accuracy approval saved. Continue in Website programming to approve the caption and choose its release time.',
-  scheduled: 'This clip is scheduled. You can review its delivery details in the planner.',
-  published: 'Publication has been recorded. No action is needed.',
-  failed: 'This clip needs attention. Review the details before attempting another generation.',
-  submission_unknown: 'Submission needs checking before any retry to avoid a duplicate charge.',
+const checks = {
+  geometry: 'Layout matches the approved room',
+  furniture: 'Furniture and materials match',
+  lighting: 'Lighting matches and looks natural',
+  noPeople: 'No people or invented characters appear',
+  noInventedText: 'No invented logos or distorted text',
+  captionAccuracy: 'The caption accurately describes this clip',
+}
+const groups = [
+  { key: 'action', label: 'Needs you', hint: 'Reviews and decisions you can make now.' },
+  { key: 'waiting', label: 'Waiting', hint: 'In production, scheduled, or blocked. Nothing to approve yet.' },
+  { key: 'history', label: 'Completed & stopped', hint: 'Recorded releases and stopped items. Open a row for its outcome.' },
+] as const
+const button = styles.button + ' ' + styles.secondary
+const primary = styles.button + ' ' + styles.primary
+
+async function post(path: string, body?: unknown) {
+  const response = await fetch(path, { method: 'POST', ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) })
+  const data = await response.json()
+  if (!response.ok) throw Error(data.error || 'Unable to save. Try again.')
+  return data
 }
 
-export default function ContentReview({ jobId, embedded = false, onChanged }: { jobId?: string; embedded?: boolean; onChanged?: () => void } = {}) {
-  const [data, setData] = useState<any>(null)
+function RoomPreviewIntake({ onStaged }: { onStaged: (id: string) => void }) {
+  const [room, setRoom] = useState('stage')
+  const [file, setFile] = useState<File | null>(null)
+  const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const [socialPreviews, setSocialPreviews] = useState<Record<string,string>>({})
-  const [previewRoom, setPreviewRoom] = useState('stage')
-  const [previewFile, setPreviewFile] = useState<File | null>(null)
-  async function stageRoomPreview() {
-    if (!previewFile) return
-    setBusy(true); setError(''); setMessage('')
+  async function stage() {
+    if (!file || sending) return
+    setSending(true); setError('')
     try {
-      const result = await fetch(`/api/content/canonical-room-preview?room=${previewRoom}`, {
-        method: 'POST', headers: { 'Content-Type': 'video/mp4' }, body: previewFile,
+      const response = await fetch(`/api/content/canonical-room-preview?room=${room}`, {
+        method: 'POST', headers: { 'Content-Type': 'video/mp4' }, body: file,
       })
-      const body = await result.json()
-      if (!result.ok) throw Error(body.error)
-      await load(); onChanged?.()
-      setMessage(body.status === 'pending_qa'
-        ? 'Room preview staged privately. Complete the watermark and accuracy reviews before website release.'
-        : `This preview was already staged. Its current status is ${body.status.replaceAll('_', ' ')}.`)
-    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to stage the room preview.') }
-    finally { setBusy(false) }
+      const data = await response.json()
+      if (!response.ok || !data.jobId) throw Error(data.error || 'The room preview was not added.')
+      onStaged(data.jobId)
+    } catch (e) { setError(e instanceof Error ? e.message : 'The room preview was not added.') }
+    finally { setSending(false) }
   }
-  async function prepareSocialPreview(jobId: string, format = 'feed') {
+  return <details className={styles.details}>
+    <summary>Add a room preview</summary>
+    <p>Upload the approved-reference Stage or Gallery MP4. It goes to private review; this does not publish or start generation.</p>
+    <fieldset className={styles.form} disabled={sending}>
+      <label>Room <select value={room} onChange={event => setRoom(event.target.value)}><option value="stage">The Stage</option><option value="gallery">The Gallery</option></select></label>
+      <label>Preview MP4 <input type="file" accept="video/mp4,.mp4" onChange={event => setFile(event.target.files?.[0] ?? null)} /></label>
+      <button type="button" className={primary} disabled={!file} onClick={stage}>{sending ? 'Adding…' : 'Add to review queue'}</button>
+    </fieldset>
+    {error && <p role="alert" className={styles.meta}>{error}</p>}
+  </details>
+}
+
+function ClipReview({ job, asset, items, refresh }: { job: ReviewJob; asset?: ReviewAsset; items: WebsiteItem[]; refresh: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  const [ready, setReady] = useState(false)
+  const [checked, setChecked] = useState<Record<string, boolean>>({})
+  const [exports, setExports] = useState<Record<string,string>>({})
+  const [overrideReason, setOverrideReason] = useState('')
+  const [rejectConfirmed, setRejectConfirmed] = useState(false)
+  const validReference = currentReference(job, asset)
+  const item = items.length === 1 ? items[0] : undefined
+  const state = clipState(job, asset, item)
+  const checkCount = Object.keys(checks).filter(key => checked[key]).length
+  const wantsReview = job.status === 'pending_qa'
+  const canOverride = ready && validReference && (wantsReview || (job.status === 'failed' && job.blocker?.includes('canonical accuracy review')))
+  const canExport = ['approved','scheduled','published'].includes(job.status) && !job.slot_key.startsWith('canonical-still:')
+  const legacyPilot = job.slot_key === '2026-10-07:bar'
+  const canRunPilot = legacyPilot && ['planned','blocked','generating'].includes(job.status)
+  const sourceProof = JSON.stringify([job.updated_at, job.output_url, job.status, asset?.id, asset?.version, asset?.sha256, asset?.active, asset?.approved_at])
+  const lastSource = useRef(sourceProof)
+  useEffect(() => {
+    if (lastSource.current === sourceProof) return
+    lastSource.current = sourceProof
+    setReady(false); setChecked({}); setRejectConfirmed(false); setOverrideReason(''); setExports({})
+  }, [sourceProof])
+  async function review(action: 'approve' | 'reject' | 'override') {
     setBusy(true); setError(''); setMessage('')
     try {
-      const res=await fetch('/api/content/video-export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jobId,format})})
-      const result=await res.json()
-      if(!res.ok || !result.url)throw new Error(result.error || 'Preview unavailable')
-      setSocialPreviews(current=>({...current,[`${jobId}:${format}`]:result.url})); setMessage(result.message)
-    } catch(err) {setError(err instanceof Error?err.message:'Preview unavailable')}
-    finally {setBusy(false)}
+      const data = await post('/api/content/review', {
+        id: job.id, action, reason: action === 'override' ? overrideReason.trim() : undefined, checks: checked,
+        canonicalSnapshot: asset ? { id: asset.id, sha256: asset.sha256, version: asset.version } : null,
+      })
+      setMessage(action === 'reject' ? 'Clip stopped. No automatic retry will run.'
+        : data.websiteDraftWarning || 'Clip accuracy approved. Website and social publication are separate.')
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to save review.') }
+    finally { setBusy(false) }
   }
-  const reviewedSources=useRef<Record<string,string>>({})
-  const [selected, setSelected] = useState<Record<string, Record<string, boolean>>>({})
-  async function load() {
-    setLoading(true)
+  async function exportVideo(format: 'feed' | 'landscape') {
+    setBusy(true); setError(''); setMessage('')
     try {
-      const r = await fetch('/api/content/review', { cache: 'no-store' }), body = await r.json()
-      if (!r.ok) throw new Error(body.error)
-      const sources:Record<string,string>={}
-      for(const job of body.jobs || []) {
-        const asset=body.assets?.find((item:any)=>item.id===job.canonical_asset_id)
-        sources[job.id]=JSON.stringify([job.output_url,job.status,asset?.id,asset?.sha256,asset?.version,asset?.active,asset?.approved_at])
-      }
-      const previous=reviewedSources.current
-      setSelected(current=>Object.fromEntries(Object.entries(current).filter(([id])=>previous[id]===sources[id] && sources[id])))
-      reviewedSources.current=sources
-      setData(body); setError('')
-    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to load review data.') }
-    finally { setLoading(false) }
+      const data = await post('/api/content/video-export', { jobId: job.id, format })
+      if (!data.url) throw Error('Export unavailable.')
+      setExports(prev => ({ ...prev, [format]: data.url })); setMessage(data.message || 'Export ready.')
+    } catch (e) { setError(e instanceof Error ? e.message : 'Export unavailable.') }
+    finally { setBusy(false) }
   }
-  useEffect(() => { void load() }, [])
   async function pilot() {
-    setBusy(true); setError(''); setMessage('Checking the pilot. Please wait…')
+    setBusy(true); setError(''); setMessage('')
     try {
-      const r = await fetch('/api/content/pilot', { method: 'POST' })
-      const body = await r.json()
-      if (!r.ok) throw new Error(body.error)
-      setMessage(body.submitted ? 'Pilot submitted. Check its result shortly.' : body.blocker || 'Pilot checked. See the current status below.')
-      await load(); onChanged?.()
-    } catch (e) { setMessage(''); setError(e instanceof Error ? e.message : 'Pilot unavailable.') }
+      const data = await post('/api/content/pilot')
+      setMessage(data.submitted ? 'Pilot submitted. No publication was triggered.' : data.blocker || 'Existing pilot checked.')
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : 'Pilot unavailable.') }
     finally { setBusy(false) }
   }
-  async function review(id: string, action: string, reason = '') {
-    const job=data?.jobs.find((item:any)=>item.id===id)
-    const asset=data?.assets.find((item:any)=>item.id===job?.canonical_asset_id)
-    setBusy(true); setError(''); setMessage('Saving your review…')
-    try {
-      const r = await fetch('/api/content/review', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, action, reason, checks: selected[id], canonicalSnapshot:asset?{id:asset.id,sha256:asset.sha256,version:asset.version}:null }) })
-      const body = await r.json()
-      if (!r.ok) throw new Error(body.error)
-      setSelected({}); setMessage(action !== 'reject' ? body.websiteDraftWarning || 'Clip accuracy approved. Open Website programming to review its caption, release time and optional social delivery.' : 'Clip rejected. No automatic paid retry will run.'); await load(); onChanged?.()
-    } catch (e) { setMessage(''); setError(e instanceof Error ? e.message : 'Unable to save review.') }
-    finally { setBusy(false) }
-  }
-  const locked = busy || loading
-  const venues = data?.assets.filter((asset: any) => asset.kind === 'venue') || []
-  return <main className={styles.page} aria-busy={locked}>
-    {!embedded && <Link className={`${styles.button} ${styles.secondary}`} href="/admin">← Back to dashboard</Link>}
-    <header className={styles.header}>
-      <div><h1>Café Sativa content review</h1><p>Review each clip against its approved reference, then approve it for reuse. Social scheduling is a separate step.</p></div>
-      <button className={`${styles.button} ${styles.secondary}`} onClick={load} disabled={locked}>{loading ? 'Refreshing…' : '↻ Refresh previews'}</button>
-    </header>
-    {error && <div className={`${styles.notice} ${styles.error}`} role="alert"><strong>Action needed</strong><p>{error}</p></div>}
-    {message && <div className={`${styles.notice} ${styles.success}`} role="status">{message}</div>}
-    {loading && !data && <p role="status">Loading your clips and references…</p>}
-    {data && <>
-      <div className={styles.summary}><span className={styles.badge}>Recurring generation: {data.generationEnabled ? 'enabled' : 'paused'}</span><span>Monthly generation limit: <strong>${(data.monthlyLimitCents / 100).toFixed(2)}</strong></span></div>
-      <p>Reserved this month: <strong>${((data.monthlyReservedCents || 0)/100).toFixed(2)}</strong>. Reservations are conservative generation limits, not provider invoices.</p>
-      {!jobId && !embedded && <fieldset className={styles.card} disabled={locked}>
-        <legend>Stage a verified room preview</legend>
-        <p>Only the exact reviewed Stage and Gallery files are accepted. This does not publish or start generation.</p>
-        <label>Room <select value={previewRoom} onChange={event => setPreviewRoom(event.target.value)}>
-          <option value="stage">The Stage</option><option value="gallery">The Gallery</option>
-        </select></label>
-        <label>Preview MP4 <input type="file" accept="video/mp4,.mp4" onChange={event => setPreviewFile(event.target.files?.[0] ?? null)} /></label>
-        <button type="button" className={styles.button} disabled={!previewFile} onClick={stageRoomPreview}>Stage for review</button>
+  return <>
+    <div className={styles.clipHeading}>
+      <p className={styles.eyebrow}>{roomLabel(job.room)} · Video</p>
+      <h1>{job.title}</h1>
+      <span className={styles.badge}>{state.status}</span>
+      <p>{state.next}</p>
+      {job.caption && <details className={styles.details}><summary>Proposed caption</summary><p>{job.caption}</p></details>}
+    </div>
+    {message && <p className={styles.notice} role="status">{message}</p>}
+    {error && <p className={`${styles.notice} ${styles.error}`} role="alert">{error}</p>}
+    {job.output_url && <WatermarkReview key={sourceProof} jobId={job.id} onReady={setReady} reference={asset && <div>
+      <h3>{validReference ? 'Approved room reference' : 'Room reference (not current)'}</h3>
+      <img src={asset.url} alt={`${roomLabel(job.room)} room reference`} className={styles.media} />
+      <a className={styles.textLink} href={asset.url} target="_blank" rel="noreferrer">Open full-size reference ↗</a>
+    </div>} />}
+    {!job.output_url && <p className={styles.meta}>No private video is attached.</p>}
+    {wantsReview && <details className={styles.details}>
+      <summary>2. Accuracy review <span className={styles.badge}>{checkCount} of {Object.keys(checks).length} checked</span></summary>
+      <p>Compare the clip with the current room reference and read the proposed caption. Approval does not publish it.</p>
+      {!validReference && <p role="status">Approval is blocked until the clip has a current approved reference.</p>}
+      {!ready && <p>Load the private video before approving accuracy.</p>}
+      <fieldset className={styles.form} disabled={busy}>
+        {Object.entries(checks).map(([key, label]) => <label key={key} className={styles.check}><input type="checkbox" checked={checked[key] || false} onChange={e => setChecked(p => ({ ...p, [key]: e.target.checked }))} /><span>{label}</span></label>)}
+        <button type="button" className={primary} disabled={!ready || !validReference || checkCount !== Object.keys(checks).length} onClick={() => review('approve')}>Approve clip accuracy</button>
+      </fieldset>
+    </details>}
+    {job.status === 'approved' && <section className={styles.nextAction} aria-label="Website handoff">
+      <h2>Next: website release</h2>
+      {!validReference ? <p>The reference is no longer current. Review it before attempting release.</p>
+        : items.length ? <><p>Website approval is separate from clip approval.</p><ul>{items.map(entry => <li key={entry.id}><Link className={styles.textLink} href={websiteHref(entry.id)}>{entry.title} — open website record →</Link></li>)}</ul></>
+        : <><p>No website draft is linked yet. Save the watermark check if needed. If the draft still hasn’t appeared, open Publishing tools on the website desk and choose Prepare approved clip drafts.</p><Link className={primary} href={websiteHref()}>Open website desk →</Link></>}
+    </section>}
+    <details className={styles.details}>
+      <summary>Technical details &amp; other actions</summary>
+      <p className={styles.meta}>Record: {job.slot_key}</p>
+      {job.blocker && <p>{job.blocker}</p>}
+      {asset && <p className={styles.meta}>Reference version: {asset.version}</p>}
+      {job.status === 'submission_unknown' && <Link className={styles.textLink} href="/admin?view=genlog">Open generation log →</Link>}
+      {legacyPilot && ['scheduled','published'].includes(job.status) && <a className={styles.textLink} href="https://app.metricool.com/planner/calendar?blogId=7605217" target="_blank" rel="noreferrer">Open the Café Sativa planner ↗</a>}
+      {canRunPilot && <button className={button} disabled={busy} onClick={pilot}>{job.status === 'generating' ? 'Check existing pilot' : 'Run approved pilot · $1 reserved'}</button>}
+      {canExport && <div className={styles.actions}>{(['feed', 'landscape'] as const).map(format => <div key={format}><button className={button} disabled={busy} onClick={() => exportVideo(format)}>{format === 'feed' ? 'Prepare 4:5 export' : 'Prepare 16:9 export'}</button>{exports[format] && <a className={styles.textLink} href={exports[format]} target="_blank" rel="noreferrer">Open export ↗</a>}</div>)}</div>}
+      {canOverride && <fieldset className={styles.form} disabled={busy}>
+        <label>Owner override reason <textarea value={overrideReason} maxLength={500} onChange={e => setOverrideReason(e.target.value)} /></label>
+        <button className={button} disabled={overrideReason.trim().length < 10} onClick={() => review('override')}>Save owner override (does not publish)</button>
       </fieldset>}
-      <h2>Planned content and media</h2>
-      {!data.jobs.length && <p>No content planned yet.</p>}
-      {data.jobs.filter((job: any) => !jobId || job.id === jobId).map((job: any) => {
-        const asset = data.assets.find((a: any) => a.id === job.canonical_asset_id)
-        const count = Object.keys(checks).filter(key => selected[job.id]?.[key]).length
-        const currentReference=Boolean(asset?.active && asset.approved_by && asset.approved_at && asset.version && /^[a-f0-9]{64}$/.test(asset.sha256 || ''))
-        const canApprove = currentReference && !!job.previewUrl && count === Object.keys(checks).length
-        return <article id={`job-${job.id}`} key={job.id} className={styles.card}>
-          <div className={styles.cardTitle}><h3>{job.title}</h3><span className={`${styles.badge} ${['approved','scheduled','published'].includes(job.status) ? styles.success : ''}`}>{job.status.replaceAll('_', ' ')}</span></div>
-          <p className={styles.meta}>{job.slot_key}</p><p>{job.caption}</p>
-          <div className={styles.nextAction}><strong>{['scheduled','published'].includes(job.status) ? 'Delivery status' : 'Your next step'}</strong><p>{guidance[job.status] || 'Check the current job status below.'}</p>
-            {job.slot_key === pilotSlot && ['planned','blocked','generating'].includes(job.status) && <button className={`${styles.button} ${styles.primary}`} disabled={locked} onClick={pilot}>{busy ? 'Working…' : job.status === 'generating' ? 'Check pilot result →' : 'Run approved 5-second pilot · $1 reserved →'}</button>}
-            {job.slot_key === pilotSlot && ['scheduled','published'].includes(job.status) && <a className={`${styles.button} ${styles.primary}`} href={plannerUrl} target="_blank" rel="noreferrer">View scheduled post ↗</a>}
-            {job.status === 'approved' && <Link className={`${styles.button} ${styles.primary}`} href="/admin?view=website">Review caption and release time →</Link>}
-            {['approved','scheduled','published'].includes(job.status) && <button className={styles.button} disabled={locked} onClick={()=>prepareSocialPreview(job.id)}>Prepare social preview · 4:5</button>}
-            {socialPreviews[`${job.id}:feed`] && <a className={`${styles.button} ${styles.primary}`} href={socialPreviews[`${job.id}:feed`]} target="_blank" rel="noreferrer">Open social preview ↗</a>}
-            {['approved','scheduled','published'].includes(job.status) && <button className={styles.button} disabled={locked} onClick={()=>prepareSocialPreview(job.id,'landscape')}>Prepare landscape preview · 16:9</button>}
-            {socialPreviews[`${job.id}:landscape`] && <a className={`${styles.button} ${styles.primary}`} href={socialPreviews[`${job.id}:landscape`]} target="_blank" rel="noreferrer">Open landscape preview ↗</a>}
-            {job.status === 'pending_qa' && <a className={`${styles.button} ${styles.primary}`} href={`#review-${job.id}`}>Complete review below ↓</a>}
-          </div>
-          {job.output_url && <WatermarkReview jobId={job.id} revision={job.updated_at} />}
-          {job.blocker && <details className={styles.details}><summary>{job.status === 'scheduled' ? 'Show delivery receipt' : 'Show setup details'}</summary><p>{job.blocker}</p></details>}
-          <div className={styles.mediaGrid}>
-            {job.previewUrl && <section><h4>Video preview</h4><video src={job.previewUrl} controls preload="metadata" className={styles.media} /><a className={styles.textLink} href={job.previewUrl} target="_blank" rel="noreferrer">Open video in a new tab ↗</a></section>}
-            {asset && <section><h4>{currentReference?'Approved reference':'Reference requires attention'}</h4><p className={styles.meta}>Version {asset.version} · {currentReference?'Current approved master':'Approval is blocked; refresh Master References'}</p><img src={asset.url} alt={`Approved ${asset.subject} reference`} className={styles.media} /><a className={styles.textLink} href={asset.url} target="_blank" rel="noreferrer">Open full-size reference ↗</a></section>}
-          </div>
-          {['pending_qa','failed'].includes(job.status) && !!job.previewUrl && currentReference && (job.status !== 'failed' || (job.blocker || '').includes('canonical accuracy review')) && <div className={styles.actions}><button className={`${styles.button} ${styles.approve}`} disabled={locked} onClick={() => { const reason=window.prompt('Owner override: explain why this conceptual video is acceptable despite automated visual QA (10–500 characters). Approval prepares it for publishing but does not post immediately.'); if (reason === null) return; if (reason.trim().length < 10 || reason.trim().length > 500) { setError('Owner override needs a reason between 10 and 500 characters. No approval was saved.'); return; } void review(job.id,'override',reason.trim()); }}>✓ Owner override — approve conceptual rendering</button></div>}
-          {job.status === 'pending_qa' && <fieldset id={`review-${job.id}`} className={styles.checklist} disabled={locked}>
-            <legend>Accuracy review · {count} of {Object.keys(checks).length} complete</legend>
-            <p>Check each statement after watching the whole clip.</p>
-            {Object.entries(checks).map(([key, label]) => <label key={key} className={styles.check}><input type="checkbox" checked={selected[job.id]?.[key] || false} onChange={e => setSelected(p => ({ ...p, [job.id]: { ...p[job.id], [key]: e.target.checked } }))} /><span>{label}</span></label>)}
-            <div className={styles.actions}><button className={`${styles.button} ${styles.approve}`} disabled={locked || !canApprove} aria-describedby={`approve-help-${job.id}`} onClick={() => review(job.id, 'approve')}>{busy ? 'Saving…' : '✓ Approve for reuse'}</button><button className={`${styles.button} ${styles.reject}`} disabled={locked} onClick={() => review(job.id, 'reject')}>Reject clip</button></div>
-            <p id={`approve-help-${job.id}`} className={styles.meta}>{!currentReference ? 'A current approved room reference is required before approval.' : !job.previewUrl ? 'Refresh previews to load the video before approval.' : canApprove ? 'Ready to save your approval.' : `Complete all ${Object.keys(checks).length} checks to enable approval.`}</p>
-          </fieldset>}
-        </article>
-      })}
-      {!embedded && <h2>Venue references</h2>}
-      {!venues.length && <p>No approved venue references registered yet.</p>}
-      {!embedded && venues.map((asset: any) => <div className={styles.reference} key={asset.id}><div><strong>{asset.subject}</strong><p className={styles.meta}>{asset.version} · {asset.active && asset.approved_at ? 'Approved' : 'Candidate'}</p></div><a className={`${styles.button} ${styles.secondary}`} href={asset.url} target="_blank" rel="noreferrer">View reference ↗</a></div>)}
+      {wantsReview && <fieldset className={styles.form} disabled={busy}>
+        <label className={styles.check}><input type="checkbox" checked={rejectConfirmed} onChange={e => setRejectConfirmed(e.target.checked)} />Stop this clip without retrying.</label>
+        <button className={`${styles.button} ${styles.reject}`} disabled={!rejectConfirmed} onClick={() => review('reject')}>Reject clip</button>
+      </fieldset>}
+    </details>
+  </>
+}
+
+export default function ContentReview({ jobId }: { jobId?: string }) {
+  const router = useRouter()
+  const [data, setData] = useState<ReviewData | null>(null)
+  const [error, setError] = useState('')
+  const [needsSignIn, setNeedsSignIn] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [group, setGroup] = useState<ReviewGroup>('action')
+  const [search, setSearch] = useState('')
+  const generation = useRef(0)
+  const refresh = useCallback(async () => {
+    const request = ++generation.current
+    setLoading(true); setError(''); setNeedsSignIn(false)
+    try {
+      const r = await fetch(`/api/content/review?mode=inbox${jobId ? '&job=' + encodeURIComponent(jobId) : ''}`, { cache: 'no-store' })
+      const body = await r.json()
+      if (request !== generation.current) return
+      if (!r.ok) {
+        if (r.status === 401) { setNeedsSignIn(true); setData(null) }
+        throw Error(body.error || 'Content Review could not load.')
+      }
+      setData(body)
+    } catch (e) { if (request === generation.current) setError(e instanceof Error ? e.message : 'Content Review could not load.') }
+    finally { if (request === generation.current) setLoading(false) }
+  }, [jobId])
+  useEffect(() => { void refresh(); return () => { generation.current++ } }, [refresh])
+  const selected = jobId ? data?.jobs.find(job => job.id === jobId) : undefined
+  const queue = !jobId && data ? groupReviewQueue(data) : null
+  const query = search.trim().toLowerCase()
+  const visible = queue && (query ? queue[group].filter(row => `${row.title} ${roomLabel(row.room)} ${row.kind} ${row.status}`.toLowerCase().includes(query)) : queue[group])
+  return <main className={styles.page} aria-busy={loading}>
+    <nav className={styles.breadcrumb} aria-label="Desk navigation">
+      {jobId && <Link href="/admin/content">← Review queue</Link>}
+      <Link href={websiteHref()}>Website publishing</Link>
+      <Link href="/admin">Admin dashboard</Link>
+    </nav>
+    {!jobId && <header className={styles.header}>
+      <div><p className={styles.eyebrow}>Café Sativa · Admin</p><h1>Content Review</h1><p>Start with <strong>Needs you</strong>. Review clips here; use Website publishing for captions and release.</p></div>
+      <button type="button" className={button} onClick={refresh} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh'}</button>
+    </header>}
+    {jobId && <div className={styles.breadcrumb}><button className={button} type="button" onClick={refresh} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh clip'}</button></div>}
+    {error && <p className={`${styles.notice} ${styles.error}`} role="alert">{error}{needsSignIn && <> <Link className={styles.textLink} href={`/auth/signin?next=${encodeURIComponent(jobId ? clipHref(jobId) : '/admin/content')}`}>Sign in to Content Review →</Link></>}</p>}
+    {loading && !data && <p role="status">Loading your review queue…</p>}
+    {jobId && data && (selected ? <ClipReview key={selected.id} job={selected} asset={data.assets.find(asset => asset.id === selected.canonical_asset_id)} items={data.websiteItems} refresh={refresh} /> : <p role="status">This clip could not be found.</p>)}
+    {queue && data && <>
+      <div className={styles.queueGroups} role="group" aria-label="Queue status">
+        {groups.map(tab => <button type="button" key={tab.key} className={styles.queueTab} aria-pressed={group === tab.key} onClick={() => setGroup(tab.key)}><span>{tab.label}</span><strong>{queue[tab.key].length}</strong></button>)}
+      </div>
+      <section aria-label="Review queue" className={styles.queueSection}>
+        <div className={styles.queueHeading}><div><h2>{groups.find(tab => tab.key === group)?.label}</h2><p>{groups.find(tab => tab.key === group)?.hint}</p></div>
+          <label className={styles.search}>Find in this list<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Title, room or status" /></label>
+        </div>
+        {visible?.length ? <ul className={styles.queueList}>{visible.map(row => <li key={`${row.kind}:${row.key}`} className={styles.queueRow}>
+          <div className={styles.queueTitle}><p className={styles.eyebrow}>{roomLabel(row.room)} · {row.kind}</p><h3>{row.title}</h3></div>
+          <div><strong>{row.status}</strong><p>{row.next}</p></div>
+          <Link className={group === 'action' ? primary : button} href={row.href} aria-label={`${row.link}: ${row.title}`}>{row.link} →</Link>
+        </li>)}</ul> : <p role="status" className={styles.notice}>{query ? 'No matching items in this list.' : group === 'action' ? 'Nothing in this view needs your approval right now.' : 'No items in this view yet.'}</p>}
+        {data.limited && <p className={styles.meta}>This view prioritizes items needing review and shows recent history. Counts are for the records loaded here.</p>}
+      </section>
+      <RoomPreviewIntake onStaged={id => router.push(clipHref(id))} />
+      <details className={styles.details}><summary>Tools, references &amp; budget</summary>
+        <p>Need to publish copy, find a reference, or track a social post? Use its own desk.</p>
+        <div className={styles.actions}>
+          <Link className={button} href={websiteHref()}>Website publishing</Link>
+          <Link className={button} href="/admin?view=references">Master references</Link>
+          <Link className={button} href="/admin?view=genlog">Generation log</Link>
+          <Link className={button} href="/admin?view=publog">Delivery log</Link>
+          <Link className={button} href="/admin/archive">Archive</Link>
+        </div>
+        <p className={styles.meta}>Generation {data.generationEnabled ? 'enabled' : 'paused'} · ${(data.monthlyReservedCents / 100).toFixed(2)} reserved of ${(data.monthlyLimitCents / 100).toFixed(2)} this month. Reservations are not invoices.</p>
+      </details>
     </>}
   </main>
 }

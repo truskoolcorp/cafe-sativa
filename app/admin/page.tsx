@@ -1,9 +1,9 @@
 'use client';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
-import ContentReview from './content/ContentReview';
 import SiteContentPanel from './SiteContentPanel';
 import ReferencePanel from './ReferencePanel';
+import { clipHref, websiteHref } from './content/review-queue';
 import styles from './dashboard.module.css';
 
 // All Airtable calls go through /api/admin/airtable — PAT never exposed client-side
@@ -137,7 +137,6 @@ export default function AdminPage() {
 
       <dialog ref={dialogRef} className={styles.dialog} onCancel={e=>{if(acting){e.preventDefault();return;}setDetail(null);}} onClose={()=>{if(!acting)setDetail(null);}}>
         <button className={styles.secondary} disabled={!!acting} onClick={()=>setDetail(null)}>← Back to overview</button>
-        {detail?.kind==='video' && <ContentReview jobId={detail.id} embedded onChanged={()=>void loadAll()}/>}
         {detail?.kind==='draft' && <div style={{padding:20}}>
           <h2>{detail.record.fields.Title}</h2><Badge status={detail.record.fields.Status}/>
           <p>{detail.record.fields.Agent} · {detail.record.fields.Channel}</p>
@@ -171,7 +170,7 @@ export default function AdminPage() {
       </div>
 
       <div style={{ padding:'20px 24px', display:'flex', flexWrap:'wrap', alignItems:'center', gap:12 }}>
-        <button className={styles.primary} onClick={()=>{setTab('approvals');setFilter('all');}}>Review &amp; approve ({totalPending})</button>
+        <Link className={styles.primary} href="/admin/content">Open Content Review →</Link>
         <a className={styles.secondary} href="https://app.metricool.com/planner/calendar?blogId=5373515" target="_blank" rel="noreferrer">Open social planner ↗</a>
         <a className={styles.secondary} href="/admin/episodes">Review character episode scripts →</a>
         <a className={styles.secondary} href="/admin/character-promotions">Review character promotion queue →</a>
@@ -227,7 +226,7 @@ export default function AdminPage() {
                 {shownSiteItems.map((item:any)=>{
                   const itemRoom=current.jobs.find((job:any)=>job.id===item.source_job_id)?.room || item.site_category;
                   const master=current.assets.find((asset:any)=>asset.kind==='venue' && asset.subject===itemRoom && asset.active && asset.approved_by && asset.approved_at);
-                  return <article className={styles.card} key={item.id}>{master && <img src={master.url} alt={`${item.site_category.replaceAll('_',' ')} approved room`} loading="lazy"/>}<div className={styles.cardBody}><Badge status={item.status}/><span> · Website program</span><h3>{item.title}</h3><p>{item.copy_draft?.slice(0,180)}</p><a className={item.status==='pending_approval'?styles.approve:styles.secondary} href={`/admin?view=website&item=${encodeURIComponent(item.id)}`}>Open program draft &amp; release details →</a></div></article>
+                  return <article className={styles.card} key={item.id}>{master && <img src={master.url} alt={`${item.site_category.replaceAll('_',' ')} approved room`} loading="lazy"/>}<div className={styles.cardBody}><Badge status={item.status}/><span> · Website program</span><h3>{item.title}</h3><p>{item.copy_draft?.slice(0,180)}</p><a className={item.status==='pending_approval'?styles.approve:styles.secondary} href={websiteHref(item.id)}>Open program draft &amp; release details →</a></div></article>
                 })}
                 {shownJobs.map((job:any)=> {
                   const asset=current.assets.find((a:any)=>a.id===job.canonical_asset_id);
@@ -235,9 +234,9 @@ export default function AdminPage() {
                     {job.previewUrl && <video src={job.previewUrl} poster={asset?.url} controls preload="metadata"/>}
                     <div className={styles.cardBody}>
                       <Badge status={job.status}/><span style={{color:C.textDim}}> · Video</span>
-                      <button className={styles.cardTitle} onClick={()=>setDetail({kind:'video',id:job.id})}>{job.title}</button>
+                      <h3>{job.title}</h3>
                       <p>{job.caption}</p>
-                      <button className={job.status==='pending_qa'?styles.approve:styles.secondary} onClick={()=>setDetail({kind:'video',id:job.id})}>{job.status==='pending_qa'?'✓ Review & approve':'Open draft & details'}</button>
+                      <Link className={job.status==='pending_qa'?styles.approve:styles.secondary} href={clipHref(job.id)}>{job.status==='pending_qa'?'Review video →':'Open clip details →'}</Link>
                       {job.blocker && <p style={{color:C.textDim}}>{job.status==='scheduled'?'Scheduling receipt available.':job.blocker}</p>}
                     </div>
                   </article>;

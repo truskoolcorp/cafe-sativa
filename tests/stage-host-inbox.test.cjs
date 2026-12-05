@@ -18,7 +18,7 @@ function fixture() {
   const rows = [], session = { id: 'guest-a', moderator: false, invited: true, ended: false, performing: false,
     premierePhase: 'waiting', validPremiere: true, premiereGrant: false, budget: true }
   const env = { STAGE_HOST_INBOX_ENABLED: 'true', STAGE_AUTO_TEXT_REPLIES_ENABLED: 'true' }
-  const observed = { admin: 0, canon: 0, serviceCalls: 0, reservations: 0, conversations: [] }
+  const observed = { admin: 0, canon: 0, serviceCalls: 0, reservations: 0, conversations: [], directUpdates: 0 }
   let answerDuring = () => 'A warm, substantive reply from the fixture host.'
   let canonical = true
   let serviceGrant = false
@@ -51,7 +51,7 @@ function fixture() {
     const builder = {
       select(){return this}, eq(k,v){filter[k]=v;return this}, gt(){return this}, is(k,v){filter[k]=v;return this}, order(){return this},
       gte(k,v){ranges.push([k,'gte',v]);return this}, lt(k,v){ranges.push([k,'lt',v]);return this},
-      upsert(v){actions.upsert=v;return this}, update(v){actions.update=v;return this},
+      upsert(v){actions.upsert=v;return this}, update(v){observed.directUpdates++;actions.update=v;return this},
       limit:async()=>{
         const result=apply()
         if (!user && 'answer' in filter && filter.answer === null) session.afterPendingRead?.()
@@ -73,6 +73,16 @@ function fixture() {
     canonicalConciergeHost:async()=>{observed.canon++;return canonical ? {id:'verified'} : null},
     createClient:()=>({auth:{getUser:async()=>({data:{user:session.id?{id:session.id}:null}})},from:table=>builders(table,true)}),
     createAdminClient:()=>{observed.admin++;return {from:table=>builders(table),rpc:async(name,args)=>{
+      if (name==='save_stage_staff_preview_moderator_answer') {
+        assert.equal(args.p_actor,session.id)
+        assert.equal(args.p_starts_at,'2026-11-22T20:03:00Z')
+        assert.equal(args.p_ends_at,new Date(8e15).toISOString())
+        const question=rows.find(row=>row.id===args.p_question && !row.answer)
+        if (session.failModeratorWriter) return {error:{message:'private dependency error'},data:null}
+        if (!session.allowModeratorWrite || !question) return {data:false}
+        Object.assign(question,{answer:args.p_answer,answer_source:'moderator'})
+        return {data:true}
+      }
       if (name==='save_stage_staff_preview_answer') {
         assert.equal(args.p_attendee,session.id)
         assert.equal(args.p_starts_at,'2026-11-22T20:03:00Z')
@@ -111,6 +121,29 @@ function fixture() {
 module.exports = { fixture }
 
 if (require.main === module) {
+test('protected fallback writes only through the slot-bound database writer and the reply stays private', async () => {
+  const f = fixture()
+  Object.assign(f.env, { VERCEL_ENV:'preview', STAGE_STAFF_REHEARSAL_ENABLED:'true' })
+  f.session.staffPreviewPhase = 'after'
+  assert.equal((await f.call('POST',{question:'I have a billing question.'})).status,201)
+  f.session.id = 'staff'
+  assert.equal((await f.call('PATCH',{answer:'Please use account support.'})).status,403)
+  f.session.moderator = true
+  assert.equal((await f.call('PATCH',{answer:'Please use account support.'})).status,409)
+  f.session.failModeratorWriter = true
+  assert.equal((await f.call('PATCH',{answer:'Please use account support.'})).status,503)
+  f.session.failModeratorWriter = false
+  f.session.allowModeratorWrite = true
+  assert.equal((await f.call('PATCH',{answer:'Please use account support.'})).status,200)
+  assert.equal((await f.call('PATCH',{answer:'Duplicate'})).status,409)
+  assert.equal(f.observed.directUpdates,0)
+  f.session.moderator = false
+  f.session.id = 'guest-b'
+  assert.equal((await f.call('GET')).body.mine.length,0)
+  f.session.id = 'guest-a'
+  assert.equal((await f.call('GET')).body.mine[0].answer_source,'moderator')
+})
+
 test('staff queue returns only the viewer’s own questions when moderator access ends during the read', async () => {
   const f = fixture()
   assert.equal((await f.call('POST', { question:'Private handoff from guest A.' })).status, 201)

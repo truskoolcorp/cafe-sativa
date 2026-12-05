@@ -7,6 +7,7 @@ with objects as (
     pg_catalog.to_regclass('public.stage_host_questions') as inbox,
     pg_catalog.to_regclass('public.stage_premiere_message_reports') as reports,
     pg_catalog.to_regprocedure('public.save_stage_staff_preview_answer(uuid,uuid,timestamptz,timestamptz,text,text)') as answer,
+    pg_catalog.to_regprocedure('public.save_stage_staff_preview_moderator_answer(uuid,uuid,timestamptz,timestamptz,text)') as moderator_answer,
     pg_catalog.to_regprocedure('public.stage_staff_preview_report(uuid,timestamptz,timestamptz,text,uuid)') as report
 )
 select
@@ -22,6 +23,9 @@ select
   coalesce(pg_catalog.has_function_privilege('service_role', answer, 'EXECUTE'), false)
     and not coalesce(pg_catalog.has_function_privilege('anon', answer, 'EXECUTE'), true)
     and not coalesce(pg_catalog.has_function_privilege('authenticated', answer, 'EXECUTE'), true)
+    and coalesce(pg_catalog.has_function_privilege('service_role', moderator_answer, 'EXECUTE'), false)
+    and not coalesce(pg_catalog.has_function_privilege('anon', moderator_answer, 'EXECUTE'), true)
+    and not coalesce(pg_catalog.has_function_privilege('authenticated', moderator_answer, 'EXECUTE'), true)
     as answer_rpc_server_only,
   coalesce(pg_catalog.has_function_privilege('service_role', report, 'EXECUTE'), false)
     and not coalesce(pg_catalog.has_function_privilege('anon', report, 'EXECUTE'), true)

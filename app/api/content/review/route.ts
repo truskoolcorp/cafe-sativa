@@ -10,19 +10,31 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const checks = ['geometry', 'furniture', 'lighting', 'noPeople', 'noInventedText', 'captionAccuracy'] as const
 const response = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } })
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   if (!await isContentAdmin()) return response({ error: 'Sign in with an authorized content administrator account.' }, 401)
   try {
     const db = createAdminClient()
-    const [jobs, assets, budget, social,website] = await Promise.all([
-      db.from('cs_content_jobs').select('*').order('created_at', { ascending: false }).limit(50),
+    const mode = req.nextUrl.searchParams.get('mode')
+    const lightweight = mode === 'inbox'
+    const jobId = lightweight ? req.nextUrl.searchParams.get('job') : null
+    if (jobId && !uuid.test(jobId)) return response({ error: 'Invalid clip link.' }, 400)
+    const websiteColumns = 'id,title,site_category,status,copy_draft,scheduled_at,published_at,source_job_id'
+    const [jobs, assets, budget, social, website, reviewJobs, pendingWebsite] = await Promise.all([
+      jobId ? db.from('cs_content_jobs').select('*').eq('id', jobId) :
+        db.from('cs_content_jobs').select('*').order('created_at', { ascending: false }).limit(50),
       db.from('cs_canonical_assets').select('*').order('subject').limit(100),
       db.from('cs_content_budget').select('*').order('month', { ascending: false }).limit(12),
       db.from('cs_social_connections').select('status,dispatch_enabled,capabilities_verified,last_error').eq('provider','metricool').maybeSingle(),
-      db.from('content_items').select('id,title,site_category,status,copy_draft,scheduled_at,source_job_id').not('site_category','is',null).order('created_at',{ascending:false}).limit(100),
+      jobId ? db.from('content_items').select(websiteColumns).eq('source_job_id', jobId).not('site_category', 'is', null).limit(100) :
+        db.from('content_items').select(websiteColumns).not('site_category','is',null).order('created_at',{ascending:false}).limit(100),
+      lightweight && !jobId ? db.from('cs_content_jobs').select('*').in('status',['pending_qa','approved','submission_unknown']).order('updated_at',{ascending:false}).limit(100) : null,
+      lightweight && !jobId ? db.from('content_items').select(websiteColumns).not('site_category','is',null).eq('status','pending_approval').order('updated_at',{ascending:false}).limit(100) : null,
     ])
-    if (jobs.error || assets.error || budget.error || social.error || website.error) throw new Error('Unavailable')
-    const previews = await Promise.all((jobs.data || []).map(async job => {
+    if (jobs.error || assets.error || budget.error || social.error || website.error || reviewJobs?.error || pendingWebsite?.error) throw new Error('Unavailable')
+    const merged = <T extends {id: string}>(priority: T[], recent: T[]) => [...new Map([...priority, ...recent].map(row => [row.id, row])).values()]
+    const shownJobs = merged(reviewJobs?.data || [], jobs.data || [])
+    const shownWebsite = merged(pendingWebsite?.data || [], website.data || [])
+    const previews = lightweight ? shownJobs : await Promise.all(shownJobs.map(async job => {
       let previewUrl: string | null = null
       if (/^[0-9a-f-]{36}\.mp4$/i.test(job.output_url || '')) {
         const signed = await db.storage.from('cafe-sativa-content').createSignedUrl(job.output_url, 600)
@@ -39,7 +51,7 @@ export async function GET() {
       socialDispatchConfigured: Boolean(social.data?.status==='verified' && social.data.dispatch_enabled && social.data.capabilities_verified && !social.data.last_error),
       voiceVerification: 'Owner reported all three Ask voices working on October 9, 2026. Visual identity approval is separate.',
     }
-    return response({ operational, jobs: previews, websiteItems:website.data, assets: assets.data, budget: budget.data, generationEnabled: process.env.CS_CONTENT_GENERATION_ENABLED === 'true', monthlyLimitCents: CONTENT_POLICY.monthlyBudgetCents,monthlyReservedCents:budget.data?.find(row=>row.month===`${localDate(new Date()).slice(0,7)}-01`)?.reserved_cents || 0 })
+    return response({ operational, jobs: previews, websiteItems:shownWebsite, assets: assets.data, budget: budget.data, limited: lightweight && !jobId && ((jobs.data?.length ?? 0) >= 50 || [website.data, reviewJobs?.data, pendingWebsite?.data].some(rows => (rows?.length ?? 0) >= 100)), generationEnabled: process.env.CS_CONTENT_GENERATION_ENABLED === 'true', monthlyLimitCents: CONTENT_POLICY.monthlyBudgetCents,monthlyReservedCents:budget.data?.find(row=>row.month===`${localDate(new Date()).slice(0,7)}-01`)?.reserved_cents || 0 })
   } catch { return response({ error: 'Review data unavailable.' }, 503) }
 }
 

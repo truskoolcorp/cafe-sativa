@@ -38,9 +38,9 @@ export async function GET(req:NextRequest){
   const db=createAdminClient(),found=await db.from('cs_content_jobs').select('id,output_url,updated_at').eq('id',id).maybeSingle()
   if(found.error||!found.data)return reply({error:'Job unavailable'},409)
   const actual=await inspectVenueBytes(db,found.data)
-  const prior=await db.from('cs_venue_media_watermark_reviews').select('reviewed_at').eq('job_id',id).eq('object_path',found.data.output_url).eq('sha256',actual.sha256).maybeSingle()
+  const prior=await db.from('cs_venue_media_watermark_reviews').select('reviewed_at,result').eq('job_id',id).eq('object_path',found.data.output_url).eq('sha256',actual.sha256).maybeSingle()
   if(prior.error)return reply({error:'Evidence unavailable'},503)
   handed=true
-  return new NextResponse(venueByteStream(actual.bytes,release),{headers:{'Content-Type':'video/mp4','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','X-Media-Sha256':actual.sha256,'X-Media-Path':found.data.output_url,'X-Review-At':prior.data?.reviewed_at||''}})
+  return new NextResponse(venueByteStream(actual.bytes,release),{headers:{'Content-Type':'video/mp4','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','X-Media-Sha256':actual.sha256,'X-Media-Path':found.data.output_url,'X-Review-At':prior.data?.reviewed_at||'','X-Review-Result':prior.data?.result||''}})
  }catch{return reply({error:'Preview unavailable'},503)}finally{if(!handed)release?.()}
 }

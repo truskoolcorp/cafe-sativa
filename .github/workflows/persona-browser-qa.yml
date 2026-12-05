@@ -32,6 +32,10 @@ jobs:
         env:
           NODE_PATH: ${{ runner.temp }}/persona-playwright/node_modules
         run: node tests/browser/stage/lobby-qa.cjs
+      - name: Exercise Content Review inbox with synthetic records
+        env:
+          NODE_PATH: ${{ runner.temp }}/persona-playwright/node_modules
+        run: node tests/browser/content-review/inbox-qa.cjs
       - name: Exercise both text hosts and private moderator review with synthetic accounts
         env:
           NODE_PATH: ${{ runner.temp }}/persona-playwright/node_modules

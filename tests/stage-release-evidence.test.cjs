@@ -97,6 +97,33 @@ test('a profile cannot stand in for a public post even when the receipt URLs agr
   }
 })
 
+test('identical recorded URLs cannot substitute another post on the same network', () => {
+  for (const [network, publicUrl] of [
+    ['facebook', 'https://www.facebook.com/456/posts/987'],
+    ['facebook', 'https://www.facebook.com/permalink.php?story_fbid=987&id=456'],
+    ['instagram', 'https://www.instagram.com/p/WrongFixture/'],
+  ]) {
+    const exact = published(network)
+    const wrong = { ...exact, publicUrl, publicReadback: { ...exact.publicReadback, publicUrl } }
+    assert.equal(reconcileStageRelease(binding, { surfaces, networks: [wrong] }, now).checks[network],
+      'needs_reconciliation')
+  }
+})
+
+test('reads a Facebook story ID and a Metricool Instagram permalink ID as exact post identities', () => {
+  const facebook = published('facebook'), instagram = published('instagram')
+  const publicUrl = `https://m.facebook.com/story.php?id=456&story_fbid=${facebook.providerId}`
+  const validFacebook = { ...facebook, publicUrl, publicReadback: { ...facebook.publicReadback, publicUrl } }
+  const validInstagram = { ...instagram, providerId: instagram.publicUrl,
+    publicReadback: { ...instagram.publicReadback, providerId: instagram.publicUrl } }
+  assert.equal(reconcileStageRelease(binding, { surfaces, networks: [validFacebook, validInstagram] }, now).complete, true)
+  const wrongId = 'https://www.instagram.com/reel/WrongFixture/'
+  const wrongInstagram = { ...validInstagram, providerId: wrongId,
+    publicReadback: { ...validInstagram.publicReadback, providerId: wrongId } }
+  assert.equal(reconcileStageRelease(binding, { surfaces, networks: [validFacebook, wrongInstagram] }, now).checks.instagram,
+    'needs_reconciliation')
+})
+
 test('split promotions cannot borrow the other network’s approved scheduler ID or public readback', () => {
   const facebook = published('facebook'), instagram = published('instagram')
   const cases = [

@@ -53,29 +53,37 @@ const hosts = {
   instagram: ['instagram.com', 'www.instagram.com'],
 }
 
-function publicUrlMatches(network: Network, value?: string) {
-  if (!value || value !== value.trim() || /[\r\n\t]/.test(value)) return false
+function publicPostKey(network: Network, value?: string) {
+  if (typeof value !== 'string' || value !== value.trim() || /[\r\n\t]/.test(value)) return null
   try {
     const url = new URL(value)
     if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash ||
-        !hosts[network].includes(url.hostname)) return false
-    if (network === 'instagram') return /^\/(?:p|reel)\/[\w-]+\/?$/.test(url.pathname)
-    if (/^\/(?:reel\/\d+|[^/]+\/posts\/[\w-]+)\/?$/.test(url.pathname)) return true
+        !hosts[network].includes(url.hostname)) return null
+    if (network === 'instagram') return /^\/(?:p|reel)\/([\w-]+)\/?$/.exec(url.pathname)?.[1] ?? null
+    const pathKey = /^\/(?:reel\/(\d+)|[^/]+\/posts\/([\w-]+))\/?$/.exec(url.pathname)
+    if (pathKey) return pathKey[1] ?? pathKey[2]
     const pages = url.searchParams.getAll('id')
     const posts = url.searchParams.getAll('story_fbid')
     return ['/permalink.php', '/story.php'].includes(url.pathname) &&
       pages.length === 1 && /^\d+$/.exec(pages[0])?.[0] === pages[0] &&
-      posts.length === 1 && /^[\w-]+$/.exec(posts[0])?.[0] === posts[0]
-  } catch { return false }
+      posts.length === 1 && /^[\w-]+$/.exec(posts[0])?.[0] === posts[0] ? posts[0] : null
+  } catch { return null }
+}
+
+function providerPostKey(network: Network, value?: string) {
+  if (typeof value !== 'string') return null
+  if (/^[\w-]+$/.exec(value)?.[0] === value) return value
+  // Metricool sometimes returns the Instagram permalink as the provider ID.
+  return network === 'instagram' ? publicPostKey(network, value) : null
 }
 
 function exactPublicReadback(network: Network, receipt: StageNetworkReceipt, now: number) {
   const readback = receipt.publicReadback
-  return Boolean(readback && receipt.providerId?.trim() &&
-    publicUrlMatches(network, receipt.publicUrl) &&
+  const postKey = publicPostKey(network, receipt.publicUrl)
+  return Boolean(readback && postKey && providerPostKey(network, receipt.providerId) === postKey &&
     readback.providerId === receipt.providerId && readback.publicUrl === receipt.publicUrl &&
     positiveTime(readback.observedMs) && readback.observedMs >= receipt.observedMs && readback.observedMs <= now &&
-    readback.evidenceId.trim())
+    retainedRef(readback.evidenceId))
 }
 
 function canonicalEventUrl(value: string) {

@@ -43,8 +43,9 @@ const evidence = { version: 1, environment: 'production', state: 'completed', mo
 };
 const derive = (ev = evidence, appr = approval, asOf = now) => makeStageAsAiredReceipt(JSON.stringify(appr), JSON.stringify(ev), eventId, asOf);
 
-test('recorder gap scan distinguishes missing, invalid and unreadable evidence after the grace period', async () => {
+test('recorder gap scan distinguishes event drift and missing, invalid and unreadable evidence after grace', async () => {
   let status = 'ended', slug = approval.eventSlug, sourcePresent = false, sourceReadFailed = false, scanCapped = false;
+  let eventPresent = true, startsAt = approval.startsAt, playbackLookups = 0;
   let playbackReadFailed = false;
   let playbackRaw = JSON.stringify(evidence);
   const raw = JSON.stringify({ ...approval, releaseAt: '2026-12-05T07:10:00.000Z' });
@@ -61,6 +62,7 @@ test('recorder gap scan distinguishes missing, invalid and unreadable evidence a
           }
           assert.equal(prefix, 'production-playback-v1');
           assert.equal(options.search, name);
+          playbackLookups++;
           return sourceReadFailed ? { error:'read failure' } : { data:sourcePresent ? [{ name, id:'playback', metadata:{size:Buffer.byteLength(playbackRaw)} }] : [] };
         },
         download: async key => {
@@ -70,31 +72,41 @@ test('recorder gap scan distinguishes missing, invalid and unreadable evidence a
         },
       }),
     },
-    from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: {
-      id:eventId, slug, category:'stage', status, starts_at:approval.startsAt, ends_at:approval.endsAt,
-    } }) }) }) }),
+    from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: eventPresent ? {
+      id:eventId, slug, category:'stage', status, starts_at:startsAt, ends_at:approval.endsAt,
+    } : null }) }) }) }),
   };
   const deadline = Date.parse(approval.endsAt) + 30 * 60_000;
-  assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline - 1), { missing:0, invalid:0, unavailable:0, capped:false });
-  assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline), { missing:1, invalid:0, unavailable:0, capped:false });
+  const clear = { missing:0, invalid:0, eventMismatch:0, unavailable:0, capped:false };
+  assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline - 1), clear);
+  assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline), { ...clear, missing:1 });
   status = 'cancelled';
-  assert.equal((await scanRecentStageRecorderGaps(db, deadline)).missing, 0);
-  status = 'ended';
-  slug = 'wrong-stage';
-  assert.equal((await scanRecentStageRecorderGaps(db, deadline)).missing, 0);
-  slug = approval.eventSlug;
+  assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline), clear);
+  assert.equal(playbackLookups, 1);
+  for (const drift of [
+    { status:'cancelled', slug:'wrong-stage' },
+    { status:'live' },
+    { status:'ended', startsAt:'2026-12-03T07:01:00.000Z' },
+    { status:'ended', eventPresent:false },
+  ]) {
+    ({ status, slug = approval.eventSlug, startsAt = approval.startsAt, eventPresent = true } = drift);
+    assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline - 1), clear);
+    assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline), { ...clear, eventMismatch:1 });
+    assert.equal(playbackLookups, 1);
+  }
+  eventPresent = true;
   sourcePresent = true;
-  assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline), { missing:0, invalid:0, unavailable:0, capped:false });
+  assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline), clear);
   for (const bad of ['{', JSON.stringify({...evidence,environment:'preview'}), JSON.stringify({...evidence,sessions:[session(1)]})]) {
     playbackRaw = bad;
-    assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline), { missing:0, invalid:1, unavailable:0, capped:false });
+    assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline), { ...clear, invalid:1 });
   }
   playbackReadFailed = true;
-  assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline), { missing:0, invalid:0, unavailable:1, capped:false });
+  assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline), { ...clear, unavailable:1 });
   playbackReadFailed = false;
   sourceReadFailed = true;
   scanCapped = true;
-  assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline), { missing:0, invalid:0, unavailable:1, capped:true });
+  assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline), { ...clear, unavailable:1, capped:true });
 });
 
 test('independent evidence produces a deterministic private receipt, with no viewer or debug data', () => {

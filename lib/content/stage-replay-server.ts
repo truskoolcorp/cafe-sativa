@@ -105,7 +105,7 @@ export async function scanRecentStageRecorderGaps(db: Admin, now: number) {
     limit: recorderGapScanLimit + 1, sortBy: { column: 'created_at', order: 'desc' },
   })
   if (error || !data) throw Error('Stage recorder gap scan failed')
-  const counts = { missing: 0, invalid: 0, unavailable: 0, capped: data.length > recorderGapScanLimit }
+  const counts = { missing: 0, invalid: 0, eventMismatch: 0, unavailable: 0, capped: data.length > recorderGapScanLimit }
   const entries = data.slice(0, recorderGapScanLimit)
   for (let i = 0; i < entries.length; i += 5) {
     await Promise.all(entries.slice(i, i + 5).map(async entry => {
@@ -117,7 +117,12 @@ export async function scanRecentStageRecorderGaps(db: Admin, now: number) {
         if (!approval || extra || approval.eventId !== eventId || approval.approvedAt > approval.startsAt) throw Error('Invalid locked recorder approval')
         if (isExistingAhnikaArchive(approval) || now < Date.parse(approval.endsAt) + recorderDeliveryGraceMs) return
         const event = await readStageReplayEvent(db, eventId)
-        if (!stageReplayEventMatches(approval, event)) return
+        // A deliberate cancellation of this exact occurrence needs no recording.
+        if (event?.status === 'cancelled' && stageReplayEventMatches(approval, { ...event, status: 'ended' })) return
+        if (!stageReplayEventMatches(approval, event)) {
+          counts.eventMismatch++
+          return
+        }
         const playback = await lookup(storage, STAGE_PRODUCTION_PLAYBACK_PREFIX, entry.name)
         if (!playback) {
           counts.missing++

@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { Check } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { MEMBER_COPY } from '@/lib/membership-copy'
 
 /**
  * "Become a Member" — three-tier pricing on the home page.
@@ -35,10 +36,10 @@ const TIERS: Tier[] = [
     name: 'Explorer',
     price: '$0',
     cadence: 'forever',
-    description: 'Browse the venue. Buy tickets à la carte.',
+    description: MEMBER_COPY.explorer.description,
     highlights: [
       'Walk the 3D venue',
-      'Purchase tickets to any event',
+      MEMBER_COPY.explorer.eventBenefit,
       'Chat with our AI hosts',
     ],
     ctaLabel: 'Create free account',
@@ -49,11 +50,11 @@ const TIERS: Tier[] = [
     name: 'Regular',
     price: '$9.99',
     cadence: 'per month',
-    description: 'Free events every week. Priority access to the rest.',
+    description: MEMBER_COPY.regular.description,
     highlights: [
-      'Most events included free',
-      'Cooking classes at member rates',
-      '90-day conversation memory with hosts',
+      MEMBER_COPY.regular.eventBenefit,
+      'Event availability announced separately',
+      MEMBER_COPY.regular.memory,
     ],
     ctaLabel: 'Start Regular',
     ctaHref: '/membership?tier=regular',
@@ -64,11 +65,11 @@ const TIERS: Tier[] = [
     name: 'VIP',
     price: '$24.99',
     cadence: 'per month',
-    description: 'Everything. Plus backstage.',
+    description: MEMBER_COPY.vip.description,
     highlights: [
-      'Every event included free',
-      'Priority guest Q&A seating',
-      '365-day memory + VIP-only rooms',
+      MEMBER_COPY.vip.eventBenefit,
+      MEMBER_COPY.vip.priority,
+      MEMBER_COPY.vip.memory,
     ],
     ctaLabel: 'Go VIP',
     ctaHref: '/membership?tier=vip',
@@ -107,7 +108,7 @@ export function MembershipTeaser() {
               {tier.featured && (
                 <div className="absolute -top-3 left-1/2 -translate-x-1/2">
                   <span className="inline-block px-3 py-1 rounded-full bg-primary text-primary-foreground text-xs font-body font-semibold tracking-widest uppercase">
-                    Most Popular
+                    For frequent guests
                   </span>
                 </div>
               )}

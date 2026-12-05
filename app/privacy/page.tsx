@@ -7,7 +7,7 @@ export const metadata: Metadata = {
 }
 
 export default function PrivacyPage() {
-  const lastUpdated = 'June 15, 2026'
+  const lastUpdated = 'December 5, 2026'
   const contactEmail = 'hello@cafe-sativa.com'
 
   return (
@@ -123,9 +123,13 @@ export default function PrivacyPage() {
               Cookies and tracking
             </h2>
             <p className="text-muted-foreground">
-              We use essential cookies to maintain your session and authentication
-              state. We do not use third-party advertising cookies or cross-site
-              tracking technologies.
+              We use essential cookies to keep you signed in. We use Metricool to
+              count visits and see which pages people view. According to{' '}
+              <a href="https://help.metricool.com/how-to-connect-your-website-or-blog-to-metricool-ejuy1"
+                className="text-primary underline underline-offset-4">Metricool’s visitor tracking documentation</a>,
+              its tracker uses the connection’s IP address to estimate the visitor’s country and
+              does not set cookies. Pages with embedded video or audio can connect to the provider
+              when the player loads.
             </p>
           </section>
 

@@ -7,6 +7,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { AlertCircle } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
+import { guestAuthError } from '@/lib/auth/guest-copy'
 import { cookbookAuthHref } from '@/lib/cookbook/auth-return'
 import { AuthCard } from '@/components/auth/AuthCard'
 import { Button } from '@/components/ui/button'
@@ -60,9 +61,7 @@ function SignInForm() {
     setError(null)
 
     if (!supabase) {
-      setError(
-        'Supabase is not configured for this deployment yet. Verify NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in Vercel, then redeploy.'
-      )
+      setError(guestAuthError('sign in'))
       setLoading(false)
       return
     }
@@ -74,7 +73,7 @@ function SignInForm() {
       })
 
       if (signInError) {
-        setError(signInError.message)
+        setError(guestAuthError('sign in', signInError.code))
         setLoading(false)
         return
       }
@@ -86,8 +85,8 @@ function SignInForm() {
       const redirectTo = requestedRedirect.startsWith('/') && !requestedRedirect.startsWith('//') && !requestedRedirect.includes('\\') ? requestedRedirect : '/account'
       router.push(redirectTo)
       router.refresh()
-    } catch (err: any) {
-      setError(err?.message || 'Sign-in failed.')
+    } catch {
+      setError(guestAuthError('sign in'))
     }
 
     setLoading(false)

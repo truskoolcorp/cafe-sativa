@@ -15,7 +15,7 @@ export const dynamic = 'force-dynamic'
 export const metadata: Metadata = {
   title: 'Events',
   description:
-    'Every upcoming event at Café Sativa — stage, kitchen, cigar lounge, and bar. Members included free, everyone welcome.',
+    'Find upcoming events, past premieres, and self-guided experiences at Café Sativa. See each event for timing and access details.',
 }
 
 /**

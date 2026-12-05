@@ -56,10 +56,11 @@ test('public page has verified player and fallback, with no account or ticket ga
   assert.doesNotMatch(output,/href="\/auth|create-ticket-checkout|zoom\.us|camera;|microphone|autoplay=1/)
   assert.doesNotMatch(output,/We are live|Ticket confirmed|Keith will let you in|recording will be available/)
 })
-test('ended gathering is labeled ended without promising live chat or a recording',()=>{
-  const output=html(policy.publicHitEmPremiere({...valid(),status:'ended'}))
+test('ended gathering offers on-demand viewing without showing stale invitations or premiere instructions',()=>{
+  const output=html(policy.publicHitEmPremiere({...valid(),status:'ended',description:'Join the Hit Em premiere gathering.'}))
   assert.match(output,/This gathering has ended/);assert.match(output,/Open the video on YouTube/)
-  assert.doesNotMatch(output,/join live chat|Add to my calendar|recording will/)
+  assert.match(output,/Press play to watch the music video/)
+  assert.doesNotMatch(output,/join live chat|Add to my calendar|recording will|Join the Hit Em premiere gathering|Before the premiere, it shows/)
 })
 test('event text is escaped and cannot add script or redirect the player',()=>{
   const output=html(policy.publicHitEmPremiere({...valid(),description:'<script>bad()</script><a href="https://bad.test">x</a>'}))

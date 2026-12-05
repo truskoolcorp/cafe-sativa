@@ -18,10 +18,10 @@ export default function HitEmPremiere({ event, calendarHref = `${HIT_EM_PREMIERE
       <div className="mx-auto max-w-5xl space-y-8">
         <Link href="/events" className="text-sm text-primary underline">← Café Sativa events</Link>
         <header className="space-y-4">
-          <p className="text-sm font-semibold uppercase tracking-widest text-primary">Free public premiere gathering</p>
+          <p className="text-sm font-semibold uppercase tracking-widest text-primary">{ended ? 'Past premiere · Watch the music video' : 'Free public premiere gathering'}</p>
           <h1 className="font-heading text-4xl font-bold sm:text-5xl">{event.title}</h1>
           <p className="text-lg">Wednesday, November 11, 2026 · <time dateTime={event.startsAt}>12:00 AM CST</time></p>
-          <p className="text-sm text-muted-foreground">Midnight at the start of Wednesday, November 11. Dallas / America/Chicago time, immediately after Tuesday night.</p>
+          {!ended && <p className="text-sm text-muted-foreground">Midnight at the start of Wednesday, November 11 in Dallas.</p>}
           <p>No Café Sativa account, membership, ticket, or payment is required.</p>
           {ended && <p role="status" className="rounded-lg border border-border bg-card p-4">This gathering has ended. Video availability is managed by YouTube.</p>}
         </header>
@@ -38,7 +38,7 @@ export default function HitEmPremiere({ event, calendarHref = `${HIT_EM_PREMIERE
               allowFullScreen
             />
           </div>
-          <p className="text-sm text-muted-foreground">Press play to open YouTube’s player. Before the premiere, it shows the waiting room. YouTube controls when playback begins.</p>
+          <p className="text-sm text-muted-foreground">{ended ? 'Press play to watch the music video.' : 'Press play to open YouTube’s player. Before the premiere, it shows the waiting room. YouTube controls when playback begins.'}</p>
           <a href={HIT_EM_PREMIERE.watchUrl} target="_blank" rel="noopener noreferrer" className="inline-flex rounded-lg bg-primary px-5 py-3 font-semibold text-primary-foreground">
             {ended ? 'Open the video on YouTube ↗' : 'Watch and join live chat on YouTube ↗'}
           </a>
@@ -56,7 +56,7 @@ export default function HitEmPremiere({ event, calendarHref = `${HIT_EM_PREMIERE
         <section aria-labelledby="host-conversation-heading" className="rounded-xl border border-border bg-card p-6">
           <h2 id="host-conversation-heading" className="font-heading text-2xl font-bold">A separate conversation with Café hosts</h2>
           <p className="mt-3">Find Laviche, Ginger, and Ahnika in the “Talk to one of the hosts” section on ASK.</p>
-          <p id="host-conversation-help" className="mt-3 text-sm text-muted-foreground">ASK is separate from the YouTube premiere chat. It opens in a new tab so you can keep the premiere open here.</p>
+          <p id="host-conversation-help" className="mt-3 text-sm text-muted-foreground">ASK is separate from the YouTube premiere chat. It opens in a new tab so you can keep the video open here.</p>
           <a href="/ask?host=laviche" target="_blank" rel="noopener noreferrer" aria-describedby="host-conversation-help" className="mt-5 inline-flex min-h-11 max-w-full items-center rounded-lg border border-border px-4 py-3 font-semibold">
             Talk with Laviche on ASK (new tab) ↗
           </a>
@@ -66,8 +66,7 @@ export default function HitEmPremiere({ event, calendarHref = `${HIT_EM_PREMIERE
 
         <section aria-labelledby="about-gathering-heading" className="space-y-3">
           <h2 id="about-gathering-heading" className="font-heading text-2xl font-bold">About the gathering</h2>
-          {event.description && <p className="whitespace-pre-wrap leading-relaxed">{event.description}</p>}
-          <p className="text-sm text-muted-foreground">The video is publicly available on YouTube. Watching here does not make it exclusive to Café Sativa.</p>
+          {ended ? <p>This Café Sativa gathering marked the premiere of THE Verse Alkemist’s “Hit Em” music video on November 11, 2026.</p> : event.description && <p className="whitespace-pre-wrap leading-relaxed">{event.description}</p>}
         </section>
         <nav aria-label="Explore Café Sativa" className="flex flex-wrap gap-4 border-t border-border pt-6">
           <Link href="/stage" className="text-primary underline">Explore The Stage</Link>

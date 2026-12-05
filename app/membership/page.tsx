@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { createMembershipStateLoader } from '@/lib/membership-state-loader'
 import { annualMembershipEnabled, MEMBERSHIP_OFFER_CENTS, type MembershipCadence } from '@/lib/membership-offers'
+import { MEMBER_COPY } from '@/lib/membership-copy'
 
 /**
  * /membership — the full tier feature matrix and paid-tier checkout.
@@ -70,13 +71,13 @@ const FEATURES = [
     vip: '365-day memory',
   },
   {
-    label: 'Buy individual event tickets',
+    label: 'Buy individual tickets to eligible events',
     explorer: true,
     regular: true,
     vip: true,
   },
   {
-    label: 'Eligible confirmed events included',
+    label: MEMBER_COPY.regular.eventBenefit,
     explorer: false,
     regular: true,
     vip: true,
@@ -125,10 +126,10 @@ const TIERS: TierCard[] = [
     name: 'Explorer',
     price: '$0',
     cadence: 'forever',
-    description: 'Browse the venue. Buy tickets à la carte.',
+    description: MEMBER_COPY.explorer.description,
     highlights: [
       'Explore the virtual venue',
-      'Purchase tickets to any event',
+      MEMBER_COPY.explorer.eventBenefit,
       'Chat with our AI hosts',
     ],
   },
@@ -137,11 +138,11 @@ const TIERS: TierCard[] = [
     name: 'Regular',
     price: '$9.99',
     cadence: 'per month',
-    description: 'A virtual membership with extended host memory.',
+    description: MEMBER_COPY.regular.description,
     highlights: [
-      'Eligible confirmed events included',
+      MEMBER_COPY.regular.eventBenefit,
       'Event availability announced separately',
-      '90-day conversation memory',
+      MEMBER_COPY.regular.memory,
     ],
     featured: true,
   },
@@ -150,11 +151,11 @@ const TIERS: TierCard[] = [
     name: 'VIP',
     price: '$24.99',
     cadence: 'per month',
-    description: 'Extended host memory and eligible VIP programming.',
+    description: MEMBER_COPY.vip.description,
     highlights: [
-      'Eligible confirmed VIP events included',
-      'Guest Q&A priority when offered',
-      '365-day conversation memory',
+      MEMBER_COPY.vip.eventBenefit,
+      MEMBER_COPY.vip.priority,
+      MEMBER_COPY.vip.memory,
     ],
   },
 ]
@@ -282,7 +283,7 @@ function MembershipInner() {
       }
 
       if (!data?.url) {
-        setError('Stripe did not return a checkout link.')
+        setError('Checkout couldn’t open. Please try again in a moment.')
         setLoadingTier(null)
         return
       }
@@ -290,7 +291,7 @@ function MembershipInner() {
       window.location.href = data.url
     } catch (err) {
       console.error(err)
-      setError('Checkout failed.')
+      setError('Checkout couldn’t open. Please try again in a moment.')
       setLoadingTier(null)
     }
   }
@@ -304,7 +305,7 @@ function MembershipInner() {
       router.replace('/membership')
       const requestedCadence = searchParams.get('cadence')
       if (requestedCadence !== null && requestedCadence !== 'monthly' && requestedCadence !== 'annual') {
-        setError('Select a billing cadence to continue.')
+        setError('Choose monthly or yearly billing to continue.')
         return
       }
       const resumed = requestedCadence ?? 'monthly'

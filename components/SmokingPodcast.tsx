@@ -9,7 +9,7 @@ export async function SmokingPodcast() {
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
         <p className="text-xs uppercase tracking-widest text-primary font-semibold">The latest conversation</p>
         <h2 className="font-heading text-3xl font-bold mt-3">What Are You Smoking?</h2>
-        <p className="text-muted-foreground mt-3">Pull up a chair with Don Aurelio Vanté. Cigar culture, curiosity, and conversation, every other week.</p>
+        <p className="text-muted-foreground mt-3">Pull up a chair with Don Aurelio Vanté for conversations about cigar culture and craft.</p>
         {latest ? <>
           <h3 className="font-heading text-xl mt-6">{latest.title}</h3>
           <div className="aspect-video mt-4 overflow-hidden rounded-xl border border-border">
@@ -18,7 +18,7 @@ export async function SmokingPodcast() {
         </> : <p role="status" className="mt-6 rounded-xl border border-border p-6">The next video conversation is being prepared. Listen to released episodes below.</p>}
         <div className="mt-6 rounded-xl border border-border p-6">
           <h3 className="font-heading text-xl">VIP video archive</h3>
-          <p className="text-muted-foreground mt-2">VIP members can watch past video conversations once they are released to the private recording library.</p>
+          <p className="text-muted-foreground mt-2">VIP members can watch past video conversations as they become available.</p>
           <Link href="/vip/recordings" className="inline-block mt-4 text-primary underline">Open VIP recordings →</Link>
           <Link href="/membership" className="inline-block mt-4 ml-6 text-primary underline">Explore VIP membership</Link>
         </div>

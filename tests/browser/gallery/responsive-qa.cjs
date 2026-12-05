@@ -43,6 +43,36 @@ const Image = ({ fill, priority, alt, className, ...props }) =>
 const Badge = ({ variant, ...props }) => React.createElement('span', props)
 const Icon = props => React.createElement('svg', { width: 24, height: 24, 'aria-hidden': true, ...props })
 
+function exactSource(file, modules) {
+  const mod = { exports: {} }
+  const code = ts.transpileModule(fs.readFileSync(path.join(source, file), 'utf8'), {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX,
+      esModuleInterop: true, target: ts.ScriptTarget.ES2022,
+    },
+  }).outputText
+  const fixtureRequire = key => {
+    assert.ok(Object.hasOwn(modules, key), 'Unmocked dependency: ' + key)
+    return modules[key]
+  }
+  new Function('require', 'exports', 'module', 'process', code)(
+    fixtureRequire, mod.exports, mod, { env: Object.freeze({}) },
+  )
+  return mod.exports
+}
+
+const publicRooms = exactSource('lib/content/public-rooms.ts', {})
+const roomHeroSource = 'components/events/RoomHero.tsx'
+const roomHero = exactSource(roomHeroSource, {
+  'react/jsx-runtime': require('react/jsx-runtime'),
+  'next/link': Link, 'next/image': Image,
+  'lucide-react': { ArrowRight: Icon },
+  '@/lib/content/public-rooms': {
+    ...publicRooms,
+    PUBLIC_ROOMS: { ...publicRooms.PUBLIC_ROOMS, gallery: { ...publicRooms.PUBLIC_ROOMS.gallery, image: still } },
+  },
+})
+
 function fixturePage(file, rows) {
   const modules = {
     'react/jsx-runtime': require('react/jsx-runtime'),
@@ -68,24 +98,11 @@ function fixturePage(file, rows) {
     'lucide-react': { Package: Icon, ArrowLeft: Icon },
     '@/lib/content/venue-covers': { approvedVenueCovers: async () => ({ gallery: still }) },
     '@/components/ui/badge': { Badge },
+    '@/components/events/RoomHero': roomHero,
+    '@/components/events/SiteFeatures': { SiteFeatures: () => null },
     './debut-work': { debutWork }, '../debut-work': { debutWork },
-    './ZariaPortrait': { ZariaPortrait: () => React.createElement('span', {'data-fixture-zaria-portrait': 'offline'}) },
   }
-  const mod = { exports: {} }
-  const code = ts.transpileModule(fs.readFileSync(path.join(source, file), 'utf8'), {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX,
-      esModuleInterop: true, target: ts.ScriptTarget.ES2022,
-    },
-  }).outputText
-  const fixtureRequire = key => {
-    assert.ok(Object.hasOwn(modules, key), 'Unmocked dependency: ' + key)
-    return modules[key]
-  }
-  new Function('require', 'exports', 'module', 'process', code)(
-    fixtureRequire, mod.exports, mod, { env: Object.freeze({}) },
-  )
-  return mod.exports.default
+  return exactSource(file, modules).default
 }
 
 async function main() {
@@ -93,7 +110,7 @@ async function main() {
   const detailFile = 'app/gallery/[slug]/page.tsx'
   const layout = fs.readFileSync(path.join(source, 'app/globals.css'), 'utf8')
   const cfg = require(path.resolve(source, 'tailwind.config.js'))
-  const rawEntries = [indexFile, detailFile].map(file => ({
+  const rawEntries = [indexFile, detailFile, roomHeroSource].map(file => ({
     raw: fs.readFileSync(path.join(source, file), 'utf8'), extension: 'tsx',
   }))
   const css = (await postcss([tailwind({ ...cfg, content: rawEntries })])
@@ -106,7 +123,8 @@ async function main() {
   const detail = renderToStaticMarkup(await fixturePage(detailFile, rows)({ params: { slug: product.slug } }))
   const portraitDetail = renderToStaticMarkup(await fixturePage(detailFile, [portrait])({ params: { slug: portrait.slug } }))
   assert.match(gallery, /Digital art/)
-  assert.match(gallery, /data-fixture-zaria-portrait="offline"/)
+  assert.match(gallery, /data-room-hero="gallery"/)
+  assert.match(gallery, /Zaria Solenne inside the Café Sativa Gallery/)
   assert.match(detail, /Digital art/)
   assert.match(gallery, /Some works in the Gallery are created wholly or partly with AI\./)
   assert.doesNotMatch(gallery + detail, /Synthetic NFT hidden|AI-generated|AI-assisted|Ask Zaria|\/ask\?|Buy now|Connect wallet/)
@@ -152,7 +170,10 @@ async function main() {
       assert.equal(cardGrid, name === 'mobile' ? 1 : 4)
       await page.screenshot({ path: path.join(Out, 'gallery-' + name + '.png'), fullPage: true })
       await page.keyboard.press('Tab')
-      const step = page.getByRole('link', { name: 'Step inside' })
+      assert.equal(await page.getByRole('link', { name: 'Meet Zaria' }).evaluate(el => el === document.activeElement), true)
+      await page.keyboard.press('Tab')
+      await page.keyboard.press('Tab')
+      const step = page.getByRole('link', { name: 'Look inside' })
       assert.equal(await step.evaluate(el => el === document.activeElement), true)
       await page.keyboard.press('Enter')
       assert.equal(await page.locator('html').evaluate(() => location.hash), '#inside-gallery')

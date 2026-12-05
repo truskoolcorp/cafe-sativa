@@ -151,7 +151,7 @@ async function handlePost(req: Request) {
       ? (await canonicalRoomTextHosts(AbortSignal.timeout(2500)))[roomTextHost]
       : await canonicalConciergeHost(host.id)
   } catch {}
-  if(!canonicalHost)return jsonWithCors({error:'The approved host context is temporarily unavailable. Please retry; no substitute identity was used.'},{status:503,request:req})
+  if(!canonicalHost)return jsonWithCors({error:'This host is temporarily unavailable. Please try again in a moment.'},{status:503,request:req})
   let liveProgramming='Current programming could not be verified. Do not invent dates or availability.'
   let verifiedEvents: EventRow[] = []
   try {

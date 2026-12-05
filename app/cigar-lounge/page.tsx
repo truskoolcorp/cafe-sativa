@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic'
 export const metadata: Metadata = {
   title: 'Cigar Lounge',
   description:
-    'Guided cigar tastings, master blender Q&As, and pairing nights. Most programming is members-only — join the Regular or VIP tier to unlock.',
+    'Explore cigar craft with Don Aurelio Vanté. Check each event listing for access and membership details.',
 }
 
 /**
@@ -36,10 +36,10 @@ export default async function CigarLoungePage() {
         </div>
         <div>
           <p className="text-xs tracking-widest uppercase text-primary font-body font-semibold">
-            Most tastings are members-only
+            Some tastings are members-only
           </p>
           <p className="text-sm text-muted-foreground font-body">
-            Master blender sessions require VIP.
+            Check each event for access details. VIP-only sessions are marked on the calendar.
           </p>
         </div>
       </div>
@@ -54,7 +54,7 @@ export default async function CigarLoungePage() {
     <CategoryPage
       category="cigar_lounge"
       tagline="Smoke, spoken softly."
-      description="Guided tastings, blind flights, and conversations with working master blenders. Most programming is members-only — free with Regular, everything unlocked with VIP."
+      description="Explore cigar craft with Don Aurelio, from guided tastings and blind flights to conversations with master blenders. Check each event for dates and access."
       events={events}
       vipGateEnabled
       intro={<div className="space-y-8"><RoomHost name="Don Aurelio Vanté" description="Start with What Are You Smoking?, Don Aurelio’s series on cigar craft and conversation." scheduleLabel="See Cigar Lounge events" />{intro}</div>}

@@ -76,9 +76,10 @@ test('recorder-only health reports missing evidence without enabling replay writ
   assert.match(warnings[0][0], /prepublication/)
 })
 
-test('recorder-only health distinguishes invalid, unreadable, and clear evidence', async () => {
+test('recorder-only health distinguishes invalid, unreadable, mismatched, and clear evidence', async () => {
   for (const [options, status, issue] of [
     [{ recorderResult: { invalid: 1 } }, 503, 'as_aired_recorder_invalid'],
+    [{ recorderResult: { eventMismatch: 1 } }, 503, 'as_aired_recorder_event_mismatch'],
     [{ recorderReadError: true }, 503, 'as_aired_recorder_gap_read_unavailable'],
     [{ recorderResult: {} }, 200, null],
   ]) {

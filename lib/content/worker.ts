@@ -110,7 +110,9 @@ export async function processContent(req: NextRequest, pilot = false, collectOnl
       if (marked.error) throw marked.error
     }
     if (!rooms.length) return NextResponse.json({submitted:0,reason:'No approved room references',blocked:missing.length})
-    const activity=await db.from('cs_content_jobs').select('canonical_asset_id,status,qa_approved_by,qa_approved_at,output_url,estimated_cost_cents').in('canonical_asset_id',approved.map(asset=>asset.id)).in('status',['submitting','generating','pending_qa','submission_unknown','failed','approved','scheduled','published']).limit(1000)
+    // Website-only stills are neither reusable footage nor provider activity.
+    // An approved still must not clear the hold on another outstanding take.
+    const activity=await db.from('cs_content_jobs').select('canonical_asset_id,status,qa_approved_by,qa_approved_at,output_url,estimated_cost_cents').not('slot_key','like','canonical-still:%').in('canonical_asset_id',approved.map(asset=>asset.id)).in('status',['submitting','generating','pending_qa','submission_unknown','failed','approved','scheduled','published']).limit(1000)
     if(activity.error)throw activity.error
     const reusableMasters=new Set((activity.data || []).filter(row=>['approved','scheduled','published'].includes(row.status) && row.qa_approved_by && row.qa_approved_at && row.output_url).map(row=>row.canonical_asset_id))
     const busyMasters=new Set((activity.data || []).filter(row=>!reusableMasters.has(row.canonical_asset_id)).map(row=>row.canonical_asset_id))

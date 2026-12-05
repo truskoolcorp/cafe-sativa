@@ -26,6 +26,24 @@ export default function ContentReview({ jobId, embedded = false, onChanged }: { 
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(true)
   const [socialPreviews, setSocialPreviews] = useState<Record<string,string>>({})
+  const [previewRoom, setPreviewRoom] = useState('stage')
+  const [previewFile, setPreviewFile] = useState<File | null>(null)
+  async function stageRoomPreview() {
+    if (!previewFile) return
+    setBusy(true); setError(''); setMessage('')
+    try {
+      const result = await fetch(`/api/content/canonical-room-preview?room=${previewRoom}`, {
+        method: 'POST', headers: { 'Content-Type': 'video/mp4' }, body: previewFile,
+      })
+      const body = await result.json()
+      if (!result.ok) throw Error(body.error)
+      await load(); onChanged?.()
+      setMessage(body.status === 'pending_qa'
+        ? 'Room preview staged privately. Complete the watermark and accuracy reviews before website release.'
+        : `This preview was already staged. Its current status is ${body.status.replaceAll('_', ' ')}.`)
+    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to stage the room preview.') }
+    finally { setBusy(false) }
+  }
   async function prepareSocialPreview(jobId: string, format = 'feed') {
     setBusy(true); setError(''); setMessage('')
     try {
@@ -93,6 +111,15 @@ export default function ContentReview({ jobId, embedded = false, onChanged }: { 
     {data && <>
       <div className={styles.summary}><span className={styles.badge}>Recurring generation: {data.generationEnabled ? 'enabled' : 'paused'}</span><span>Monthly generation limit: <strong>${(data.monthlyLimitCents / 100).toFixed(2)}</strong></span></div>
       <p>Reserved this month: <strong>${((data.monthlyReservedCents || 0)/100).toFixed(2)}</strong>. Reservations are conservative generation limits, not provider invoices.</p>
+      {!jobId && !embedded && <fieldset className={styles.card} disabled={locked}>
+        <legend>Stage a verified room preview</legend>
+        <p>Only the exact reviewed Stage and Gallery files are accepted. This does not publish or start generation.</p>
+        <label>Room <select value={previewRoom} onChange={event => setPreviewRoom(event.target.value)}>
+          <option value="stage">The Stage</option><option value="gallery">The Gallery</option>
+        </select></label>
+        <label>Preview MP4 <input type="file" accept="video/mp4,.mp4" onChange={event => setPreviewFile(event.target.files?.[0] ?? null)} /></label>
+        <button type="button" className={styles.button} disabled={!previewFile} onClick={stageRoomPreview}>Stage for review</button>
+      </fieldset>}
       <h2>Planned content and media</h2>
       {!data.jobs.length && <p>No content planned yet.</p>}
       {data.jobs.filter((job: any) => !jobId || job.id === jobId).map((job: any) => {

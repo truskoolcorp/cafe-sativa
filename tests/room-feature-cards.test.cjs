@@ -32,6 +32,9 @@ test('known duplicate pairs use the tour media and the series description for ea
     ['kitchen', 'Inside the virtual Kitchen', 'The Kitchen: featured chefs and Café Sativa After Dark'],
     ['bar', 'A moment at the virtual bar', 'A first look at The Bar'],
     ['cigar_lounge', 'The virtual Cigar Lounge', 'The Cigar Lounge: conversation, craft and guided formats'],
+    ['stage', 'The Stage room preview', 'The Stage: voices, verses and an open floor'],
+    ['gallery', 'The Gallery room preview', 'Gallery: art within the Café Sativa vision'],
+    ['gallery', 'The Gallery room preview', 'Explore the Café Sativa Gallery'],
   ]) {
     const text = { ...overview, site_category, title: overviewTitle }
     const video = { ...tour, site_category, title: tourTitle }

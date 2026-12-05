@@ -16,7 +16,9 @@ export async function SiteFeatures({ category }: { category?: string }) {
       <h2 className="font-heading text-3xl mb-6">Explore online</h2>
       <div className={cards.length === 1 ? 'max-w-3xl' : 'grid gap-6 md:grid-cols-2'}>
         {cards.map(({ item, overview }) => {
-          const label = item.site_category?.replaceAll('_', ' ') ?? 'Café Sativa'
+          const label = (item.site_category === 'stage' && item.title === 'The Stage room preview') ||
+            (item.site_category === 'gallery' && item.title === 'The Gallery room preview')
+            ? 'Room preview' : item.site_category?.replaceAll('_', ' ') ?? 'Café Sativa'
           return (
             <article key={item.id} id={`feature-${item.id}`} className="scroll-mt-24 border border-border bg-card rounded-xl p-6">
               {overview.id !== item.id && <span id={`feature-${overview.id}`} className="block scroll-mt-24" aria-hidden="true" />}

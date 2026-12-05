@@ -25,3 +25,4 @@ jobs:
       - run: node tests/content-worker.cjs --paused --no-key
       - run: node tests/content-worker.cjs --collect-only
       - run: node tests/content-worker.cjs
+      - run: node tests/content-worker.cjs --busy

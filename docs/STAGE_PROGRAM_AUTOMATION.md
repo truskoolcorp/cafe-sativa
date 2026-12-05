@@ -114,6 +114,16 @@ Every shoppable or affiliate action must carry:
 
 The Stage must degrade safely: if a product becomes unavailable or a destination fails validation, the show remains playable while the commerce card is hidden or held. It must not redirect to a guessed substitute.
 
+For future timed artist, track or product cards, project the card on the
+server with `stageTimedDestinationForAudience`. Use the exact occurrence,
+performance window, card and catalog/variant ID, and the trusted destination
+readback records (including holds). Return nothing before the cue or when the
+latest receipt is expired, ambiguous, held, or bound to a different URL or
+identifier. Do not send the unprojected card or verification receipt to the
+browser. This is a visibility decision, not a destination verifier or a
+commerce release approval. The existing “Already Gone” release retains its
+approved link and cue without adding a new card.
+
 ## Automated production pipeline
 
 The desired unattended path is:

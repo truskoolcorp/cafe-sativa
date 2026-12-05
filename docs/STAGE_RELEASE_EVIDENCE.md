@@ -14,9 +14,20 @@ send a post, grant approval, or qualify the seven-day automation gate.
 | Facebook / Instagram | Record each provider's result for the exact approved Metricool post under Café Sativa brand 7605217. On success, bind the platform-issued identifier and permalink, then independently confirm the post on the intended account. |
 
 Use UTC epoch milliseconds. Bind every website receipt to the canonical event
-URL and a unique occurrence ID; never normalize a fixture into a production
-receipt. Evidence IDs reference retained observations, not credentials,
-signed media URLs, audience messages, or customer data. For a social
+URL and a unique occurrence ID, with `environment: "production"`; never
+normalize a fixture into a production receipt. Playback requires observations
+from two separately signed-in accounts (`viewerA` and `viewerB`). Moderation
+requires those roles and a separate `roomModerator` observation of scoped
+question and report handling. Replay requires one `entitledViewer` playback
+and one different `nonEntitledViewer` denial. Each observation needs
+`signedIn: true`, an outcome (`observed` for playback and moderation;
+`allowed`/`denied` for replay), a distinct opaque account reference, and its
+own retained evidence ID. Reuse
+neither the aggregate evidence ID nor another role's evidence. The evaluator
+checks the structure, not the authenticity; keep the underlying authorized
+readbacks privately and verify them before constructing receipts. Do not
+include credentials, signed media URLs, audience messages, or customer data.
+For a social
 publication receipt, provide the approved Metricool scheduler ID and deadline
 for each network separately. A readback is a retained independent observation
 at or after the provider's reported publication, with its own evidence ID and

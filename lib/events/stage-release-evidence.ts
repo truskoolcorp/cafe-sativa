@@ -1,6 +1,14 @@
 type Network = 'facebook' | 'instagram'
 type Surface = 'lobby' | 'playback' | 'moderation' | 'destination' | 'replay'
 type State = 'verified' | 'held' | 'pending' | 'failed' | 'needs_reconciliation'
+type ObservationRole = 'viewerA' | 'viewerB' | 'roomModerator' | 'entitledViewer' | 'nonEntitledViewer'
+type Observation = Readonly<{
+  role: ObservationRole
+  signedIn: true
+  outcome: 'observed' | 'allowed' | 'denied'
+  accountRef: string
+  evidenceId: string
+}>
 
 export type StageReleaseBinding = Readonly<{
   programId: string
@@ -11,11 +19,13 @@ export type StageReleaseBinding = Readonly<{
 }>
 
 export type StageSurfaceReceipt = Readonly<{
+  environment: 'production'
   kind: Surface
   programId: string
   eventUrl: string
   observedMs: number
   evidenceId: string
+  observations?: readonly Observation[]
 }>
 
 export type StageNetworkReceipt = Readonly<{
@@ -31,6 +41,13 @@ export type StageNetworkReceipt = Readonly<{
 
 const surfaces: readonly Surface[] = ['lobby', 'playback', 'moderation', 'destination', 'replay']
 const networks: readonly Network[] = ['facebook', 'instagram']
+const requiredObservations: Readonly<Record<Surface, readonly ObservationRole[]>> = {
+  lobby: [],
+  destination: [],
+  playback: ['viewerA', 'viewerB'],
+  moderation: ['viewerA', 'viewerB', 'roomModerator'],
+  replay: ['entitledViewer', 'nonEntitledViewer'],
+}
 const hosts = {
   facebook: ['facebook.com', 'www.facebook.com', 'm.facebook.com'],
   instagram: ['instagram.com', 'www.instagram.com'],
@@ -69,6 +86,28 @@ function positiveTime(value: number): boolean {
   return Number.isSafeInteger(value) && value > 0
 }
 
+const retainedRef = (value: unknown): value is string =>
+  typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.exec(value)?.[0] === value
+
+function independentSurfaceObservations(receipt: StageSurfaceReceipt) {
+  const required = requiredObservations[receipt.kind]
+  const rows = receipt.observations
+  if (!required.length) return rows === undefined || (Array.isArray(rows) && rows.length === 0)
+  if (!Array.isArray(rows) || rows.length !== required.length) return false
+  const remaining = new Set(required)
+  const evidence = new Set([receipt.evidenceId])
+  const accounts = new Set<string>()
+  for (const row of rows) {
+    const expected = row?.role === 'entitledViewer' ? 'allowed' : row?.role === 'nonEntitledViewer' ? 'denied' : 'observed'
+    if (!row || row.signedIn !== true || row.outcome !== expected || !remaining.delete(row.role) ||
+        !retainedRef(row.accountRef) || accounts.has(row.accountRef) ||
+        !retainedRef(row.evidenceId) || evidence.has(row.evidenceId)) return false
+    accounts.add(row.accountRef)
+    evidence.add(row.evidenceId)
+  }
+  return remaining.size === 0
+}
+
 /** Read-only and fail-closed. This does not approve, dispatch, retry, or release anything. */
 export function reconcileStageRelease(
   binding: StageReleaseBinding,
@@ -85,8 +124,9 @@ export function reconcileStageRelease(
 
   for (const kind of surfaces) {
     const found = evidence.surfaces.some(receipt =>
-      receipt.kind === kind && receipt.programId === binding.programId && receipt.eventUrl === binding.eventUrl &&
-      positiveTime(receipt.observedMs) && receipt.observedMs <= now && receipt.evidenceId.trim() &&
+      receipt.kind === kind && receipt.environment === 'production' && receipt.programId === binding.programId && receipt.eventUrl === binding.eventUrl &&
+      positiveTime(receipt.observedMs) && receipt.observedMs <= now && retainedRef(receipt.evidenceId) &&
+      independentSurfaceObservations(receipt) &&
       (kind === 'lobby' ? receipt.observedMs < kickoffMs
         : kind === 'playback' || kind === 'moderation' ? receipt.observedMs >= kickoffMs && receipt.observedMs < endMs
         : kind === 'replay' ? receipt.observedMs >= endMs : true))

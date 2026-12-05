@@ -1,17 +1,7 @@
 const assert = require('node:assert/strict')
-const fs = require('node:fs')
 const test = require('node:test')
-const ts = require('typescript')
-
-function load(name) {
-  const scope = { exports: {} }
-  require('node:vm').runInNewContext(ts.transpileModule(fs.readFileSync(`lib/events/${name}.ts`, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS },
-  }).outputText, scope)
-  return scope.exports
-}
-const { ahnikaTrackCta, AHNIKA_ALREADY_GONE_SPOTIFY } = load('ahnika-track-cta')
-const { stageLinkCueDelay } = load('stage-link-cue')
+const { ahnikaTrackCta, AHNIKA_ALREADY_GONE_SPOTIFY } = require('../lib/events/ahnika-track-cta.ts')
+const { stageLinkCueDelay } = require('../lib/events/stage-link-cue.ts')
 const kickoff = Date.parse('2026-12-01T06:00:00.000Z')
 const end = kickoff + 99_700
 const exact = 'https://open.spotify.com/track/5GrVWG25UDXuOyOBjxX0jX'

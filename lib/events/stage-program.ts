@@ -167,17 +167,19 @@ export function stageActivityTally(
   const receipt = new Map<string, StageActivityChatRow>()
   const first = new Map<string, Ballot>()
   for (const row of rows) {
-    if (!row || row.programId !== scope.programId || row.roomId !== scope.roomId) continue
-    if (!safeId(row.messageId) || !safeId(row.attendeeId) || !Number.isSafeInteger(row.offsetMs) ||
+    if (!row || !safeId(row.messageId) || !safeId(row.programId) || !safeId(row.roomId) ||
+        !safeId(row.attendeeId) || !Number.isSafeInteger(row.offsetMs) ||
         typeof row.text !== 'string' || typeof row.visible !== 'boolean' ||
         !['signed_in_attendee', 'staff', 'guest'].includes(row.role)) return null
-    // Treat conflicting moderation, timing and content as a failed snapshot,
-    // including versions that would otherwise be ineligible to count.
+    // Check message identity before filtering scope. The same source message
+    // cannot belong to two rooms or shows in a complete moderated snapshot.
     const seen = receipt.get(row.messageId)
-    if (seen && (seen.attendeeId !== row.attendeeId || seen.offsetMs !== row.offsetMs ||
+    if (seen && (seen.programId !== row.programId || seen.roomId !== row.roomId ||
+        seen.attendeeId !== row.attendeeId || seen.offsetMs !== row.offsetMs ||
         seen.text !== row.text || seen.visible !== row.visible || seen.role !== row.role)) return null
     receipt.set(row.messageId, row)
-    if (row.role !== 'signed_in_attendee' || row.visible !== true ||
+    if (row.programId !== scope.programId || row.roomId !== scope.roomId ||
+        row.role !== 'signed_in_attendee' || row.visible !== true ||
         row.offsetMs < window.opensAtMs || row.offsetMs >= window.closesAtMs ||
         row.text.length > 80) continue
     const optionId = row.text.trim().toLowerCase()

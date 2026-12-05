@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { isContentAdmin } from '@/lib/content/auth'
 import { approvedAsset, CONTENT_POLICY, WEEKLY_SLOTS,localDate } from '@/lib/content/policy'
 import { planApprovedClipFeatures } from '@/lib/content/clip-features'
+import { samePublishedClip, type ReviewSource, type WebsiteItem } from '@/app/admin/content/review-queue'
 
 export const dynamic = 'force-dynamic'
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -18,7 +19,7 @@ export async function GET(req: NextRequest) {
     const lightweight = mode === 'inbox'
     const jobId = lightweight ? req.nextUrl.searchParams.get('job') : null
     if (jobId && !uuid.test(jobId)) return response({ error: 'Invalid clip link.' }, 400)
-    const websiteColumns = 'id,title,site_category,status,copy_draft,scheduled_at,published_at,source_job_id'
+    const websiteColumns = 'id,title,site_category,status,copy_draft,scheduled_at,published_at,source_job_id,media_url'
     const [jobs, assets, budget, social, website, reviewJobs, pendingWebsite] = await Promise.all([
       jobId ? db.from('cs_content_jobs').select('*').eq('id', jobId) :
         db.from('cs_content_jobs').select('*').order('created_at', { ascending: false }).limit(50),
@@ -34,6 +35,30 @@ export async function GET(req: NextRequest) {
     const merged = <T extends {id: string}>(priority: T[], recent: T[]) => [...new Map([...priority, ...recent].map(row => [row.id, row])).values()]
     const shownJobs = merged(reviewJobs?.data || [], jobs.data || [])
     const shownWebsite = merged(pendingWebsite?.data || [], website.data || [])
+    let publishedSources: ReviewSource[] = []
+    let relatedWebsiteItems: WebsiteItem[] = []
+    if (lightweight && !jobId) {
+      const loaded = new Set(shownJobs.map(row=>row.id))
+      const ids = [...new Set(shownWebsite.filter(row=>row.status==='published' && row.source_job_id && !loaded.has(row.source_job_id)).map(row=>row.source_job_id))]
+      if (ids.length) {
+        const found = await db.from('cs_content_jobs').select('id,room,status,canonical_asset_id,output_url').in('id',ids)
+        if (found.error) throw found.error
+        publishedSources = found.data || []
+      }
+    } else if (jobId && shownJobs[0]?.output_url && shownJobs[0].canonical_asset_id) {
+      const job = shownJobs[0]
+      const sources = await db.from('cs_content_jobs').select('id,room,status,canonical_asset_id,output_url')
+        .eq('room',job.room).eq('canonical_asset_id',job.canonical_asset_id).eq('output_url',job.output_url)
+        .in('status',['approved','scheduled','published']).neq('id',job.id).limit(100)
+      if (sources.error) throw sources.error
+      if (sources.data?.length) {
+        const published = await db.from('content_items').select(websiteColumns).eq('status','published')
+          .eq('title',job.title).in('source_job_id',sources.data.map(row=>row.id)).limit(100)
+        if (published.error) throw published.error
+        const match = samePublishedClip(job, new Map(sources.data.map(row=>[row.id,row])), published.data || [])
+        if(match)relatedWebsiteItems=[match]
+      }
+    }
     const previews = lightweight ? shownJobs : await Promise.all(shownJobs.map(async job => {
       let previewUrl: string | null = null
       if (/^[0-9a-f-]{36}\.mp4$/i.test(job.output_url || '')) {
@@ -51,7 +76,7 @@ export async function GET(req: NextRequest) {
       socialDispatchConfigured: Boolean(social.data?.status==='verified' && social.data.dispatch_enabled && social.data.capabilities_verified && !social.data.last_error),
       voiceVerification: 'Owner reported all three Ask voices working on October 9, 2026. Visual identity approval is separate.',
     }
-    return response({ operational, jobs: previews, websiteItems:shownWebsite, assets: assets.data, budget: budget.data, limited: lightweight && !jobId && ((jobs.data?.length ?? 0) >= 50 || [website.data, reviewJobs?.data, pendingWebsite?.data].some(rows => (rows?.length ?? 0) >= 100)), generationEnabled: process.env.CS_CONTENT_GENERATION_ENABLED === 'true', monthlyLimitCents: CONTENT_POLICY.monthlyBudgetCents,monthlyReservedCents:budget.data?.find(row=>row.month===`${localDate(new Date()).slice(0,7)}-01`)?.reserved_cents || 0 })
+    return response({ operational, jobs: previews, websiteItems:shownWebsite, publishedSources, relatedWebsiteItems, assets: assets.data, budget: budget.data, limited: lightweight && !jobId && ((jobs.data?.length ?? 0) >= 50 || [website.data, reviewJobs?.data, pendingWebsite?.data].some(rows => (rows?.length ?? 0) >= 100)), generationEnabled: process.env.CS_CONTENT_GENERATION_ENABLED === 'true', monthlyLimitCents: CONTENT_POLICY.monthlyBudgetCents,monthlyReservedCents:budget.data?.find(row=>row.month===`${localDate(new Date()).slice(0,7)}-01`)?.reserved_cents || 0 })
   } catch { return response({ error: 'Review data unavailable.' }, 503) }
 }
 

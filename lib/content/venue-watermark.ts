@@ -4,6 +4,9 @@ import { KNOWN_THIRD_PARTY_MARKED_SHA256 } from '@/lib/content/character-promo-w
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const validPath=(jobId:string,path:string)=>typeof path==='string' && (UUID.test(path.replace(/\.mp4$/,''))&&path.endsWith('.mp4') || new RegExp('^variants/'+jobId+'/[a-f0-9]{64}-(feed|landscape)-preserve-frame-v1/[a-f0-9]{64}\\.mp4$').test(path))
 export const VENUE_MEDIA_MAX_BYTES=50*1024*1024
+export class VenueWatermarkReviewRequired extends Error {
+ constructor(){super('Exact-media watermark review required')}
+}
 export type VenueWatermarkEvidence={job_id:string;object_path:string;sha256:string;result:string;reviewer_id:string;reviewed_at:string;evidence:string}
 export function venueWatermarkPass(job:{id:string;output_url:string},hash:string,rows:VenueWatermarkEvidence[],now=Date.now()) {
  if(!UUID.test(job.id)||!validPath(job.id,job.output_url)||!/^[a-f0-9]{64}$/.test(hash)||KNOWN_THIRD_PARTY_MARKED_SHA256.includes(hash))return false
@@ -50,7 +53,8 @@ export async function inspectVenueBytes(db:any,job:{id:string;output_url:string}
 export async function reviewedVenueBytes(db:any,job:{id:string;output_url:string},options:Parameters<typeof inspectVenueBytes>[2]={}) {
  const result=await inspectVenueBytes(db,job,options)
  const found=await db.from('cs_venue_media_watermark_reviews').select('job_id,object_path,sha256,result,reviewer_id,reviewed_at,evidence').eq('job_id',job.id).eq('object_path',job.output_url).eq('sha256',result.sha256).limit(2)
- if(found.error||!venueWatermarkPass(job,result.sha256,found.data||[]))throw new Error('Exact-media watermark review required')
+ if(found.error)throw new Error('Watermark evidence lookup failed')
+ if(!venueWatermarkPass(job,result.sha256,found.data||[]))throw new VenueWatermarkReviewRequired()
  return result
 }
 

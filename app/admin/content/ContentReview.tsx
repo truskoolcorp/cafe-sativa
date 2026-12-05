@@ -59,18 +59,25 @@ function RoomPreviewIntake({ onStaged }: { onStaged: (id: string) => void }) {
   </details>
 }
 
-function ClipReview({ job, asset, items, refresh }: { job: ReviewJob; asset?: ReviewAsset; items: WebsiteItem[]; refresh: () => Promise<void> }) {
+function ClipReview({ job, asset, items, related, refresh }: { job: ReviewJob; asset?: ReviewAsset; items: WebsiteItem[]; related?: WebsiteItem[]; refresh: () => Promise<void> }) {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [ready, setReady] = useState(false)
   const [checked, setChecked] = useState<Record<string, boolean>>({})
   const [exports, setExports] = useState<Record<string,string>>({})
+  const [exportCheck, setExportCheck] = useState<{ format: string; path: string } | null>(null)
+  const [exportNotice, setExportNotice] = useState('')
+  const [exportError, setExportError] = useState('')
   const [overrideReason, setOverrideReason] = useState('')
   const [rejectConfirmed, setRejectConfirmed] = useState(false)
+  const [showReviewedVideo, setShowReviewedVideo] = useState(false)
   const validReference = currentReference(job, asset)
   const item = items.length === 1 ? items[0] : undefined
   const state = clipState(job, asset, item)
+  const candidate = validReference && related?.length === 1 ? related[0] : undefined
+  const reused = candidate && items.every(entry => entry.status === 'pending_approval' &&
+    entry.site_category === candidate.site_category && entry.title.trim() === candidate.title.trim()) ? candidate : undefined
   const checkCount = Object.keys(checks).filter(key => checked[key]).length
   const wantsReview = job.status === 'pending_qa'
   const canOverride = ready && validReference && (wantsReview || (job.status === 'failed' && job.blocker?.includes('canonical accuracy review')))
@@ -82,7 +89,7 @@ function ClipReview({ job, asset, items, refresh }: { job: ReviewJob; asset?: Re
   useEffect(() => {
     if (lastSource.current === sourceProof) return
     lastSource.current = sourceProof
-    setReady(false); setChecked({}); setRejectConfirmed(false); setOverrideReason(''); setExports({})
+    setReady(false); setChecked({}); setRejectConfirmed(false); setOverrideReason(''); setExports({}); setExportCheck(null); setExportNotice(''); setExportError('')
   }, [sourceProof])
   async function review(action: 'approve' | 'reject' | 'override') {
     setBusy(true); setError(''); setMessage('')
@@ -98,12 +105,17 @@ function ClipReview({ job, asset, items, refresh }: { job: ReviewJob; asset?: Re
     finally { setBusy(false) }
   }
   async function exportVideo(format: 'feed' | 'landscape') {
-    setBusy(true); setError(''); setMessage('')
+    setBusy(true); setExportError(''); setExportNotice(''); setExportCheck(null)
     try {
       const data = await post('/api/content/video-export', { jobId: job.id, format })
+      if (data.status === 'review_required' && data.objectPath) {
+        setExportCheck({ format, path:data.objectPath })
+        setExportNotice('Copy prepared. Check this download for watermarks. You can skip this if you only wanted the website video.')
+        return
+      }
       if (!data.url) throw Error('Export unavailable.')
-      setExports(prev => ({ ...prev, [format]: data.url })); setMessage(data.message || 'Export ready.')
-    } catch (e) { setError(e instanceof Error ? e.message : 'Export unavailable.') }
+      setExports(prev => ({ ...prev, [format]: data.url })); setExportNotice(data.message || 'Export ready.')
+    } catch (e) { setExportError(e instanceof Error ? e.message : 'Export unavailable.') }
     finally { setBusy(false) }
   }
   async function pilot() {
@@ -119,13 +131,22 @@ function ClipReview({ job, asset, items, refresh }: { job: ReviewJob; asset?: Re
     <div className={styles.clipHeading}>
       <p className={styles.eyebrow}>{roomLabel(job.room)} · Video</p>
       <h1>{job.title}</h1>
-      <span className={styles.badge}>{state.status}</span>
-      <p>{state.next}</p>
+      <span className={styles.badge}>{reused ? 'Already used on the website' : state.status}</span>
+      <p>{reused ? 'This is a reused copy of the same website video. No new website draft or approval is needed.' : state.next}</p>
       {job.caption && <details className={styles.details}><summary>Proposed caption</summary><p>{job.caption}</p></details>}
     </div>
+    {reused ? <Link className={primary} href={websiteHref(reused.id)}>Open existing website record →</Link> : job.status === 'approved' && <section className={styles.nextAction} aria-label="Website handoff">
+      <h2>{item?.status === 'published' ? 'Website record' : 'Website release'}</h2>
+      {!validReference ? <p>The reference is no longer current. Review it before attempting release.</p>
+        : items.length ? <ul>{items.map(entry => <li key={entry.id}><Link className={styles.textLink} href={websiteHref(entry.id)}>{entry.title} — open website record →</Link></li>)}</ul>
+        : <><p>No website draft is linked yet. To release the clip, complete the watermark check, then use Publishing tools → Prepare approved clip drafts.</p><Link className={primary} href={websiteHref()}>Open website publishing →</Link></>}
+    </section>}
     {message && <p className={styles.notice} role="status">{message}</p>}
     {error && <p className={`${styles.notice} ${styles.error}`} role="alert">{error}</p>}
-    {job.output_url && <WatermarkReview key={sourceProof} jobId={job.id} onReady={setReady} reference={asset && <div>
+    {reused && <button className={button} type="button" aria-expanded={showReviewedVideo} onClick={() => setShowReviewedVideo(open => !open)}>
+      {showReviewedVideo ? 'Hide video and checks' : 'See video and checks'}
+    </button>}
+    {job.output_url && (!reused || showReviewedVideo) && <WatermarkReview key={sourceProof} jobId={job.id} onReady={setReady} reference={asset && <div>
       <h3>{validReference ? 'Approved room reference' : 'Room reference (not current)'}</h3>
       <img src={asset.url} alt={`${roomLabel(job.room)} room reference`} className={styles.media} />
       <a className={styles.textLink} href={asset.url} target="_blank" rel="noreferrer">Open full-size reference ↗</a>
@@ -141,12 +162,14 @@ function ClipReview({ job, asset, items, refresh }: { job: ReviewJob; asset?: Re
         <button type="button" className={primary} disabled={!ready || !validReference || checkCount !== Object.keys(checks).length} onClick={() => review('approve')}>Approve clip accuracy</button>
       </fieldset>
     </details>}
-    {job.status === 'approved' && <section className={styles.nextAction} aria-label="Website handoff">
-      <h2>Next: website release</h2>
-      {!validReference ? <p>The reference is no longer current. Review it before attempting release.</p>
-        : items.length ? <><p>Website approval is separate from clip approval.</p><ul>{items.map(entry => <li key={entry.id}><Link className={styles.textLink} href={websiteHref(entry.id)}>{entry.title} — open website record →</Link></li>)}</ul></>
-        : <><p>No website draft is linked yet. Save the watermark check if needed. If the draft still hasn’t appeared, open Publishing tools on the website desk and choose Prepare approved clip drafts.</p><Link className={primary} href={websiteHref()}>Open website desk →</Link></>}
-    </section>}
+    {canExport && <details className={styles.details}>
+      <summary>Optional download copy</summary>
+      <p>Use this only if you need a separate file. It doesn’t change the website video.</p>
+      <div className={styles.actions}>{(['feed', 'landscape'] as const).map(format => <div key={format}><button className={button} disabled={busy} onClick={() => exportVideo(format)}>{format === 'feed' ? 'Prepare 4:5 copy' : 'Prepare 16:9 copy'}</button>{exports[format] && <a className={styles.textLink} href={exports[format]} target="_blank" rel="noreferrer">Open reviewed copy ↗</a>}</div>)}</div>
+      {exportError && <p className={styles.error} role="alert">{exportError}</p>}
+      {exportNotice && <p role="status">{exportNotice}</p>}
+      {exportCheck && <WatermarkReview key={exportCheck.path} jobId={job.id} objectPath={exportCheck.path} />}
+    </details>}
     <details className={styles.details}>
       <summary>Technical details &amp; other actions</summary>
       <p className={styles.meta}>Record: {job.slot_key}</p>
@@ -155,7 +178,6 @@ function ClipReview({ job, asset, items, refresh }: { job: ReviewJob; asset?: Re
       {job.status === 'submission_unknown' && <Link className={styles.textLink} href="/admin?view=genlog">Open generation log →</Link>}
       {legacyPilot && ['scheduled','published'].includes(job.status) && <a className={styles.textLink} href="https://app.metricool.com/planner/calendar?blogId=7605217" target="_blank" rel="noreferrer">Open the Café Sativa planner ↗</a>}
       {canRunPilot && <button className={button} disabled={busy} onClick={pilot}>{job.status === 'generating' ? 'Check existing pilot' : 'Run approved pilot · $1 reserved'}</button>}
-      {canExport && <div className={styles.actions}>{(['feed', 'landscape'] as const).map(format => <div key={format}><button className={button} disabled={busy} onClick={() => exportVideo(format)}>{format === 'feed' ? 'Prepare 4:5 export' : 'Prepare 16:9 export'}</button>{exports[format] && <a className={styles.textLink} href={exports[format]} target="_blank" rel="noreferrer">Open export ↗</a>}</div>)}</div>}
       {canOverride && <fieldset className={styles.form} disabled={busy}>
         <label>Owner override reason <textarea value={overrideReason} maxLength={500} onChange={e => setOverrideReason(e.target.value)} /></label>
         <button className={button} disabled={overrideReason.trim().length < 10} onClick={() => review('override')}>Save owner override (does not publish)</button>
@@ -210,7 +232,7 @@ export default function ContentReview({ jobId }: { jobId?: string }) {
     {jobId && <div className={styles.breadcrumb}><button className={button} type="button" onClick={refresh} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh clip'}</button></div>}
     {error && <p className={`${styles.notice} ${styles.error}`} role="alert">{error}{needsSignIn && <> <Link className={styles.textLink} href={`/auth/signin?next=${encodeURIComponent(jobId ? clipHref(jobId) : '/admin/content')}`}>Sign in to Content Review →</Link></>}</p>}
     {loading && !data && <p role="status">Loading your review queue…</p>}
-    {jobId && data && (selected ? <ClipReview key={selected.id} job={selected} asset={data.assets.find(asset => asset.id === selected.canonical_asset_id)} items={data.websiteItems} refresh={refresh} /> : <p role="status">This clip could not be found.</p>)}
+    {jobId && data && (selected ? <ClipReview key={selected.id} job={selected} asset={data.assets.find(asset => asset.id === selected.canonical_asset_id)} items={data.websiteItems} related={data.relatedWebsiteItems} refresh={refresh} /> : <p role="status">This clip could not be found.</p>)}
     {queue && data && <>
       <div className={styles.queueGroups} role="group" aria-label="Queue status">
         {groups.map(tab => <button type="button" key={tab.key} className={styles.queueTab} aria-pressed={group === tab.key} onClick={() => setGroup(tab.key)}><span>{tab.label}</span><strong>{queue[tab.key].length}</strong></button>)}

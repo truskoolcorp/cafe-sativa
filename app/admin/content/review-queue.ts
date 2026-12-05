@@ -7,14 +7,18 @@ export type ReviewAsset = {
   id: string; kind: string; subject: string; url: string; version: string
   sha256: string; approved_at: string | null; approved_by: string | null; active: boolean
 }
+export type ReviewSource = Pick<ReviewJob, 'id' | 'room' | 'status' | 'canonical_asset_id' | 'output_url'>
 export type WebsiteItem = {
   id: string; source_job_id: string | null; title: string; site_category: string
   status: string; scheduled_at: string | null; published_at: string | null
+  media_url?: string | null
 }
 export type ReviewData = {
   jobs: ReviewJob[]; assets: ReviewAsset[]; websiteItems: WebsiteItem[]
   generationEnabled: boolean; monthlyLimitCents: number; monthlyReservedCents: number
   limited?: boolean
+  publishedSources?: ReviewSource[]
+  relatedWebsiteItems?: WebsiteItem[]
 }
 export type ReviewGroup = 'action' | 'waiting' | 'history'
 export type QueueRow = {
@@ -24,6 +28,19 @@ export type QueueRow = {
 
 export const clipHref = (id: string) => `/admin/content?job=${encodeURIComponent(id)}`
 export const websiteHref = (id?: string) => `/admin/website${id ? '?item=' + encodeURIComponent(id) : ''}`
+
+export function samePublishedClip(job: ReviewJob, jobs: ReadonlyMap<string, ReviewSource>, items: WebsiteItem[], now = Date.now()) {
+  if (!job.output_url || !job.canonical_asset_id || job.status !== 'approved') return undefined
+  const matches = items.filter(item => {
+    if (!item.source_job_id || item.source_job_id === job.id || item.status !== 'published' || item.site_category !== job.room || item.title.trim() !== job.title.trim() ||
+      item.media_url !== `/api/content/media/items/${item.id}` || !item.published_at || !(Date.parse(item.published_at) <= now) ||
+      (item.scheduled_at && !(Date.parse(item.scheduled_at) <= now))) return false
+    const source = jobs.get(item.source_job_id)
+    return source?.room === job.room && ['approved','scheduled','published'].includes(source.status) &&
+      source.canonical_asset_id === job.canonical_asset_id && source.output_url === job.output_url
+  })
+  return matches.length === 1 ? matches[0] : undefined
+}
 
 export function currentReference(job: ReviewJob, asset?: ReviewAsset): asset is ReviewAsset {
   return Boolean(asset?.id === job.canonical_asset_id && asset?.kind === 'venue' && asset.subject === job.room &&
@@ -80,6 +97,13 @@ export function clipState(job: ReviewJob, asset: ReviewAsset | undefined, item: 
 export function groupReviewQueue(data: ReviewData, now = Date.now()): Record<ReviewGroup, QueueRow[]> {
   const result: Record<ReviewGroup, QueueRow[]> = { action: [], waiting: [], history: [] }
   const assets = new Map(data.assets.map(asset => [asset.id, asset]))
+  const allJobs = new Map([...(data.publishedSources || []), ...data.jobs].map(job => [job.id, job]))
+  const reusedPublished = new Map<string, WebsiteItem>()
+  for (const job of data.jobs) {
+    if (!currentReference(job, assets.get(job.canonical_asset_id || ''))) continue
+    const release = samePublishedClip(job, allJobs, data.websiteItems, now)
+    if (release) reusedPublished.set(job.id, release)
+  }
   const websites = new Map<string, WebsiteItem[]>()
   const linked = new Set<string>()
   for (const item of data.websiteItems) {
@@ -91,12 +115,17 @@ export function groupReviewQueue(data: ReviewData, now = Date.now()): Record<Rev
   for (const job of data.jobs) {
     const entries = websites.get(job.id)
     const item = entries?.length === 1 && job.status === 'approved' ? entries[0] : undefined
+    const release = reusedPublished.get(job.id)
+    if (release && (!entries?.length || entries.every(entry => entry.status === 'pending_approval' &&
+      entry.site_category === release.site_category && entry.title.trim() === release.title.trim()))) continue
     if (item) linked.add(item.id)
     const view = clipState(job, assets.get(job.canonical_asset_id || ''), item, now)
     result[view.group].push({ key: job.id, title: item?.title || job.title, room: job.room, kind: item ? 'Website' : 'Video', ...view })
   }
   for (const item of data.websiteItems) {
     if (linked.has(item.id)) continue
+    const release = item.source_job_id ? reusedPublished.get(item.source_job_id) : undefined
+    if (release && item.status === 'pending_approval' && item.site_category === release.site_category && item.title.trim() === release.title.trim()) continue
     const state = websiteState(item, now)
     result[state.group].push({ key: item.id, title: item.title, room: item.site_category, kind: 'Website',
       href: websiteHref(item.id), link: item.status === 'pending_approval' ? 'Review website draft' : 'View website record', ...state })

@@ -3,7 +3,7 @@ import { isContentAdmin } from '@/lib/content/auth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { MEDIA_UUID } from '@/lib/content/approved-media'
 import { approvedAsset, CONTENT_POLICY } from '@/lib/content/policy'
-import { prepareVideoVariant } from '@/lib/content/video-variants'
+import { prepareVideoVariant, VariantReviewRequired } from '@/lib/content/video-variants'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 const respond = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: {'Cache-Control':'private, no-store'} })
@@ -27,5 +27,8 @@ export async function POST(req: NextRequest) {
     if(!approvedAsset(asset.data))return respond({error:'Current room approval required'},409)
     const variant=await prepareVideoVariant(db,job,format)
     return respond({url:variant.url,format:format==='feed'?'4:5':'16:9',width:format==='feed'?1080:1280,height:format==='feed'?1350:720,message:'Preview prepared from the approved master. No social post was submitted.'})
-  } catch { return respond({error:'Preview export failed. The master and existing schedules are unchanged.'},503) }
+  } catch (error) {
+    if (error instanceof VariantReviewRequired) return respond({status:'review_required',objectPath:error.objectPath,message:'Export prepared privately. Check this copy for watermarks before downloading it.'},202)
+    return respond({error:'Couldn’t prepare the optional download. The original video and website release are unchanged.'},503)
+  }
 }

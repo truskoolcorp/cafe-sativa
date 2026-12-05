@@ -9,6 +9,7 @@ const output = ts.transpileModule(source, { compilerOptions: { module: ts.Module
 const scope = { exports: {}, URL }
 vm.runInNewContext(output, scope)
 const { validStageProgram, validStageProgramCta, stageProgramStatusLabel } = scope.exports
+const { toStageCanaryView } = require('../lib/events/stage-canary-view.ts')
 
 const program = {
   id: 'artist-show-canary', slug: 'artist-show', title: 'Artist — Song', subtitle: 'A Stage performance', performer: 'Artist',
@@ -35,4 +36,33 @@ test('held CTA fails closed and verified CTA requires HTTPS evidence', () => {
 test('a prerecorded feed cannot be labeled live', () => {
   assert.equal(validStageProgram({ ...program, state: 'live' }), false)
   assert.equal(validStageProgram({ ...program, state: 'premiere' }), true)
+})
+
+test('projected local preview exposes only display fields, not the trivia answer or evidence', () => {
+  const withPrivateFields = {
+    ...program,
+    media: { ...program.media, approvalRef: 'private-asset-approval' },
+    lobby: { ...program.lobby, startsAt: '2026-12-01T06:00:00Z' },
+    interaction: { ...program.interaction, activityPlan: {
+      doorsAtMs: -1000, roomClosesAtMs: 5000,
+      cues: [{ id: 'trivia', kind: 'trivia', prompt: 'Which item?', opensAtMs: 0, closesAtMs: 1000, revealsAtMs: 2000,
+        options: [{ id: 'secret-answer', label: 'A' }, { id: 'other', label: 'B' }], correctOptionId: 'secret-answer' }],
+    } },
+    ctas: [{ ...program.ctas[0], heldReason: 'internal-hold-reason' },
+      { id: 'track', label: 'Official track', kind: 'music', verification: 'verified',
+        destination: 'https://example.com/track/verified', verificationEvidence: 'private-destination-reference' }],
+    replay: { status: 'ready', href: '/private/replay' },
+  }
+  const view = toStageCanaryView(withPrivateFields)
+  assert.deepEqual(view.links, [{ id: 'track', label: 'Official track', href: 'https://example.com/track/verified' }])
+  assert.deepEqual(view.heldLinks, [{ id: 'listen', label: 'Listen' }])
+  assert.equal(view.lobby.hasBoundStart, true)
+  assert.equal(view.hasReplay, true)
+  assert.doesNotMatch(JSON.stringify(view), /activityPlan|secret-answer|internal-hold|private-|2026-12-01/)
+})
+
+test('uncertain link or non-local program cannot pass the private canary projection', () => {
+  assert.equal(toStageCanaryView({ ...program, state: 'scheduled' }), null)
+  assert.equal(toStageCanaryView({ ...program, interaction: { ...program.interaction, mode: 'moderated_live' } }), null)
+  assert.equal(toStageCanaryView({ ...program, ctas: [{ ...program.ctas[0], destination: 'https://example.com/unverified' }] }), null)
 })

@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation'
 import StageProgramCanary from '@/components/events/StageProgramCanary'
 import { AHNIKA_STAGE_CANARY, canPreviewAhnikaStage } from '@/lib/events/ahnika-stage-preview'
+import { toStageCanaryView } from '@/lib/events/stage-canary-view'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
@@ -14,5 +15,7 @@ export function generateMetadata() {
 
 export default function AhnikaStagePreviewPage() {
   if (!canPreviewAhnikaStage(process.env)) notFound()
-  return <StageProgramCanary program={AHNIKA_STAGE_CANARY} />
+  const view = toStageCanaryView(AHNIKA_STAGE_CANARY)
+  if (!view) notFound()
+  return <StageProgramCanary view={view} />
 }

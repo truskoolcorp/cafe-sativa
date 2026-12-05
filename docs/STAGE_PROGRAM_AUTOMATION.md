@@ -114,6 +114,11 @@ Every shoppable or affiliate action must carry:
 
 The Stage must degrade safely: if a product becomes unavailable or a destination fails validation, the show remains playable while the commerce card is hidden or held. It must not redirect to a guessed substitute.
 
+The local protected canary page uses a server-side display projection, not
+the raw program, so an activity plan, trivia answer, verification reference,
+held destination details or private replay URL are not serialized to guests.
+This preview does not run or verify hosted chat, moderation or activities.
+
 For future timed artist, track or product cards, project the card on the
 server with `stageTimedDestinationForAudience`. Use the exact occurrence,
 performance window, card and catalog/variant ID, and the trusted destination

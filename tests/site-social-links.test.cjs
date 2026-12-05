@@ -59,7 +59,7 @@ test('footer renders all confirmed public social destinations exactly once', () 
 })
 
 test('footer keeps contact, legal and venue links in the current tab', () => {
-  for (const href of ['/contact', '/privacy', '/terms', '/stage', '/gallery', '/kitchen', '/cigar-lounge', '/bar', '/at-the-table', '/events', '/ask']) {
+  for (const href of ['/contact', '/privacy', '/terms', '/stage', '/gallery', '/kitchen', '/cigar-lounge', '/bar', '/at-the-table', '/cold-stoned', '/events', '/ask']) {
     const link = links.find(link => link.href === href)
     assert.ok(link, `${href} should remain available`)
     assert.doesNotMatch(link.attributes, /\btarget=/)

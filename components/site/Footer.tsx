@@ -19,6 +19,7 @@ import { PUBLIC_ROOMS } from '@/lib/content/public-rooms'
 const EXPLORE_LINKS = [
   { href: '/events', label: 'Events' },
   ...Object.values(PUBLIC_ROOMS).map((room) => ({ href: room.href, label: room.title })),
+  { href: '/cold-stoned', label: 'Cold Stoned' },
   { href: '/ask', label: 'Ask a Host' },
 ]
 

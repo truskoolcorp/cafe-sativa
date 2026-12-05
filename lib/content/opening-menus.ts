@@ -93,10 +93,10 @@ export const OPENING_MENUS = {
   'cold-stoned': {
     roomTitle: 'Cold Stoned',
     host: 'Freya',
-    introduction: 'Chill Different. Small scoops, bold flavors and a little Tenerife sunshine, from rich gelato to bright fruit sorbet.',
+    introduction: 'Small scoops, bold flavors and a little Tenerife sunshine, from rich gelato to bright fruit sorbet.',
     signature: {
       name: 'Pineapple-Lime Sorbet',
-      description: 'Pineapple and fresh lime with a clean, tart finish. The opening scoop we’d pair with a night at Café Sativa.',
+      description: 'Pineapple and fresh lime with a clean, tart finish.',
       note: 'Signature scoop',
     },
     groups: [

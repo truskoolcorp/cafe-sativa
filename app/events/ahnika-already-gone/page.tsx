@@ -102,7 +102,7 @@ export default async function AhnikaPremierePage() {
       ) : (
         <section className="rounded-xl border border-border bg-card p-6" aria-live="polite">
           <h2 className="font-heading text-2xl font-semibold">Thanks for joining us on The Stage</h2>
-          <p className="mt-3">The premiere has ended. Check the VIP archive for the approved “Already Gone” recording.</p>
+          <p className="mt-3">The premiere has ended. Check the VIP archive for the “Already Gone” replay.</p>
           <div className="mt-4 flex flex-wrap gap-4">
             <Link href={`/vip/recordings?show=${encodeURIComponent(event.id)}`} className="text-primary underline">Find the “Already Gone” replay</Link>
             <Link href="/membership" className="text-primary underline">Explore VIP membership</Link>

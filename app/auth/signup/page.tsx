@@ -7,6 +7,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { AlertCircle, CheckCircle2 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
+import { guestAuthError } from '@/lib/auth/guest-copy'
 import { cookbookAuthHref } from '@/lib/cookbook/auth-return'
 import { AuthCard } from '@/components/auth/AuthCard'
 import { Button } from '@/components/ui/button'
@@ -65,9 +66,7 @@ export default function SignUpPage() {
     setMessage(null)
 
     if (!supabase) {
-      setError(
-        'Supabase is not configured for this deployment yet. Verify NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in Vercel, then redeploy.'
-      )
+      setError(guestAuthError('sign up'))
       setLoading(false)
       return
     }
@@ -85,22 +84,22 @@ export default function SignUpPage() {
       })
 
       if (signUpError) {
-        setError(signUpError.message)
+        setError(guestAuthError('sign up', signUpError.code))
         setLoading(false)
         return
       }
 
       setMessage(
         signInHref === '/auth/signin'
-          ? 'Account created. Check your email for a confirmation link if email verification is enabled.'
+          ? 'Account created. If we sent you a confirmation email, open it before signing in.'
           : 'Account created. If we sent you a confirmation email, open it and return to this tab to sign in and continue to the cookbook.'
       )
 
       setTimeout(() => {
         router.push(signInHref)
       }, 1200)
-    } catch (err: any) {
-      setError(err?.message || 'Sign-up failed.')
+    } catch {
+      setError(guestAuthError('sign up'))
     }
 
     setLoading(false)

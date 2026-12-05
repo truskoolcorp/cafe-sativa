@@ -3,6 +3,7 @@ import { approvedVenueCovers } from '@/lib/content/venue-covers'
 import { approvedAsset } from '@/lib/content/policy'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { approvedMediaJob } from '@/lib/content/approved-media'
+import { guestSiteFeatureCopy } from '@/lib/content/site-feature-copy'
 
 export const SITE_CATEGORIES = ['stage','kitchen','cigar_lounge','bar','gallery','community','venue'] as const
 export const SITE_BRIEFS = [
@@ -22,7 +23,8 @@ export async function planSiteContent(now = new Date()) {
   for (const brief of SITE_BRIEFS) {
     // One initial evergreen feature per category. Do not manufacture repeat content.
     if (existing.data?.some(row => row.site_category === brief.category)) continue
-    const result = await db.from('content_items').insert({ site_key:`site-program-v1:${brief.category}`, site_category:brief.category, title:brief.title, copy_draft:brief.copy, channel:'lounge_announcement', agent:brief.agent, status:'pending_approval', approval_notes:'Program introduction recovered from prior owner instructions; see docs/SITE_PROGRAMMING.md. Historical dates are not bookings. Editorial agent assignment does not attach a canonical character image or voice. Review and approve from the dashboard before publication.', scheduled_at:now.toISOString() })
+    const guestCopy = guestSiteFeatureCopy({ title:brief.title, site_category:brief.category, copy_final:brief.copy })
+    const result = await db.from('content_items').insert({ site_key:`site-program-v1:${brief.category}`, site_category:brief.category, title:guestCopy.title, copy_draft:guestCopy.copy_final, channel:'lounge_announcement', agent:brief.agent, status:'pending_approval', approval_notes:'Program introduction recovered from prior owner instructions; see docs/SITE_PROGRAMMING.md. Historical dates are not bookings. Editorial agent assignment does not attach a canonical character image or voice. Review and approve from the dashboard before publication.', scheduled_at:now.toISOString() })
     if (result.error && result.error.code !== '23505') throw result.error
     if (!result.error) planned++
   }
@@ -82,7 +84,7 @@ export async function getSiteContent(category?:string) {
     if (!item.copy_final || !await siteMediaApproved(item)) return null
     const releaseAt=item.scheduled_at || item.published_at
     const released=Boolean(releaseAt && new Date(releaseAt).getTime()<=Date.now())
-    return {...item,cover_url:await siteCover(item),copy_final:item.copy_final,release_at:releaseAt,released,media_url:released?item.media_url:null}
+    return {...item,...guestSiteFeatureCopy(item),cover_url:await siteCover(item),release_at:releaseAt,released,media_url:released?item.media_url:null}
   }))
   return visible.filter((item): item is NonNullable<typeof item> => item !== null)
 }

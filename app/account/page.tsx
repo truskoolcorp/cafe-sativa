@@ -4,6 +4,7 @@ export const dynamic = 'force-dynamic'
 
 import Link from 'next/link'
 import { MemberExperience } from '@/components/account/MemberExperience'
+import { MEMBER_COPY } from '@/lib/membership-copy'
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
@@ -180,11 +181,7 @@ export default function AccountPage() {
   const tierDescription =
     membership?.isAdmin
       ? 'Your administrator access includes content review and approval. No membership purchase is required to use these tools.'
-      : membership?.tier === 'vip'
-      ? 'Every event free, priority Q&A seating, 365-day host memory, Cigar Lounge master blender sessions, and the Tenerife opening-week priority list.'
-      : membership?.tier === 'regular'
-        ? 'Most events included free, cooking classes at member rates, 90-day host memory, and Tenerife waitlist.'
-        : 'Browse the full venue, chat with our AI hosts, and buy tickets à la carte. Upgrade for free tickets to most events.'
+      : MEMBER_COPY[membership?.tier === 'vip' ? 'vip' : membership?.tier === 'regular' ? 'regular' : 'explorer'].account
 
   // Decide which icon marks the tier header. Crown for VIP,
   // Sparkles for Regular, UserCircle for Explorer.

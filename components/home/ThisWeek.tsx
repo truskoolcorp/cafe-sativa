@@ -13,7 +13,7 @@ import { formatEventDate, formatPrice, type EventRow } from '@/lib/events'
  * 6-card "Explore The Venue" grid.
  *
  * If there are zero upcoming events (e.g. a lull between seasons),
- * we fall back to a quiet "next season announcing soon" message
+ * we offer a calendar link without promising dates
  * rather than showing an empty section.
  */
 
@@ -77,11 +77,10 @@ export function ThisWeek({ events }: { events: EventRow[] }) {
           <div className="border border-border rounded-xl p-12 text-center">
             <Calendar className="w-8 h-8 text-primary mx-auto mb-4" />
             <p className="font-heading text-xl text-foreground mb-2">
-              Next season announcing soon
+              No upcoming live events on the calendar
             </p>
             <p className="text-sm text-muted-foreground font-body max-w-md mx-auto">
-              We&rsquo;re between seasons. Join the mailing list below and we&rsquo;ll tell
-              you the moment the next run of shows goes up.
+              Explore past shows and self-guided experiences on the calendar, or sign up below for event updates.
             </p>
           </div>
         ) : (

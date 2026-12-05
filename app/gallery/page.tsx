@@ -95,7 +95,7 @@ export default async function GalleryPage({ searchParams }: { searchParams: { ki
       <section id="inside-gallery" aria-labelledby="gallery-tour-heading" className="scroll-mt-24 max-w-7xl mx-auto px-6 lg:px-12 py-14 md:py-20">
         <div className="grid lg:grid-cols-[1.4fr_1fr] gap-8 lg:gap-14 items-center">
           <div className="overflow-hidden rounded-sm bg-card border border-border">
-            {covers.gallery ? <div className="relative aspect-video"><Image src={covers.gallery} alt="Approved Café Sativa Gallery interior" fill sizes="(min-width:1024px) 60vw, 100vw" className="object-cover"/></div> : <div className="aspect-video flex items-center justify-center text-muted-foreground">Gallery preview unavailable</div>}
+            {covers.gallery ? <div className="relative aspect-video"><Image src={covers.gallery} alt="Inside the Café Sativa Gallery" fill sizes="(min-width:1024px) 60vw, 100vw" className="object-cover"/></div> : <div className="aspect-video flex items-center justify-center text-muted-foreground">Gallery preview unavailable</div>}
           </div>
           <div>
             <p className="text-xs uppercase tracking-[0.24em] text-primary">01 / The space</p>
@@ -110,7 +110,7 @@ export default async function GalleryPage({ searchParams }: { searchParams: { ki
           <div>
             <p className="text-xs uppercase tracking-[0.24em] text-primary">02 / Curator’s perspective</p>
             <h2 id="curator-heading" className="scroll-mt-24 font-heading text-4xl mt-3">Meet Zaria Solenne.</h2>
-            <p className="text-muted-foreground mt-4 max-w-xl leading-relaxed">Discover the creative practice behind the work, explore different media, and learn how collecting supports artists. Only approved pieces and confirmed exhibition details appear here.</p>
+            <p className="text-muted-foreground mt-4 max-w-xl leading-relaxed">Discover how artists make their work, explore different media, and learn what to look for as a collector.</p>
           </div>
         </div>
       </section>
@@ -138,7 +138,7 @@ export default async function GalleryPage({ searchParams }: { searchParams: { ki
         <p className="text-xs uppercase tracking-[0.24em] text-primary">04 / Gallery journal</p>
         <h2 id="editorial-heading" className="font-heading text-4xl mt-3 mb-6">Beyond the frame.</h2>
         <div className="grid md:grid-cols-2 gap-6">
-          <article className="border-t border-primary/40 pt-5"><h3 className="font-heading text-2xl">A space for artists</h3><p className="mt-3 text-muted-foreground">Discover original work across physical and digital media. Artists can manage submissions through the existing artist dashboard.</p><Link href="/artist-dashboard" className="inline-block mt-4 text-primary underline">Artist dashboard</Link></article>
+          <article className="border-t border-primary/40 pt-5"><h3 className="font-heading text-2xl">A space for artists</h3><p className="mt-3 text-muted-foreground">Discover original work across physical and digital media. If you’re an artist, use the dashboard to manage your submissions.</p><Link href="/artist-dashboard" className="inline-block mt-4 text-primary underline">Artist dashboard</Link></article>
         </div>
       </section>
       <div className="mx-auto max-w-7xl px-6 lg:px-12"><SiteFeatures category="gallery" /></div>

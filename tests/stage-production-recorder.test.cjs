@@ -2,7 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { assembleReport, parsePlan } = require('../scripts/stage-production-recorder.cjs');
+const vm = require('node:vm');
+const { assembleReport, parsePlan, showWitnessAudioDialog } = require('../scripts/stage-production-recorder.cjs');
 const { issueStageWitness, recorderConfiguration, validateStageRecorderSubmission } = require('../lib/content/stage-recorder.ts');
 
 const eventId = '1682b666-1c2a-4540-8d75-9b62540e2ab6';
@@ -15,7 +16,8 @@ const timeline = [['intro', 0, 28_000], ['handoff', 28_000, 30_000], ['performan
 const plan = parsePlan({ eventId, eventSlug: 'future-locked-stage-fixture', mediaPath: '/api/events/future-locked-stage-fixture/watch', sha256, mediaBytes, runtimeMs, releaseAt, rundownRef: 'run-card:01', timeline });
 const bound = uid => ({ eventId, deploymentId, mediaSha256: sha256, witness: issueStageWitness(key, eventId, deploymentId, uid, eventStart - 1000) });
 const witnesses = [bound('fixture-user-1'), bound('fixture-user-2')];
-const plays = [0, 500].map(delta => ({ firstFrameAt: eventStart + delta, endedAt: eventStart + runtimeMs + delta, invalid: false, runtimeMs, audioConfirmed: true, playedRangesMs: [[0, runtimeMs]] }));
+const plays = [0, 500].map(delta => ({ firstFrameAt: eventStart + delta, endedAt: eventStart + runtimeMs + delta,
+  invalid: false, runtimeMs, audioConfirmed: true, audioConfirmedAt: eventStart + runtimeMs + delta + 50, playedRangesMs: [[0, runtimeMs]] }));
 const origin = { observedAt: eventStart + 10, sha256, totalBytes: mediaBytes, status: 206, bytes: 200, contentRange: 'bytes 0-199/430000' };
 
 test('only enables recorder for configured production deployment, with separate protected key', () => {
@@ -33,7 +35,7 @@ test('capture output is bound to signed-in identities and strips proofs and unne
   const saved = validateStageRecorderSubmission(packet, key, deploymentId, now);
   assert.equal(saved.eventId, eventId);
   assert.deepEqual(JSON.parse(saved.evidence).sessions.map(x => x.viewerRef), witnesses.map(w => w.witness.viewerRef));
-  assert.doesNotMatch(saved.evidence, /must-not-copy|fixture-user|issuedAt|"proof"/);
+  assert.doesNotMatch(saved.evidence, /must-not-copy|fixture-user|issuedAt|"proof"|audioConfirmedAt/);
 });
 
 test('two sessions of the same account, wrong event/hash, bad capture and legacy playback are not evidence', () => {
@@ -62,4 +64,44 @@ test('naturally ended, full-range playback tolerates at most 250 ms of observer 
   assert.equal(assembleReport(plan, witnesses, [near, plays[1]], origin, now).report.sessions.length, 2);
   assert.throws(() => assembleReport(plan, witnesses, [{ ...near, endedAt: near.endedAt - 1 }, plays[1]], origin, now));
   assert.throws(() => assembleReport(plan, witnesses, [{ ...near, playedRangesMs: [[0, runtimeMs - 1]] }, plays[1]], origin, now));
+});
+
+test('one viewer response cannot stand in for an absent, unconfirmed, early or late second response', () => {
+  for (const patch of [
+    { audioConfirmedAt: undefined }, { audioConfirmedAt: plays[1].endedAt - 1 },
+    { audioConfirmedAt: plays[1].endedAt + 600001 }, { audioConfirmedAt: now + 1 },
+    { audioConfirmed: 'yes' },
+  ]) assert.throws(() => assembleReport(plan, witnesses, [plays[0], { ...plays[1], ...patch }], origin, now));
+});
+
+function audioPage({ pathname = '/events/approved-show', finished = { invalid: false } } = {}) {
+  const makeElement = () => ({
+    children: [], handlers: {}, append(e) { this.children.push(e); },
+    addEventListener(kind, fn) { this.handlers[kind] = fn; },
+    setAttribute() {}, showModal() {}, close() {}, remove() {},
+  });
+  const body = makeElement();
+  const window = { __stageRecorderReading: { finished } };
+  const origin = 'https://www.cafe-sativa.com';
+  const run = () => vm.runInNewContext(`(${showWitnessAudioDialog.toString()})({origin, path:'/events/approved-show'})`,
+    { window, origin, location: { origin, pathname }, document: { createElement: makeElement, body }, Date });
+  return { body, reading: window.__stageRecorderReading, run };
+}
+
+test('each window requires its own trusted choice after playback; no or cancel never confirms', () => {
+  const first = audioPage(), second = audioPage(), canceled = audioPage();
+  first.run(); second.run(); canceled.run();
+  const [one, two, three] = [first, second, canceled].map(page => page.body.children[0]);
+  one.children[1].handlers.click({ isTrusted: false });
+  assert.equal(first.reading.audioDecision, undefined);
+  one.children[1].handlers.click({ isTrusted: true });
+  assert.equal(first.reading.audioDecision.audible, true);
+  assert.equal(second.reading.audioDecision, undefined);
+  two.children[2].handlers.click({ isTrusted: true });
+  assert.equal(second.reading.audioDecision.audible, false);
+  three.handlers.cancel({ isTrusted: true, preventDefault() {} });
+  assert.equal(canceled.reading.audioDecision.audible, false);
+  assert.throws(first.run);
+  assert.throws(audioPage({ pathname: '/account' }).run);
+  assert.throws(audioPage({ finished: { invalid: true } }).run);
 });

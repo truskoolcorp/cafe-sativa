@@ -8,6 +8,7 @@ const { setTimeout: pause } = require('node:timers/promises');
 const ORIGIN = 'https://www.cafe-sativa.com';
 const INGRESS = '/api/content/stage-recorder';
 const MAX_BYTES = 50 * 1024 * 1024;
+const AUDIO_CONFIRMATION_MS = 10 * 60_000;
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -54,7 +55,10 @@ function assembleReport(plan, witnesses, plays, origin, observedAt) {
   // must still cover the exact full master and the video must end naturally.
   const minWallMs = plan.runtimeMs - Math.min(250, Math.floor(plan.runtimeMs / 20));
   const sessions = plays.map((p, i) => {
-    if (!p || p.invalid || p.runtimeMs !== plan.runtimeMs || !p.audioConfirmed || !(p.endedAt - p.firstFrameAt >= minWallMs) ||
+    if (!p || p.invalid || p.runtimeMs !== plan.runtimeMs || p.audioConfirmed !== true ||
+        !Number.isSafeInteger(p.audioConfirmedAt) || p.audioConfirmedAt < p.endedAt ||
+        p.audioConfirmedAt > Math.min(observedAt, p.endedAt + AUDIO_CONFIRMATION_MS) ||
+        !(p.endedAt - p.firstFrameAt >= minWallMs) ||
         !Array.isArray(p.playedRangesMs) || p.playedRangesMs.length !== 1 || p.playedRangesMs[0][0] !== 0 || p.playedRangesMs[0][1] !== plan.runtimeMs) throw Error('One or more witnesses missed part of the show');
     return { sessionRef: randomUUID(), viewerRef: witnesses[i].witness.viewerRef, signedIn: true, outcome: 'completed', deploymentId, mediaSha256: plan.sha256,
       firstFrameAt: iso(p.firstFrameAt), endedAt: iso(p.endedAt), observedAt: iso(observedAt), audioConfirmed: true, endedConfirmed: true, playedRangesMs: p.playedRangesMs };
@@ -89,6 +93,48 @@ async function observePlayback(page, mediaPath) {
         runtimeMs: Math.round(active.duration * 1000), playedRangesMs: Array.from({ length: active.played.length }, (_, i) => [Math.round(active.played.start(i) * 1000), Math.round(active.played.end(i) * 1000)]) };
     }, true);
   }, { mediaPath });
+}
+
+// This dialog belongs to one signed-in browser context. A trusted click is
+// an operator attestation, not proof of the audio signal or the human's identity.
+function showWitnessAudioDialog({ origin, path }) {
+  const reading = window.__stageRecorderReading;
+  if (location.origin !== origin || location.pathname !== path || !reading?.finished ||
+      reading.finished.invalid || reading.audioPrompted) throw Error('Viewer audio confirmation unavailable');
+  reading.audioPrompted = true;
+  const dialog = document.createElement('dialog');
+  const prompt = document.createElement('p');
+  prompt.id = 'stage-recorder-audio-prompt';
+  prompt.textContent = 'Stage recorder: did you hear the actual show audio throughout the full cut in this window?';
+  dialog.setAttribute('aria-labelledby', prompt.id);
+  dialog.append(prompt);
+  function finish(event, audible) {
+    if (!event.isTrusted || reading.audioDecision) return;
+    reading.audioDecision = { audible, at: Date.now() };
+    dialog.close();
+    dialog.remove();
+  }
+  for (const [label, audible] of [['Yes, I heard the full cut', true], ['No or uncertain', false]]) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    if (!audible) button.autofocus = true;
+    button.addEventListener('click', event => finish(event, audible));
+    dialog.append(button);
+  }
+  dialog.addEventListener('cancel', event => { event.preventDefault(); finish(event, false); });
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+async function collectWitnessAudio(page, eventSlug) {
+  await page.evaluate(showWitnessAudioDialog, { origin: ORIGIN, path: `/events/${eventSlug}` });
+  await page.waitForFunction(() => window.__stageRecorderReading?.audioDecision, undefined, { timeout: AUDIO_CONFIRMATION_MS });
+  return page.evaluate(() => {
+    const { finished, audioDecision } = window.__stageRecorderReading;
+    if (audioDecision?.audible !== true) throw Error('Viewer audio was not confirmed');
+    return { ...finished, audioConfirmed: true, audioConfirmedAt: audioDecision.at };
+  });
 }
 
 async function measureServedMedia(page, plan) {
@@ -178,15 +224,15 @@ async function run(plan) {
     }, { path: INGRESS, eventId: plan.eventId })));
     if (witnesses[0].witness.viewerRef === witnesses[1].witness.viewerRef || witnesses.some(w => w.mediaSha256 !== plan.sha256)) throw Error('Witness accounts or locked master did not match');
     await Promise.all(observers.map(page => observePlayback(page, plan.mediaPath)));
-    process.stdout.write('Start the approved video from zero in both viewer windows and independently confirm audible sound. Do not seek or change playback speed.\n');
+    process.stdout.write('Start the approved video from zero in both viewer windows. Do not seek or change playback speed. Each viewer must answer the audio prompt in their own window when the video ends.\n');
     const capture = Promise.all(observers.map(async page => {
       await page.waitForFunction(() => window.__stageRecorderReading?.finished, undefined, { timeout: plan.runtimeMs + 5 * 60_000 });
-      return page.evaluate(() => window.__stageRecorderReading.finished);
+      return collectWitnessAudio(page, plan.eventSlug);
     }));
     const measure = one.waitForFunction(() => window.__stageRecorderReading?.firstFrameAt, undefined, { timeout: 5 * 60_000 }).then(() => measureServedMedia(one, plan));
     const [plays, origin] = await Promise.all([capture, measure]);
-    if ((await terminal.question('Did both witnesses hear the actual show audio through the full cut? After the canonical event is marked complete, type HEARD AND COMPLETE to save the private playback evidence: ')).trim() !== 'HEARD AND COMPLETE') return;
-    const packet = assembleReport(plan, witnesses, plays.map(p => ({ ...p, audioConfirmed: true })), origin, Date.now());
+    if ((await terminal.question('After the canonical event is marked complete, type COMPLETE to save the private playback evidence: ')).trim() !== 'COMPLETE') return;
+    const packet = assembleReport(plan, witnesses, plays, origin, Date.now());
     const state = await submitRecorderPacket(packet, body => sendRecorderPacket(admin, body), async () => {
       process.stdout.write('No save confirmation from production. Checking once with the identical evidence; no new capture will be created.\n');
       await pause(1000);
@@ -223,4 +269,4 @@ if (require.main === module) {
   }).catch(() => { console.error('Recorder did not confirm a complete production source. Review account, window, duration and exact master bindings.'); process.exitCode = 1; });
 }
 
-module.exports = { parsePlan, assembleReport, submitRecorderPacket };
+module.exports = { parsePlan, assembleReport, showWitnessAudioDialog, submitRecorderPacket };

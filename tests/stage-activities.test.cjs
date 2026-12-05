@@ -110,3 +110,19 @@ test('a conflicting message holds the tally even when one copy would not count',
   }
   assert.equal(stageActivityTally(plan, scope, [row('invalid', { attendeeId: '' })]), null)
 })
+
+test('a reused message ID cannot be counted when show or room identity disagrees', () => {
+  for (const changed of [{ programId: 'other-show' }, { roomId: 'other-room' }]) {
+    const conflict = [row('same'), row('same', changed)]
+    assert.equal(stageActivityTally(plan, scope, conflict), null)
+    assert.equal(stageActivityTally(plan, scope, conflict.toReversed()), null)
+  }
+  assert.equal(stageActivityTally(plan, scope, [row('valid'), row('wrong', { roomId: 'other-room' })]).total, 1)
+})
+
+test('a declared-complete snapshot cannot contain a gap or an unreadable scope', () => {
+  for (const rows of [[null], Array(1), [row('missing-program', { programId: undefined })], [row('missing-room', { roomId: '' })]]) {
+    assert.equal(stageActivityTally(plan, scope, rows), null)
+  }
+  assert.equal(stageActivityTally(plan, scope, []).total, 0)
+})

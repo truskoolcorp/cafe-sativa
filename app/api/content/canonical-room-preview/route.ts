@@ -62,7 +62,7 @@ export async function POST(req: NextRequest) {
       id: candidate.jobId, slot_key: slot, room: candidate.room,
       canonical_asset_id: candidate.assetId, output_url: path, status: 'pending_qa',
       title: candidate.title, caption: candidate.caption, policy_version: CONTENT_POLICY.version,
-      camera_action: 'Locked frame from the approved room image. No generated motion or audio.',
+      camera_action: 'Two-dimensional camera move over the approved room image. No generated scenery or audio.',
     }, { onConflict: 'id', ignoreDuplicates: true })
     if (inserted.error) throw inserted.error
     const job = await db.from('cs_content_jobs').select('id,status').eq('id', candidate.jobId)

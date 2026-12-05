@@ -54,7 +54,7 @@ test('intake rejects unauthorized, cross-origin or changed bytes before opening 
 
 test('the real exported masters pass the byte gate and cannot cross rooms', { skip: !process.env.CAFE_ROOM_PREVIEW_QA_DIR }, () => {
   for (const [room, other] of [['stage', 'gallery'], ['gallery', 'stage']]) {
-    const clip = fs.readFileSync(`${process.env.CAFE_ROOM_PREVIEW_QA_DIR}/${room}-room-preview.mp4`)
+    const clip = fs.readFileSync(`${process.env.CAFE_ROOM_PREVIEW_QA_DIR}/${room}-motion-preview.mp4`)
     assert.equal(manifest.matchesRoomPreview(clip, manifest.canonicalRoomPreview(room)), true)
     assert.equal(manifest.matchesRoomPreview(clip, manifest.canonicalRoomPreview(other)), false)
   }
@@ -62,7 +62,7 @@ test('the real exported masters pass the byte gate and cannot cross rooms', { sk
 
 test('exact intake stages privately, preserves prior review on retry, and refuses replaced canon', { skip: !process.env.CAFE_ROOM_PREVIEW_QA_DIR }, async () => {
   const { jobId, assetId, sourceSha } = manifest.canonicalRoomPreview('stage')
-  const clip = fs.readFileSync(`${process.env.CAFE_ROOM_PREVIEW_QA_DIR}/stage-room-preview.mp4`)
+  const clip = fs.readFileSync(`${process.env.CAFE_ROOM_PREVIEW_QA_DIR}/stage-motion-preview.mp4`)
   let canonical = { id: assetId, sha256: sourceSha, active: true }
   let job = null, saved = null, copies = 0
   const bucket = {

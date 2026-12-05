@@ -125,6 +125,10 @@ export function groupReviewQueue(data: ReviewData, now = Date.now()): Record<Rev
     if (release && (!entries?.length || entries.every(entry => ['pending_approval','archived'].includes(entry.status) &&
       entry.site_category === release.site_category && entry.title.trim() === release.title.trim()))) {
       entries?.forEach(entry=>linked.add(entry.id))
+      if (isSupersededClip(job)) result.history.push({
+        key:job.id, title:job.title, room:job.room, kind:'Video',
+        ...clipState(job, assets.get(job.canonical_asset_id || ''), undefined, now),
+      })
       continue
     }
     if (item) linked.add(item.id)

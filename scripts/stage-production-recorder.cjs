@@ -4,6 +4,7 @@ const { readFileSync } = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { createInterface } = require('node:readline/promises');
 const { setTimeout: pause } = require('node:timers/promises');
+const { stageRecorderPlanDigest } = require('../lib/content/stage-recorder.ts');
 
 const ORIGIN = 'https://www.cafe-sativa.com';
 const INGRESS = '/api/content/stage-recorder';
@@ -45,10 +46,21 @@ function parsePlan(plan) {
   return plan;
 }
 
+function assertRecorderPlanWitnesses(plan, witnesses) {
+  const [intro, handoff, performance] = plan.timeline;
+  const planDigest = stageRecorderPlanDigest({ ...plan, coverage: {
+    introEndsMs: intro.endMs, performanceStartsMs: handoff.endMs, performanceEndsMs: performance.endMs,
+    runtimeMs: plan.runtimeMs, runOfShowRef: plan.rundownRef,
+  } });
+  if (witnesses.length !== 2 || witnesses.some(x => !x || !/^dpl_[A-Za-z0-9]+$/.test(x.deploymentId) ||
+      !DIGEST.test(x.witness?.viewerRef) || x.mediaSha256 !== plan.sha256 || x.eventId !== plan.eventId || x.planDigest !== planDigest) ||
+      witnesses[0].deploymentId !== witnesses[1].deploymentId ||
+      witnesses[0].witness.viewerRef === witnesses[1].witness.viewerRef) throw Error('Witness accounts or locked Stage plan did not match');
+}
+
 function assembleReport(plan, witnesses, plays, origin, observedAt) {
-  if (witnesses.length !== 2 || plays.length !== 2 || witnesses[0].deploymentId !== witnesses[1].deploymentId ||
-      witnesses[0].witness.viewerRef === witnesses[1].witness.viewerRef || witnesses.some(x => x.mediaSha256 !== plan.sha256 || x.eventId !== plan.eventId) ||
-      !origin || origin.sha256 !== plan.sha256 || origin.totalBytes !== plan.mediaBytes) throw Error('Production identity or served master did not match');
+  assertRecorderPlanWitnesses(plan, witnesses);
+  if (plays.length !== 2 || !origin || origin.sha256 !== plan.sha256 || origin.totalBytes !== plan.mediaBytes) throw Error('Production identity or served master did not match');
   const iso = ms => new Date(ms).toISOString();
   const deploymentId = witnesses[0].deploymentId;
   // Mirrors stageReplayWallClockNearRuntime; the native played range below
@@ -222,7 +234,7 @@ async function run(plan) {
       if (!response.ok) throw Error('Production witness not authorized');
       return response.json();
     }, { path: INGRESS, eventId: plan.eventId })));
-    if (witnesses[0].witness.viewerRef === witnesses[1].witness.viewerRef || witnesses.some(w => w.mediaSha256 !== plan.sha256)) throw Error('Witness accounts or locked master did not match');
+    assertRecorderPlanWitnesses(plan, witnesses);
     await Promise.all(observers.map(page => observePlayback(page, plan.mediaPath)));
     process.stdout.write('Start the approved video from zero in both viewer windows. Do not seek or change playback speed. Each viewer must answer the audio prompt in their own window when the video ends.\n');
     const capture = Promise.all(observers.map(async page => {
@@ -269,4 +281,4 @@ if (require.main === module) {
   }).catch(() => { console.error('Recorder did not confirm a complete production source. Review account, window, duration and exact master bindings.'); process.exitCode = 1; });
 }
 
-module.exports = { parsePlan, assembleReport, showWitnessAudioDialog, submitRecorderPacket };
+module.exports = { parsePlan, assertRecorderPlanWitnesses, assembleReport, showWitnessAudioDialog, submitRecorderPacket };

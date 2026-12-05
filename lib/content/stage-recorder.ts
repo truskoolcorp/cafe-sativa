@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 
 export const STAGE_RECORDER_ORIGIN = 'https://www.cafe-sativa.com'
 export const STAGE_RECORDER_PATH = '/api/content/stage-recorder'
@@ -8,6 +8,18 @@ const deployment = /^dpl_[a-zA-Z0-9]+$/
 const opaqueDigest = /^[a-f0-9]{64}$/
 type Row = Record<string, unknown>
 const asRow = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? value as Row : null
+
+// A comparison value, not authorization. Keep internal references and the
+// rundown itself out of the witness response.
+export function stageRecorderPlanDigest(plan: {
+  eventId: string; eventSlug: string; sha256: string; releaseAt: string;
+  coverage: { introEndsMs: number; performanceStartsMs: number; performanceEndsMs: number; runtimeMs: number; runOfShowRef: string };
+}) {
+  const { eventId, eventSlug, sha256, releaseAt, coverage } = plan
+  const { introEndsMs, performanceStartsMs, performanceEndsMs, runtimeMs, runOfShowRef } = coverage
+  return createHash('sha256').update(JSON.stringify(['stage-recorder-plan:v1', eventId, eventSlug, sha256, releaseAt,
+    introEndsMs, performanceStartsMs, performanceEndsMs, runtimeMs, runOfShowRef])).digest('hex')
+}
 
 function mac(key: string, ...parts: (string | number)[]) {
   return createHmac('sha256', key).update(JSON.stringify(parts)).digest('hex')

@@ -85,6 +85,8 @@ test('preview preflight checks effective database permissions and counts separat
     `)
     await db.exec(file('stage-staff-preview-answers'))
     await db.exec(file('stage-staff-preview-reports'))
+    assert.equal((await catalog()).answer_rpc_server_only, false)
+    await db.exec(file('stage-staff-preview-moderator-answer'))
     assert.deepEqual(Object.values(await catalog()), [true, true, true, true])
     await db.exec('alter role service_role nobypassrls')
     assert.equal((await catalog()).private_slot_readable_by_server, false)
@@ -112,6 +114,70 @@ test('preview preflight checks effective database permissions and counts separat
     assert.equal((await catalog()).report_rpc_server_only, false)
     await db.exec("update stage_staff_preview.rehearsal_slot set starts_at=now()-interval '90 minutes', ends_at=now()-interval '88 minutes'")
     assert.equal((await roster()).slot_state, 'closed')
+  } finally {
+    await db.close()
+  }
+})
+
+test('moderator writer rechecks the private window and scoped participants at the database write', { skip: !PGlite }, async () => {
+  const db = new PGlite()
+  try {
+    await db.exec(`
+      create role anon;
+      create role authenticated;
+      create role service_role bypassrls;
+      create table public.stage_host_questions (
+        id uuid primary key, room_id uuid, attendee_id uuid, host text, answer text, answer_source text,
+        resolved_by uuid, created_at timestamptz
+      );
+      create table public.stage_rehearsal_invites (user_id uuid primary key, can_draft boolean, expires_at timestamptz);
+      grant select, update on public.stage_host_questions to service_role;
+      grant select on public.stage_rehearsal_invites to service_role;
+      create sequence public.test_clock_steps;
+      grant all on sequence public.test_clock_steps to service_role;
+      create function public.test_staff_clock() returns timestamptz language sql as
+        'select case when nextval(''public.test_clock_steps'') = 1 then
+           current_setting(''test.clock_before_lock'')::timestamptz
+         else current_setting(''test.clock_after_lock'')::timestamptz end';
+    `)
+    const file = name => readFileSync(require.resolve('../docs/security/' + name + '.sql'), 'utf8')
+    await db.exec(file('stage-staff-preview-answers'))
+    const sql = file('stage-staff-preview-moderator-answer')
+    await db.exec(sql.replaceAll('pg_catalog.clock_timestamp()', 'public.test_staff_clock()'))
+    const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0')
+    const room = '5cafe000-0000-4000-8000-000000000001'
+    const start = '2030-12-01T06:00:00Z', end = '2030-12-01T06:02:00Z'
+    const close = '2030-12-01T06:17:00Z', nearClose = '2030-12-01T06:16:59Z'
+    await db.query('insert into stage_staff_preview.rehearsal_slot values (true,$1,$2)', [start, end])
+    await db.query('insert into stage_rehearsal_invites values ($1,false,$4),($2,true,$4),($3,true,$5)',
+      [id(5), id(6), id(7), close, nearClose])
+    for (const [n, roomId, attendee, asked] of [
+      [1, room, 5, end], [2, room, 5, end], [3, id(40), 5, end], [4, room, 8, end],
+      [10, room, 5, '2030-12-01T05:44:59Z'],
+    ]) await db.query('insert into stage_host_questions values ($1,$2,$3,\'ahnika\',null,null,null,$4)', [id(n), roomId, id(attendee), asked])
+    const clock = (before, after = before) => db.query("select set_config('test.clock_before_lock',$1,false), set_config('test.clock_after_lock',$2,false), setval('public.test_clock_steps',1,false)", [before, after])
+    const save = async (n, actor = 6, starts = start) => (await db.query(
+      'select public.save_stage_staff_preview_moderator_answer($1,$2,$3,$4,$5) as saved',
+      [id(n), id(actor), starts, end, 'A private moderator reply'])).rows[0].saved
+    await db.exec('set role authenticated')
+    await assert.rejects(save(1), /permission denied/)
+    await db.exec('set role service_role')
+    await clock(nearClose)
+    assert.equal(await save(1, 5), false, 'attendee-only account')
+    assert.equal(await save(1, 7), false, 'moderator invite ends too early')
+    assert.equal(await save(1, 6, '2030-12-01T06:00:01Z'), false, 'different occurrence')
+    assert.equal(await save(3), false, 'different room')
+    assert.equal(await save(4), false, 'uninvited recipient')
+    assert.equal(await save(10), false, 'different occurrence in the same room')
+    await clock(nearClose, close)
+    assert.equal(await save(1), false, 'closing passes while waiting to resolve')
+    await clock(nearClose)
+    assert.equal(await save(1), true)
+    assert.equal(await save(1), false, 'no overwrite')
+    await clock(close)
+    assert.equal(await save(2), false, 'exact closing is excluded')
+    const { rows } = await db.query('select answer_source,resolved_by from stage_host_questions where id=$1', [id(1)])
+    assert.deepEqual(rows,[{answer_source:'moderator',resolved_by:id(6)}])
   } finally {
     await db.close()
   }

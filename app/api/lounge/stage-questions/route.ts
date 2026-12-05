@@ -217,7 +217,18 @@ export async function PATCH(request: Request) {
     const access = await roomAccess(body.roomId)
     if (access.error) return access.error
     if (!access.moderator) return json({ error: 'Moderator access required.' }, 403)
-    const { data, error } = await createAdminClient().from(inbox)
+    const admin = createAdminClient()
+    if (access.staffPreviewEndsAt) {
+      const { data, error } = await admin.rpc('save_stage_staff_preview_moderator_answer', {
+        p_question: body.id, p_actor: access.attendeeId, p_starts_at: access.startsAt,
+        p_ends_at: access.staffPreviewEndsAt, p_answer: answer,
+      })
+      if (error || typeof data !== 'boolean') return unavailable()
+      return data
+        ? json({ resolved: true })
+        : json({ error: 'Question is no longer pending, or rehearsal access changed.' }, 409)
+    }
+    const { data, error } = await admin.from(inbox)
       .update({ answer, answer_source: 'moderator', resolved_by: access.attendeeId })
       .eq('room_id', access.roomId).eq('id', body.id).gte('created_at', access.threadFrom).is('answer', null).select('id').maybeSingle()
     if (error) return unavailable()

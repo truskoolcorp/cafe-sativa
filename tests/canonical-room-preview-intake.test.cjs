@@ -59,3 +59,53 @@ test('the real exported masters pass the byte gate and cannot cross rooms', { sk
     assert.equal(manifest.matchesRoomPreview(clip, manifest.canonicalRoomPreview(other)), false)
   }
 })
+
+test('exact intake stages privately, preserves prior review on retry, and refuses replaced canon', { skip: !process.env.CAFE_ROOM_PREVIEW_QA_DIR }, async () => {
+  const { jobId, assetId, sourceSha } = manifest.canonicalRoomPreview('stage')
+  const clip = fs.readFileSync(`${process.env.CAFE_ROOM_PREVIEW_QA_DIR}/stage-room-preview.mp4`)
+  let canonical = { id: assetId, sha256: sourceSha, active: true }
+  let job = null, saved = null, copies = 0
+  const bucket = {
+    async upload(path, bytes, options) {
+      assert.equal(path, `${jobId}.mp4`)
+      assert.equal(options.upsert, false)
+      if (saved) return { error: 'Already exists' }
+      saved = new Blob([bytes]); copies++
+      return {}
+    },
+    async download() { return { data: saved } },
+  }
+  const query = table => ({
+    select() { return this }, eq() { return this },
+    async maybeSingle() { assert.equal(table, 'cs_canonical_assets'); return { data: canonical } },
+    async single() { assert.equal(table, 'cs_content_jobs'); return { data: job } },
+    async upsert(row, options) {
+      assert.equal(table, 'cs_content_jobs')
+      assert.equal(row.status, 'pending_qa')
+      assert.equal(row.qa_approved_by, undefined)
+      assert.equal(options.ignoreDuplicates, true)
+      job ??= row
+      return {}
+    },
+  })
+  const { POST } = load('app/api/content/canonical-room-preview/route.ts', {
+    'next/server': { NextResponse: { json: (body, { status }) => ({ body, status }) } },
+    '@/lib/content/canonical-room-preview': manifest,
+    '@/lib/content/auth': { isContentAdmin: async () => true },
+    '@/lib/content/policy': { approvedAsset: asset => asset?.active, CONTENT_POLICY: { version: 'test' } },
+    '@/lib/supabase/admin': { createAdminClient: () => ({
+      from: query, storage: { getBucket: async () => ({ data: { public: false } }), from: () => bucket },
+    }) },
+  })
+  function request() {
+    const url = new URL('https://www.cafe-sativa.com/api/content/canonical-room-preview?room=stage')
+    const request = new Request(url, { method: 'POST', headers: { origin: url.origin, 'content-type': 'video/mp4' }, body: clip })
+    return { nextUrl: url, body: request.body, headers: request.headers }
+  }
+  assert.equal((await POST(request())).body.status, 'pending_qa')
+  job.status = 'approved'
+  assert.equal((await POST(request())).body.status, 'approved')
+  canonical = { ...canonical, id: 'replacement' }
+  assert.equal((await POST(request())).status, 409)
+  assert.equal(copies, 1)
+})

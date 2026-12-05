@@ -27,6 +27,34 @@ Before opening the rehearsal, run the [read-only catalog preflight](security/sta
 
 If any required hosted receipt is missing, leave public activation off and report the actual blocker.
 
+### Review one hosted evidence packet
+
+An accountable operator can check the packet offline with Node.js 24:
+
+```sh
+node scripts/stage-hosted-staff-evidence.cjs /private/stage-staff-evidence.json
+```
+
+The JSON has two top-level fields: `binding` and `packet`. Copy the binding from the approved
+preview release record, not from the observation list: `runId`, `environment: "preview"`,
+`deploymentId`, `commitSha`, `projectRef`, and UTC epoch milliseconds `startMs` and `endMs`.
+The packet holds `preflight` (separate catalog, roster, exact binding and protected write checks,
+an evidence digest, and observation time), `sessions` (roles `viewerA`, `viewerB` and `moderator`),
+and `observations`. The [check list and field names](../lib/events/stage-hosted-staff-evidence.ts)
+define the packet schema and valid phases. Moderation observations can be taken at any point
+while the room is open; the performer timing checks must straddle the exact cue and end.
+
+Use per-run salted digests for role/account, session and shared subject identifiers, and a
+different SHA-256 for each retained observation. The viewers and moderator must be different
+accounts, not merely different tabs. Correlate the private question, spam target and reviewed
+reply to their own shared subject digests, with a separate observation for each role. Keep
+source records privately; never include user IDs, authenticators, cookies, message text or
+recording URLs in the packet. This tool never contacts the site or database. Its best result
+is `ready_for_manual_review`: it checks consistency, not authenticity. An operator must
+review the real retained observations and independently confirm the exact approved binding.
+Do not use fixture data to construct a packet or substitute a packet for playback, replay,
+or final release approval.
+
 ## December 4 database readback
 
 Production recorded the Stage premiere report lane as migration `20261203225303`; the repository file is versioned `20261128191753_stage_premiere_report_lane.sql`. Read-only comparison confirmed the deployed bodies of the report, report-state, staff-review and performer-write-gate functions exactly match the repository bodies after trimming leading/trailing whitespace. The three report function grants are visible to `service_role`, not `anon` or `authenticated`, and the performer write trigger is enabled. Do not replay the migration solely because the repository timestamp differs; reconcile migration history through the normal database release review before any future migration operation.

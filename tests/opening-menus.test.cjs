@@ -60,6 +60,22 @@ test('all public menus show their signatures, preview status and companion links
   }
 })
 
+test('the public Bar and Kitchen share the charcuterie board and core tapas', () => {
+  const bar = htmlFor('bar', 'guest')
+  const kitchen = htmlFor('kitchen', 'guest')
+  for (const html of [bar, kitchen]) {
+    assert.match(html, /Tapas &amp; Boards/)
+    assert.equal(html.split('Best of Bread Charcuterie Board').length - 1, 1)
+    assert.match(html, /Warm sourdough and grilled flatbread with cured meats, Canarian cheese/)
+    for (const dish of ['Papas Arrugadas &amp; Two Mojos', 'Whipped Lemon Feta', 'Charred Carrots &amp; Smoky Chickpeas']) {
+      assert.ok(html.includes(dish), dish)
+    }
+  }
+  assert.doesNotMatch(bar, /Charred Octopus/)
+  assert.match(kitchen, /Charred Octopus/)
+  assert.doesNotMatch(htmlFor('cold-stoned', 'guest'), /Tapas &amp; Boards|Best of Bread/)
+})
+
 test('VIP botanical details never render into guest, non-VIP or unavailable responses', () => {
   for (const room of ['bar', 'kitchen', 'cold-stoned']) {
     for (const access of ['guest', 'member', 'unavailable', 'vip']) {

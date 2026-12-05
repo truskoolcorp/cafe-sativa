@@ -10,7 +10,13 @@ type OpeningMenu = {
   companion: { href: string; label: string }
 }
 
-const firstPlates = [
+const bestOfBreadBoard: MenuItem = {
+  name: 'Best of Bread Charcuterie Board',
+  description: 'Warm sourdough and grilled flatbread with cured meats, Canarian cheese, olives, whipped lemon feta and seasonal preserves.',
+  note: 'For sharing',
+}
+
+const tapas = [
   { name: 'Papas Arrugadas & Two Mojos', description: 'Salt-wrinkled potatoes with red pepper mojo and green herb mojo.' },
   { name: 'Whipped Lemon Feta', description: 'Feta and Greek yogurt whipped with lemon and olive oil, with cucumber and warm pita.' },
   { name: 'Charred Carrots & Smoky Chickpeas', description: 'Charred carrots, crisp chickpeas, lemon and dill.' },
@@ -43,7 +49,7 @@ export const OPENING_MENUS = {
         { name: 'By the Glass', description: 'Dry Canarian white, Canarian red and sparkling wine.' },
         { name: 'Beer', description: 'Local lager and a 0.0% beer.' },
       ] },
-      { title: 'Bar Bites', items: firstPlates.slice(0, 3) },
+      { title: 'Tapas & Boards', items: [bestOfBreadBoard, ...tapas.slice(0, 3)] },
     ],
     vip: { title: 'VIP Botanical Pours', items: [
       { name: 'Bay & Orange Rum Highball', description: 'Canarian rum, culinary bay-infused syrup, orange and soda.' },
@@ -61,7 +67,7 @@ export const OPENING_MENUS = {
       note: 'House signature',
     },
     groups: [
-      { title: 'First Plates', items: firstPlates },
+      { title: 'Tapas & Boards', items: [bestOfBreadBoard, ...tapas] },
       { title: 'From The Kitchen', items: [
         { name: 'Lemon-Oregano Chicken', description: 'Roast chicken with lemon, garlic and oregano, served with charred carrots and lemon yogurt.' },
         { name: 'Mojo Short Rib', description: 'Slow-braised beef, red mojo, crushed potatoes and pickled red onions.' },

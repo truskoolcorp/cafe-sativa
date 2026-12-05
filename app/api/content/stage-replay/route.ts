@@ -69,6 +69,7 @@ export async function GET(req: NextRequest) {
       try {
         const gaps = await scanRecentStageRecorderGaps(db, now)
         if (gaps.missing) outcomes.as_aired_recorder_missing = gaps.missing
+        if (gaps.invalid) outcomes.as_aired_recorder_invalid = gaps.invalid
         if (gaps.unavailable) outcomes.as_aired_recorder_gap_read_unavailable = gaps.unavailable
         if (gaps.capped) outcomes.as_aired_scan_capped = 1
       } catch { outcomes.as_aired_recorder_gap_read_unavailable = 1 }

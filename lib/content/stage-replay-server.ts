@@ -105,7 +105,7 @@ export async function scanRecentStageRecorderGaps(db: Admin, now: number) {
     limit: recorderGapScanLimit + 1, sortBy: { column: 'created_at', order: 'desc' },
   })
   if (error || !data) throw Error('Stage recorder gap scan failed')
-  const counts = { missing: 0, unavailable: 0, capped: data.length > recorderGapScanLimit }
+  const counts = { missing: 0, invalid: 0, unavailable: 0, capped: data.length > recorderGapScanLimit }
   const entries = data.slice(0, recorderGapScanLimit)
   for (let i = 0; i < entries.length; i += 5) {
     await Promise.all(entries.slice(i, i + 5).map(async entry => {
@@ -118,7 +118,16 @@ export async function scanRecentStageRecorderGaps(db: Admin, now: number) {
         if (isExistingAhnikaArchive(approval) || now < Date.parse(approval.endsAt) + recorderDeliveryGraceMs) return
         const event = await readStageReplayEvent(db, eventId)
         if (!stageReplayEventMatches(approval, event)) return
-        if (!await lookup(storage, STAGE_PRODUCTION_PLAYBACK_PREFIX, entry.name)) counts.missing++
+        const playback = await lookup(storage, STAGE_PRODUCTION_PLAYBACK_PREFIX, entry.name)
+        if (!playback) {
+          counts.missing++
+          return
+        }
+        // Storage presence is not a completion receipt. Read the exact object
+        // and check its evidence without waiting for the VIP release time.
+        const evidence = await downloadSmallJson(storage, STAGE_PRODUCTION_PLAYBACK_PREFIX, playback, MAX_STAGE_PLAYBACK_EVIDENCE_BYTES)
+        try { readStageProductionPlayback(raw, evidence, eventId, now) }
+        catch { counts.invalid++ }
       } catch { counts.unavailable++ }
     }))
   }

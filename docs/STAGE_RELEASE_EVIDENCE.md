@@ -17,8 +17,13 @@ Use UTC epoch milliseconds. Bind every website receipt to the canonical event
 URL and a unique occurrence ID; never normalize a fixture into a production
 receipt. Evidence IDs reference retained observations, not credentials,
 signed media URLs, audience messages, or customer data. For a social
-publication receipt, the public readback is a separate check at or after the
-provider's recorded observation. Store the exact approved caption, media hash,
+publication receipt, provide the approved Metricool scheduler ID and deadline
+for each network separately. A readback is a retained independent observation
+at or after the provider's reported publication, with its own evidence ID and
+the exact same normalized platform post ID and public URL. A timestamp, another
+post, or a provider receipt alone cannot close that network. Normalize URLs
+consistently before comparing them, after verifying the post on the intended
+account. Store the exact approved caption, media hash,
 account binding, settings and promotion deadline in the release record.
 
 A missing promotion binding stays held. A scheduled or unreturned receipt

@@ -15,16 +15,22 @@ const binding = {
   programId: 'stage-canary',
   eventUrl: 'https://www.cafe-sativa.com/events/stage-canary',
   kickoffMs, endMs,
-  promotion: { metricoolPostId: '123', dueMs, graceMs: 3600000 },
+  promotions: {
+    facebook: { metricoolPostId: '123', dueMs, graceMs: 3600000 },
+    instagram: { metricoolPostId: '456', dueMs, graceMs: 3600000 },
+  },
 }
 const surface = (kind, observedMs) => ({
   kind, programId: binding.programId, eventUrl: binding.eventUrl, observedMs, evidenceId: `fixture:${kind}`,
 })
-const published = (network) => ({
-  network, brandId: '7605217', metricoolPostId: '123', status: 'published',
-  observedMs: dueMs + 10000, publicReadbackMs: dueMs + 12000,
-  providerId: `${network}-fixture`, publicUrl: `https://www.${network}.com/reel/fixture/`,
-})
+const published = (network) => {
+  const providerId = network === 'facebook' ? '123456789' : 'AbcFixture'
+  const publicUrl = `https://www.${network}.com/reel/${providerId}/`
+  return { network, brandId: '7605217', metricoolPostId: binding.promotions[network].metricoolPostId, status: 'published',
+    observedMs: dueMs + 10000, providerId, publicUrl,
+    publicReadback: { observedMs: dueMs + 12000, providerId, publicUrl, evidenceId: `readback:${network}` },
+  }
+}
 const surfaces = [
   surface('lobby', kickoffMs - 1), surface('playback', kickoffMs + 10),
   surface('moderation', kickoffMs + 20), surface('destination', kickoffMs - 20),
@@ -39,10 +45,57 @@ test('all surfaces and both independent network receipts are required', () => {
 })
 
 test('provider published without independent readback is not a complete receipt', () => {
-  const facebook = {...published('facebook'), publicReadbackMs: undefined}
+  const facebook = {...published('facebook'), publicReadback: undefined}
   const result = reconcileStageRelease(binding, {surfaces, networks: [facebook, published('instagram')]}, now)
   assert.equal(result.checks.facebook, 'needs_reconciliation')
   assert.equal(result.checks.instagram, 'verified')
+})
+
+test('a passing readback does not mask incomplete evidence recorded at the same timestamp', () => {
+  const exact = published('facebook')
+  const future = { ...exact, publicReadback: { ...exact.publicReadback, observedMs: now + 1 } }
+  for (const networks of [[exact, future], [future, exact]]) {
+    assert.equal(reconcileStageRelease(binding, { surfaces, networks }, now).checks.facebook, 'needs_reconciliation')
+  }
+})
+
+test('a profile cannot stand in for a public post even when the receipt URLs agree', () => {
+  for (const network of ['facebook', 'instagram']) {
+    const exact = published(network)
+    const publicUrl = `https://www.${network}.com/cafesativainc/`
+    const matchedProfile = { ...exact, publicUrl, publicReadback: { ...exact.publicReadback, publicUrl } }
+    assert.equal(reconcileStageRelease(binding, { surfaces, networks: [matchedProfile] }, now).checks[network],
+      'needs_reconciliation')
+  }
+})
+
+test('split promotions cannot borrow the other network’s approved scheduler ID or public readback', () => {
+  const facebook = published('facebook'), instagram = published('instagram')
+  const cases = [
+    { ...instagram, metricoolPostId: facebook.metricoolPostId },
+    { ...instagram, publicReadback: facebook.publicReadback },
+    { ...instagram, publicReadback: { ...instagram.publicReadback, providerId: 'other-post' } },
+    { ...instagram, publicReadback: { ...instagram.publicReadback, publicUrl: 'https://www.instagram.com/reel/other-post/' } },
+    { ...instagram, publicReadback: { ...instagram.publicReadback, evidenceId: '' } },
+  ]
+  for (const wrong of cases) {
+    const result = reconcileStageRelease(binding, { surfaces, networks: [facebook, wrong] }, now)
+    assert.equal(result.checks.instagram, 'needs_reconciliation')
+    assert.equal(result.checks.facebook, 'verified')
+    assert.equal(result.complete, false)
+  }
+  const partial = { ...binding, promotions: { facebook: binding.promotions.facebook } }
+  assert.equal(reconcileStageRelease(partial, { surfaces, networks: [facebook, instagram] }, now).checks.instagram, 'held')
+})
+
+test('a preview cannot declare its own URL canonical even if all surface evidence matches it', () => {
+  const eventUrl = 'https://preview.example.com/events/stage-canary'
+  const result = reconcileStageRelease({ ...binding, eventUrl }, {
+    surfaces: surfaces.map(row => ({ ...row, eventUrl })),
+    networks: [published('facebook'), published('instagram')],
+  }, now)
+  assert.equal(result.complete, false)
+  assert.equal(result.checks.playback, 'held')
 })
 
 test('overdue scheduling is ambiguous, not failure or retry authority', () => {

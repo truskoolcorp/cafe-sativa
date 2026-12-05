@@ -20,9 +20,14 @@ const binding = {
     instagram: { metricoolPostId: '456', dueMs, graceMs: 3600000 },
   },
 }
-const surface = (kind, observedMs) => ({
-  kind, programId: binding.programId, eventUrl: binding.eventUrl, observedMs, evidenceId: `fixture:${kind}`,
-})
+const surface = (kind, observedMs) => {
+  const roles = { playback: ['viewerA', 'viewerB'], moderation: ['viewerA', 'viewerB', 'roomModerator'],
+    replay: ['entitledViewer', 'nonEntitledViewer'] }[kind]
+  return { kind, environment: 'production', programId: binding.programId, eventUrl: binding.eventUrl, observedMs,
+    evidenceId: `fixture:${kind}`, observations: roles?.map(role =>
+      ({ role, signedIn: true, outcome: role === 'entitledViewer' ? 'allowed' : role === 'nonEntitledViewer' ? 'denied' : 'observed',
+        accountRef: `actor:${role}`, evidenceId: `fixture:${kind}:${role}` })) }
+}
 const published = (network) => {
   const providerId = network === 'facebook' ? '123456789' : 'AbcFixture'
   const publicUrl = `https://www.${network}.com/reel/${providerId}/`
@@ -49,6 +54,29 @@ test('provider published without independent readback is not a complete receipt'
   const result = reconcileStageRelease(binding, {surfaces, networks: [facebook, published('instagram')]}, now)
   assert.equal(result.checks.facebook, 'needs_reconciliation')
   assert.equal(result.checks.instagram, 'verified')
+})
+
+test('bare production observations cannot establish playback, moderator coverage, or both replay access results', () => {
+  const networks = [published('facebook'), published('instagram')]
+  for (const kind of ['playback', 'moderation', 'replay']) {
+    const target = surfaces.find(row => row.kind === kind)
+    const others = surfaces.filter(row => row.kind !== kind)
+    const [one, two, ...rest] = target.observations
+    for (const invalid of [
+      { observations: undefined }, { environment: 'preview' }, { observations: [one, ...rest] },
+      { observations: [one, { ...two, accountRef: one.accountRef }, ...rest] },
+      { observations: [one, { ...two, evidenceId: one.evidenceId }, ...rest] },
+      { observations: [one, { ...two, evidenceId: target.evidenceId }, ...rest] },
+      { observations: [one, { ...two, role: one.role }, ...rest] },
+      { observations: [one, { ...two, signedIn: false }, ...rest] },
+      { observations: [one, { ...two, outcome: 'allowed' }, ...rest] },
+    ]) {
+      const result = reconcileStageRelease(binding, { surfaces: [...others, { ...target, ...invalid }], networks }, now)
+      assert.notEqual(result.checks[kind], 'verified')
+      assert.equal(result.complete, false)
+      assert.equal(result.checks.facebook, 'verified')
+    }
+  }
 })
 
 test('a passing readback does not mask incomplete evidence recorded at the same timestamp', () => {

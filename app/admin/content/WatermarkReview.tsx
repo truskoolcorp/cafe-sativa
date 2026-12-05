@@ -5,7 +5,7 @@ import styles from './review.module.css'
 type Preview = { url: string; sha256: string; objectPath: string; expectedReviewAt: string | null; recorded: string }
 const checkLabel: Record<string, string> = { pass: 'Passed', fail: 'Third-party mark found', needs_review: 'Needs review' }
 
-export default function WatermarkReview({ jobId, reference, onReady, objectPath }: { jobId: string; reference?: ReactNode; onReady?: (ready: boolean) => void; objectPath?: string }) {
+export default function WatermarkReview({ jobId, reference, onReady, onResult, objectPath, compact }: { jobId: string; reference?: ReactNode; onReady?: (ready: boolean) => void; onResult?: (result: string | null) => void; objectPath?: string; compact?: boolean }) {
   const [preview, setPreview] = useState<Preview | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -27,7 +27,7 @@ export default function WatermarkReview({ jobId, reference, onReady, objectPath 
     const current = epoch.current
     const abort = new AbortController()
     request.current = abort
-    setBusy(true); setPreview(null); setEvidence(''); setComplete(false); setResult('needs_review'); onReady?.(false); setMessage(notice)
+    setBusy(true); setPreview(null); setEvidence(''); setComplete(false); setResult('needs_review'); onReady?.(false); onResult?.(null); setMessage(notice)
     try {
       const r = await fetch(`/api/content/watermark-review?jobId=${encodeURIComponent(jobId)}${objectPath ? '&objectPath=' + encodeURIComponent(objectPath) : ''}`, { cache: 'no-store', signal: abort.signal })
       if (!r.ok) throw Error('The private video could not load. Try again.')
@@ -38,11 +38,11 @@ export default function WatermarkReview({ jobId, reference, onReady, objectPath 
       const url = URL.createObjectURL(bytes)
       blob.current = url
       setPreview({ url, sha256, objectPath: reviewedPath, expectedReviewAt: r.headers.get('X-Review-At') || null, recorded: r.headers.get('X-Review-Result') || '' })
-      onReady?.(true)
+      onReady?.(true); onResult?.(r.headers.get('X-Review-Result') || '')
     } catch (e) {
-      if (current === epoch.current) setMessage(e instanceof Error ? e.message : 'Preview unavailable.')
+      if (current === epoch.current) { onResult?.('unavailable'); setMessage(e instanceof Error ? e.message : 'Preview unavailable.') }
     } finally { if (current === epoch.current) setBusy(false) }
-  }, [clearPreview, jobId, onReady, objectPath])
+  }, [clearPreview, jobId, onReady, onResult, objectPath])
   useEffect(() => { void load(); return clearPreview }, [clearPreview, load])
 
   async function save() {
@@ -62,7 +62,7 @@ export default function WatermarkReview({ jobId, reference, onReady, objectPath 
     } catch (e) { if (current === epoch.current) setMessage(e instanceof Error ? e.message : 'Watermark check was not saved.') }
     finally { if (current === epoch.current) setBusy(false) }
   }
-  return <section aria-label="Private video and watermark check">
+  const content = <>
     <div className={styles.mediaGrid}>
       <div>
         <h3>{objectPath ? 'Optional download preview' : 'Video to review'}</h3>
@@ -89,5 +89,8 @@ export default function WatermarkReview({ jobId, reference, onReady, objectPath 
     </details>
     {objectPath && preview?.recorded === 'pass' && <a className={`${styles.button} ${styles.primary}`} href={preview.url} download="cafe-sativa-reviewed-export.mp4">Download reviewed copy</a>}
     {message && <p role="status">{message}</p>}
-  </section>
+  </>
+  return compact && preview?.recorded === 'pass'
+    ? <details className={styles.details}><summary>Reviewed video &amp; watermark check (passed)</summary>{content}</details>
+    : <section aria-label="Private video and watermark check">{content}</section>
 }

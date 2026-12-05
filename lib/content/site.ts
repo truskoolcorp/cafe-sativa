@@ -49,9 +49,11 @@ export async function siteMediaApproved(item: {id?:string;site_category?:string|
   try { await reviewedVenueBytes(db,job); return true } catch { return false }
 }
 
-export async function publishDueSiteContent(now = new Date()) {
+export async function publishDueSiteContent(now = new Date(), onlyItemId?:string) {
   const db = createAdminClient()
-  const due = await db.from('content_items').select('*').not('site_category','is',null).in('status',['approved','scheduled']).not('approved_at','is',null).not('approved_by','is',null).lte('scheduled_at',now.toISOString())
+  let query = db.from('content_items').select('*').not('site_category','is',null).in('status',['approved','scheduled']).not('approved_at','is',null).not('approved_by','is',null).lte('scheduled_at',now.toISOString())
+  if(onlyItemId)query=query.eq('id',onlyItemId)
+  const due = await query
   if (due.error) throw due.error
   let published = 0
   for (const item of due.data || []) {

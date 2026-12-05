@@ -19,3 +19,9 @@ Scope: the five earlier rejected venue rooms `stage`, `kitchen`, `gallery`, `cig
 **Why this fallback is deterministic:** the only visual pixels in the original venue composition derive from the exact approved still. The output is a motionless five-second video rather than a model-invented cinematic camera move. Encoder bytes may differ with ffmpeg versions; the input SHA must always match the registry and the output SHA is stored as a QA receipt.
 
 **Cost:** no external generation credits or new SaaS subscriptions. Local CPU encoding and existing storage still use resources. Never spend money or publish content as part of this recovery procedure.
+
+## Stage and Gallery website intake
+
+The content review page, `/admin/content`, accepts only the digest-pinned Stage and Gallery exports in `lib/content/canonical-room-preview.ts`. If an approved room image changes, the old export cannot be staged again. The same file can be retried safely; it never replaces private media or resets a review. The review job is new, leaving historical clips and their records intact.
+
+An authorized content admin stages the file, records the exact-byte watermark review, reviews room accuracy, and then approves the website feature in Website programming. Release on the website only. The room page presents this as a room preview, not a walkthrough or performance.

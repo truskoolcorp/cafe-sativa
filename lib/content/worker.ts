@@ -142,6 +142,7 @@ export async function processContent(req: NextRequest, pilot = false, collectOnl
     if (!approvedAsset(asset) || !asset) return block(`Approved canonical keyframe missing for ${job.room}`)
     if (job.policy_version !== CONTENT_POLICY.version) return block('Job uses an outdated content policy')
     const reusable = await db.from('cs_content_jobs').select('output_url').eq('canonical_asset_id', asset.id)
+      .not('slot_key', 'like', 'canonical-still:%')
       .in('status', ['approved','scheduled','published']).not('qa_approved_by', 'is', null)
       .not('qa_approved_at', 'is', null).not('output_url', 'is', null).limit(1)
     if (reusable.error) throw reusable.error

@@ -82,7 +82,15 @@ export async function GET(request: Request) {
     if (error) return unavailable()
     if (!data) return closed()
     if (!Array.isArray(data.hidden)) return unavailable()
-    return reply(viewer.staff && Array.isArray(data.pending) ? { hidden: data.hidden, pending: data.pending } : { hidden: data.hidden })
+    if (!viewer.staff || !Array.isArray(data.pending)) return reply({ hidden: data.hidden })
+
+    // Staff can lose access while the privileged query is in flight. Verify
+    // the session and occurrence again before returning private report text.
+    const current = await access(viewer.roomId)
+    if (!current || current.userId !== viewer.userId || current.roomId !== viewer.roomId ||
+        current.opens !== viewer.opens || current.preview?.p_starts_at !== viewer.preview?.p_starts_at ||
+        current.preview?.p_ends_at !== viewer.preview?.p_ends_at) return closed()
+    return reply(current.staff ? { hidden: data.hidden, pending: data.pending } : { hidden: data.hidden })
   } catch { return unavailable() }
 }
 

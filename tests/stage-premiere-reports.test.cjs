@@ -28,7 +28,7 @@ function reportHttpFixture(preview = false) {
   const routes = vm.runInNewContext(`${stripTypeScriptTypes(source)}\n;({ GET, POST, PATCH })`, {
     process: { env }, URL, Array, Date: class extends Date { static now() { return state.now } },
     NextResponse: { json: Response.json.bind(Response) }, PRIVATE_STAGE_REHEARSAL_ROOM: preview ? room : id(99),
-    privateStagePlaybackSlot: () => ({ startsAt: start, end: Date.parse(active) }),
+    privateStagePlaybackSlot: () => ({ startsAt: start, end: state.slotEnd ?? Date.parse(active) }),
     stageStaffPreviewWindow: () => state.invalidWindow ? null : { phase: 'before', opens: Date.parse(start) },
     createClient() {
       return {
@@ -53,6 +53,7 @@ function reportHttpFixture(preview = false) {
       return { rpc: async (name, params) => {
         calls.push([name, { ...params }])
         if (state.rpcError) return { error: state.rpcError }
+        if (name === 'stage_premiere_report_state' || params.p_action === 'state') state.afterStateRead?.()
         // Deliberately return pending from the service even for an attendee:
         // the HTTP boundary must independently constrain what it sends back.
         if (name === 'stage_staff_preview_report') return { data: params.p_action === 'state' ? { hidden: [message], pending }
@@ -102,6 +103,43 @@ test('report HTTP replies keep the queue private and require the room-scoped mod
   assert.deepEqual(await (await f.read()).json(), { hidden: [f.message], pending: f.pending })
   assert.deepEqual(await (await f.write('PATCH', { action: 'remove' })).json(), { resolved: true })
   assert.deepEqual(f.calls.at(-1), ['stage_premiere_review_report', { p_room: f.room, p_message: f.message, p_staff: f.moderator, p_action: 'remove' }])
+})
+
+test('an in-flight report read cannot deliver the moderation queue after staff access changes', async () => {
+  for (const preview of [false, true]) {
+    const f = reportHttpFixture(preview)
+    f.state.viewer = f.moderator
+    f.state.granted = true
+    f.state.afterStateRead = () => { f.state.granted = false }
+    const downgraded = await f.read()
+    assert.equal(downgraded.status, 200)
+    assert.deepEqual(await downgraded.json(), { hidden: [f.message] })
+
+    f.state.granted = true
+    f.state.afterStateRead = () => { f.state.viewer = id(5) }
+    const changedAccount = await f.read()
+    assert.equal(changedAccount.status, 404)
+    assert.equal((await changedAccount.json()).pending, undefined)
+
+    f.state.viewer = f.moderator
+    f.state.afterStateRead = () => {
+      if (preview) f.state.invalidWindow = true
+      else f.state.now = Date.parse('2026-12-01T06:16:39.700Z')
+    }
+    const ended = await f.read()
+    assert.equal(ended.status, 404)
+    assert.equal((await ended.json()).pending, undefined)
+  }
+})
+
+test('an in-flight private moderation read cannot be handed over to a different slot', async () => {
+  const f = reportHttpFixture(true)
+  f.state.viewer = f.moderator
+  f.state.granted = true
+  f.state.afterStateRead = () => { f.state.slotEnd = Date.parse(active) + 60_000 }
+  const changedSlot = await f.read()
+  assert.equal(changedSlot.status, 404)
+  assert.doesNotMatch(await changedSlot.text(), /Private queue fixture/)
 })
 
 test('report HTTP writes fail closed without working server access and after the premiere window', async () => {

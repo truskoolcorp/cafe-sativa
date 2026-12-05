@@ -134,6 +134,11 @@ approved program brief
 
 Generation, scheduling, publication, and commerce are separate states. A schedule is not proof of publication; a provider post is not proof of successful playback or conversion.
 
+The generic Stage watch route closes joining at the recorded end, or 24 hours
+after the scheduled start if there is no end. A hold on a stale listing does
+not imply a successful broadcast or promise a replay. Reconciliation reports
+the stale record without inventing an end time or changing its status.
+
 ## Automation and safety rules
 
 - Metricool brand 7605217 is the primary Café Sativa social scheduler.

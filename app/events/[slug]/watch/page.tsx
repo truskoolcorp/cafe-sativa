@@ -3,10 +3,12 @@ import { useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
+import { stageJoinClosed } from '@/lib/events/stage-join-window'
 
 type EventRow = {
   id: string; slug: string; title: string; subtitle: string | null
   starts_at: string; ends_at: string | null
+  category: string | null
   status: 'draft' | 'scheduled' | 'live' | 'ended' | 'canceled'
   zoom_join_url: string | null; zoom_meeting_id: string | null
   presenter_name: string | null; topic_brief: string | null
@@ -28,21 +30,37 @@ export default function WatchPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [timeUntil, setTimeUntil] = useState<string | null>(null)
+  const [joinClosed, setJoinClosed] = useState(false)
 
   useEffect(() => {
     if (!slug) return
+    let active = true
+    setLoading(true)
+    setError(null)
+    setEvent(null)
+    setHasTicket(null)
+    setTimeUntil(null)
+    setJoinClosed(false)
     async function load() {
       try {
         const supabase = createClient()
         const { data: userData } = await supabase.auth.getUser()
+        if (!active) return
         if (!userData?.user) { setIsSignedIn(false); setLoading(false); return }
         setIsSignedIn(true)
         const { data: ev, error: evErr } = await supabase
           .from('my_events_v')
-          .select('id,slug,title,subtitle,starts_at,ends_at,status,presenter_name,topic_brief,access')
+          .select('id,slug,title,subtitle,category,starts_at,ends_at,status,presenter_name,topic_brief,access')
           .eq('slug', slug).maybeSingle()
+        if (!active) return
         if (evErr || !ev) { setError('Event not found.'); setLoading(false); return }
         const joinResponse = await fetch(`/api/events/${encodeURIComponent(slug)}/join`, { cache: 'no-store' })
+        if (!active) return
+        if (joinResponse.status === 410) {
+          setEvent(ev as EventRow)
+          setJoinClosed(true)
+          return
+        }
         if (joinResponse.status === 403) {
           setEvent(ev as EventRow)
           setHasTicket(false)
@@ -53,16 +71,20 @@ export default function WatchPage() {
           return
         }
         const join = await joinResponse.json()
+        if (!active) return
         setEvent({ ...ev, zoom_join_url: join.zoom_join_url ?? null, zoom_meeting_id: join.zoom_meeting_id ?? null } as EventRow)
         setHasTicket(true)
-      } catch { setError('Could not load event.') } finally { setLoading(false) }
+      } catch { if (active) setError('Could not load event.') } finally { if (active) setLoading(false) }
     }
     load()
+    return () => { active = false }
   }, [slug])
 
   useEffect(() => {
-    if (!event || event.status !== 'scheduled') return
+    if (!event || joinClosed || (event.status !== 'scheduled' && event.category !== 'stage')) return
     const update = () => {
+      if (stageJoinClosed(event)) { setJoinClosed(true); return }
+      if (event.status !== 'scheduled') return
       const diff = new Date(event.starts_at).getTime() - Date.now()
       if (diff <= 0) { setTimeUntil('Starting now...'); return }
       const h = Math.floor(diff / 3600000), m = Math.floor((diff % 3600000) / 60000), s = Math.floor((diff % 60000) / 1000)
@@ -71,13 +93,13 @@ export default function WatchPage() {
     update()
     const id = setInterval(update, 1000)
     return () => clearInterval(id)
-  }, [event])
+  }, [event, joinClosed])
 
   const shell = (children: React.ReactNode) => (
     <div style={{ background:C.bg, minHeight:'100vh', fontFamily:"'Inter',sans-serif", color:C.text }}>
       <div style={{ borderBottom:`1px solid ${C.border}`, padding:'0 24px', display:'flex', alignItems:'center', height:52, background:C.surface }}>
         <Link href={`/events/${slug}`} style={{ color:C.textDim, fontSize:12, textDecoration:'none' }}>← Back to event</Link>
-        {event && (
+        {event && !joinClosed && (
           <span style={{ marginLeft:'auto', fontSize:11, fontWeight:700, padding:'3px 10px', borderRadius:10, textTransform:'uppercase', letterSpacing:'0.08em',
             background: event.status==='live' ? '#0a2010' : event.status==='ended' ? '#1a1410' : '#2a1f00',
             color: event.status==='live' ? C.green : event.status==='ended' ? C.muted : C.amber,
@@ -99,6 +121,13 @@ export default function WatchPage() {
     </div>
   )
   if (error || !event) return shell(<div style={{ textAlign:'center', padding:60 }}><p style={{ color:C.red }}>{error||'Event not found.'}</p><Link href="/events" style={{ color:C.accent }}>Back to events</Link></div>)
+  if (joinClosed) return shell(
+    <div style={{ background:C.card, border:`1px solid ${C.border}`, borderRadius:12, padding:'48px 40px', textAlign:'center' }}>
+      <h1 style={{ margin:'0 0 12px', color:C.text, fontSize:20, fontWeight:700 }}>{event.title}</h1>
+      <p style={{ margin:'0 0 24px', color:C.textDim, fontSize:14 }}>This event is no longer open to join.</p>
+      <Link href="/events" style={{ color:C.accent, fontSize:14 }}>Browse upcoming events →</Link>
+    </div>
+  )
   if (!hasTicket) return shell(
     <div style={{ background:C.card, border:`1px solid ${C.border}`, borderRadius:12, padding:'48px 40px', maxWidth:420, margin:'40px auto', textAlign:'center' }}>
       <h2 style={{ margin:'0 0 12px', color:C.text, fontSize:20, fontWeight:700 }}>Ticket required</h2>

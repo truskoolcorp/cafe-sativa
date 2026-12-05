@@ -46,6 +46,8 @@ test('all public menus show their signatures, preview status and companion links
   const kitchen = htmlFor('kitchen', 'guest')
   assert.match(kitchen, />Atlantic Fish, Green Mojo<\/h3>/)
   assert.match(kitchen, /Andromeda Zouganelis/)
+  assert.match(kitchen, /Signature pineapple-lime sorbet, with other scoops rotating seasonally\./)
+  assert.doesNotMatch(kitchen, /as an opening idea/)
   assert.match(kitchen, /Kitchen × Bar Pairings/)
   assert.match(kitchen, /href="\/bar#opening-menu"/)
   assert.match(kitchen, /href="\/cold-stoned#opening-menu"/)

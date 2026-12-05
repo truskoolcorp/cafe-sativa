@@ -75,7 +75,7 @@ export const OPENING_MENUS = {
       ] },
       { title: 'Something Sweet', items: [
         { name: 'Orange & Olive Oil Cake', description: 'Orange-scented cake, yogurt and citrus compote.' },
-        { name: 'Cold Stoned Seasonal Scoop', description: 'A rotating gelato or sorbet, with pineapple-lime as an opening idea.' },
+        { name: 'Cold Stoned Seasonal Scoop', description: 'Signature pineapple-lime sorbet, with other scoops rotating seasonally.' },
       ] },
       { title: 'Kitchen × Bar Pairings', items: [
         { name: 'Charred Octopus', description: 'With La Viche: tart lulo and a touch of lime.' },

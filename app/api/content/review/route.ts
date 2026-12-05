@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
     const lightweight = mode === 'inbox'
     const jobId = lightweight ? req.nextUrl.searchParams.get('job') : null
     if (jobId && !uuid.test(jobId)) return response({ error: 'Invalid clip link.' }, 400)
-    const websiteColumns = 'id,title,site_category,status,copy_draft,scheduled_at,published_at,source_job_id,media_url'
+    const websiteColumns = 'id,title,site_category,status,copy_draft,updated_at,scheduled_at,published_at,source_job_id,media_url'
     const [jobs, assets, budget, social, website, reviewJobs, pendingWebsite] = await Promise.all([
       jobId ? db.from('cs_content_jobs').select('*').eq('id', jobId) :
         db.from('cs_content_jobs').select('*').order('created_at', { ascending: false }).limit(50),
@@ -34,10 +34,16 @@ export async function GET(req: NextRequest) {
     if (jobs.error || assets.error || budget.error || social.error || website.error || reviewJobs?.error || pendingWebsite?.error) throw new Error('Unavailable')
     const merged = <T extends {id: string}>(priority: T[], recent: T[]) => [...new Map([...priority, ...recent].map(row => [row.id, row])).values()]
     const shownJobs = merged(reviewJobs?.data || [], jobs.data || [])
-    const shownWebsite = merged(pendingWebsite?.data || [], website.data || [])
+    let shownWebsite = merged(pendingWebsite?.data || [], website.data || [])
     let publishedSources: ReviewSource[] = []
     let relatedWebsiteItems: WebsiteItem[] = []
     if (lightweight && !jobId) {
+      const releaseJobs = shownJobs.filter(row=>['approved','scheduled','published'].includes(row.status)).map(row=>row.id)
+      if (releaseJobs.length) {
+        const linked = await db.from('content_items').select(websiteColumns).not('site_category','is',null).in('source_job_id',releaseJobs)
+        if (linked.error) throw linked.error
+        shownWebsite = merged(shownWebsite,linked.data || [])
+      }
       const loaded = new Set(shownJobs.map(row=>row.id))
       const ids = [...new Set(shownWebsite.filter(row=>row.status==='published' && row.source_job_id && !loaded.has(row.source_job_id)).map(row=>row.source_job_id))]
       if (ids.length) {
@@ -117,8 +123,8 @@ export async function POST(req: NextRequest) {
     if (changed.error) throw changed.error
     if(!changed.data)return response({ error: 'Another review changed this job. Refresh.' }, 409)
     if(body.action==='approve' || body.action==='override') {
-      try { return response({...changed.data,websiteDraftsPrepared:await planApprovedClipFeatures()}) }
-      catch { return response({...changed.data,websiteDraftWarning:'Clip approval saved. Use Prepare approved clip drafts in Website programming to retry website-card preparation.'}) }
+      try { return response({...changed.data,websiteDraftsPrepared:await planApprovedClipFeatures(new Date(), job.id)}) }
+      catch { return response({...changed.data,websiteDraftWarning:'Clip approval saved. Use Prepare website draft below when the watermark check has passed.'}) }
     }
     return response(changed.data)
   } catch { return response({ error: 'Review could not be saved.' }, 503) }

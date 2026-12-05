@@ -29,3 +29,12 @@ test('only an exact published same-room, same-master, same-purpose replay clears
  assert.equal(samePublishedClip(venueReuse,new Map([[old.id,venueSource]]),[{...live,site_category:'venue'}],now)?.id,live.id)
  assert.equal(samePublishedClip(venueReuse,new Map([[old.id,{...venueSource,room:'main-lounge'}]]),[{...live,site_category:'venue'}],now),undefined)
 })
+
+test('a superseded clip remains findable in history without a second approval or website row',()=>{
+ const obsolete={...reused,status:'failed',blocker:'Superseded duplicate: reused walkthrough'}
+ const result=groupReviewQueue({jobs:[obsolete],publishedSources:[old],assets:[asset],websiteItems:[live,{...draft,status:'archived'}]},now)
+ assert.equal(result.action.length,0)
+ assert.equal(result.history.length,2)
+ assert.equal(result.history.find(row=>row.key==='reused')?.href,'/admin/content?job=reused')
+ assert.equal(result.history.find(row=>row.key==='reused')?.status,'Superseded by another release')
+})

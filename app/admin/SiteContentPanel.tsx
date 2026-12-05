@@ -104,6 +104,7 @@ export default function SiteContentPanel({onReviewReferences, standalone = false
       setMessage(action==='approve' ? (updated?.published_at && updated.status==='published' ? 'Approval saved. This item’s website release is recorded below.' : 'Approval saved. Website publication has not been recorded for this item yet.') : action==='plan' ? `${body.planned} program drafts prepared.` : action==='prepare_clips' ? `${body.planned} approved clip drafts prepared. Existing cards and schedules were preserved.` : action==='publish_due' ? `${body.published} due items published.` : action==='return' ? 'Returned for revision.' : 'Draft saved. Approval is required before publication.')
       if(body.socialWarning)setMessage(body.socialWarning)
       else if(body.socialQueued)setMessage(`Website approved. Social delivery status: ${body.socialDeliveryStatus || 'queued'}. Check its receipt in Social delivery connection; publication is not confirmed yet.`)
+      else if(body.websiteWarning)setMessage(body.websiteWarning)
     }catch(e){setMessage(e instanceof Error?e.message:'Unable to save')}
     finally{setBusy(false)}
   }

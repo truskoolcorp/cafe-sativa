@@ -15,6 +15,7 @@ const sources = {
  "@/lib/content/venue-programs": function(exports, require) { ${build('lib/content/venue-programs.ts')} },
  "./review-queue": function(exports, require) { ${build(folder + 'review-queue.ts')} },
  "./WatermarkReview": function(exports, require) { ${build(folder + 'WatermarkReview.tsx')} },
+ "./ClipWebsiteRelease": function(exports, require) { ${build(folder + 'ClipWebsiteRelease.tsx')} },
  website: function(exports, require) { ${build('app/admin/SiteContentPanel.tsx')} },
  inbox: function(exports, require) { ${build(folder + 'ContentReview.tsx')} }
 };
@@ -46,7 +47,7 @@ async function main() {
     const page = await browser.newPage({viewport:{width:375,height:812},serviceWorkers:'block'})
     page.setDefaultTimeout(8000)
     const errors = [], writes = []
-    let watermark = '', approved = false, denied = false, published = false, reused = false, exportWatermark = ''
+    let watermark = '', approved = false, denied = false, published = false, hasDraft = false, reused = false, exportWatermark = '', scheduledAt = ''
     const exportPath=`variants/${job.id}/${'a'.repeat(64)}-landscape-preserve-frame-v1/${'b'.repeat(64)}.mp4`
     page.on('pageerror', e => errors.push(String(e)))
     await page.route('**/*', route => {
@@ -58,8 +59,9 @@ async function main() {
       if (url.pathname === '/api/content/review' && request.method()==='GET') {
         if (denied) return route.fulfill({status:401,json:{error:'Sign in with an authorized account.'}})
         const detail = url.searchParams.has('job'), current = approved ? {...job,status:'approved',updated_at:'review-2',slot_key:reused?'reused-stage':job.slot_key} : job
-        const site = approved ? [{id:'exact-site',title:'Stage website preview',site_category:'stage',status:'pending_approval',source_job_id:job.id}] : []
-        return route.fulfill({json:{jobs:detail?[current]:[current,production,stopped],assets:[asset],websiteItems:detail?(reused?[]:site):[existingSite,futureSite,...site],relatedWebsiteItems:reused?[{...site[0],id:'published-original',status:'published'}]:[],generationEnabled:false,monthlyLimitCents:2500,monthlyReservedCents:0}})
+        const draft = {id:'exact-site',title:'Stage website preview',site_category:'stage',status:published?'published':scheduledAt?'approved':'pending_approval',copy_draft:'Review this caption.',published_at:published?'2026-01-01T00:00:00Z':null,scheduled_at:scheduledAt||null,source_job_id:job.id,updated_at:published?'released':'site-revision'}
+        const site = hasDraft ? [draft] : []
+        return route.fulfill({json:{jobs:detail?[current]:[current,production,stopped],assets:[asset],websiteItems:detail?(reused?[]:site):[existingSite,futureSite,...site],relatedWebsiteItems:reused?[{...draft,id:'published-original',status:'published'}]:[],generationEnabled:false,monthlyLimitCents:2500,monthlyReservedCents:0}})
       }
       if (url.pathname === '/api/content/video-export') return route.fulfill({status:202,json:{status:'review_required',objectPath:exportPath}})
       if (url.pathname === '/api/content/watermark-review' && request.method()==='GET') {
@@ -80,7 +82,15 @@ async function main() {
         return route.fulfill({json:{items:[{id:'exact-site',title:'Stage website preview',site_category:'stage',status:published?'published':'pending_approval',published_at:published?'2026-01-01T00:00:00Z':null,copy_draft:'Review this caption.',media_url:'preview.mp4',scheduled_at:null,source_job_id:job.id,updated_at:'site-revision'}]}})
       }
       if (url.pathname === '/api/content/site' && request.method()==='POST') {
-        writes.push(request.postDataJSON()); published=true
+        const body = request.postDataJSON()
+        writes.push(body)
+        if (body.action === 'prepare_clip') {
+          assert.equal(body.jobId,job.id)
+          hasDraft=true
+          return route.fulfill({json:{prepared:true}})
+        }
+        scheduledAt=body.scheduledAt
+        published=!scheduledAt
         return route.fulfill({json:{saved:true,published:1,socialQueued:false}})
       }
       return route.abort()
@@ -120,27 +130,30 @@ async function main() {
     const checks = page.locator('fieldset').filter({has:approveButton}).getByRole('checkbox')
     for (const check of await checks.all()) await check.check()
     await approveButton.click()
-    const link = page.getByRole('link',{name:/Stage website preview/})
-    await link.waitFor()
-    assert.equal(await link.getAttribute('href'),'/admin/website?item=exact-site')
     assert.equal(writes.length,2)
     assert.equal(writes[1].action,'approve')
     assert.equal(writes[1].canonicalSnapshot.version,'current')
+    await page.getByRole('button',{name:'Prepare website draft',exact:true}).click()
+    const release = page.getByRole('button',{name:'Publish to website now',exact:true})
+    await release.waitFor()
+    assert.equal(writes.length,3)
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true)
     await page.setViewportSize({width:1280,height:900})
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true)
-    await link.click()
-    await page.getByRole('heading',{name:'Stage website preview',exact:true}).waitFor()
-    assert.equal(await page.getByText('No website drafts prepared yet.').count(),0)
-    assert.equal(await page.getByText('Publishing tools & other desks',{exact:true}).count(),0)
-    const release = page.getByRole('button',{name:'✓ Approve website publication',exact:true})
     assert.equal(await release.isEnabled(),false)
-    await page.getByRole('checkbox',{name:/I reviewed the program names/}).check()
+    await page.getByLabel('When should it go live?').selectOption('later')
+    await page.getByRole('checkbox',{name:/I confirm this caption/}).check()
+    assert.equal(await page.getByRole('button',{name:'Schedule on website'}).isEnabled(),false)
+    await page.getByLabel('When should it go live?').selectOption('now')
+    await page.getByRole('checkbox',{name:/I confirm this caption/}).check()
     await release.click()
-    await page.getByText('This item’s website release is recorded below.',{exact:false}).waitFor()
-    assert.equal(writes.length,3)
-    assert.equal(writes[2].id,'exact-site')
-    assert.equal(writes[2].publishSocial,false)
+    await page.getByRole('heading',{name:'Published to the website'}).waitFor()
+    assert.equal(await page.getByRole('link',{name:'View on the website ↗'}).getAttribute('href'),'/events?category=stage#feature-exact-site')
+    assert.equal(writes.length,4)
+    assert.equal(writes[3].id,'exact-site')
+    assert.equal(writes[3].sourceJobId,job.id)
+    assert.equal(writes[3].publishSocial,false)
+    assert.equal(new URL(page.url()).pathname,'/admin/content')
     reused=true
     await page.goto(fixture+'?job='+job.id)
     await page.getByText('Already used on the website',{exact:true}).waitFor()
@@ -156,7 +169,7 @@ async function main() {
     await page.getByLabel('I checked the entire video.').check()
     await page.getByRole('button',{name:'Save watermark check'}).click()
     await page.getByRole('link',{name:'Download reviewed copy'}).waitFor()
-    assert.equal(writes[3].objectPath,exportPath)
+    assert.equal(writes[4].objectPath,exportPath)
     denied = true
     await page.goto(fixture+'?job='+job.id)
     const signin = page.getByRole('link',{name:'Sign in to Content Review →'})

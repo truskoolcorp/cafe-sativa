@@ -11,6 +11,8 @@ with objects as (
 )
 select
   coalesce(c.relrowsecurity, false)
+    -- The private binding intentionally has RLS enabled and no allow policy.
+    and exists (select 1 from pg_catalog.pg_roles r where r.rolname = 'service_role' and r.rolbypassrls)
     and coalesce(pg_catalog.has_schema_privilege('service_role', c.relnamespace, 'USAGE'), false)
     and coalesce(pg_catalog.has_table_privilege('service_role', slot, 'SELECT'), false)
     and not coalesce(pg_catalog.has_schema_privilege('anon', c.relnamespace, 'USAGE'), true)

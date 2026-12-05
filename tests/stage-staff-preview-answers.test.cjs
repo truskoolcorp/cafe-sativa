@@ -74,7 +74,7 @@ test('preview preflight checks effective database permissions and counts separat
     await db.exec(`
       create role anon;
       create role authenticated;
-      create role service_role;
+      create role service_role bypassrls;
       create table public.stage_rehearsal_invites (user_id uuid primary key, expires_at timestamptz, can_draft boolean);
     `)
     assert.deepEqual(Object.values(await catalog()), [false, false, false, false])
@@ -86,6 +86,9 @@ test('preview preflight checks effective database permissions and counts separat
     await db.exec(file('stage-staff-preview-answers'))
     await db.exec(file('stage-staff-preview-reports'))
     assert.deepEqual(Object.values(await catalog()), [true, true, true, true])
+    await db.exec('alter role service_role nobypassrls')
+    assert.equal((await catalog()).private_slot_readable_by_server, false)
+    await db.exec('alter role service_role bypassrls')
     await db.exec('revoke usage on schema stage_staff_preview from service_role')
     assert.equal((await catalog()).private_slot_readable_by_server, false)
     await db.exec('grant usage on schema stage_staff_preview to service_role')

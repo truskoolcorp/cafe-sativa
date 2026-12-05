@@ -1,0 +1,31 @@
+-- Read-only catalog checks. Use the authorized isolated preview database, not production.
+-- No function is invoked, and no roster, credentials, or guest content is read.
+with objects as (
+  select
+    pg_catalog.to_regclass('stage_staff_preview.rehearsal_slot') as slot,
+    pg_catalog.to_regclass('public.stage_rehearsal_invites') as invites,
+    pg_catalog.to_regclass('public.stage_host_questions') as inbox,
+    pg_catalog.to_regclass('public.stage_premiere_message_reports') as reports,
+    pg_catalog.to_regprocedure('public.save_stage_staff_preview_answer(uuid,uuid,timestamptz,timestamptz,text,text)') as answer,
+    pg_catalog.to_regprocedure('public.stage_staff_preview_report(uuid,timestamptz,timestamptz,text,uuid)') as report
+)
+select
+  coalesce(c.relrowsecurity, false)
+    -- The private binding intentionally has RLS enabled and no allow policy.
+    and exists (select 1 from pg_catalog.pg_roles r where r.rolname = 'service_role' and r.rolbypassrls)
+    and coalesce(pg_catalog.has_schema_privilege('service_role', c.relnamespace, 'USAGE'), false)
+    and coalesce(pg_catalog.has_table_privilege('service_role', slot, 'SELECT'), false)
+    and not coalesce(pg_catalog.has_schema_privilege('anon', c.relnamespace, 'USAGE'), true)
+    and not coalesce(pg_catalog.has_schema_privilege('authenticated', c.relnamespace, 'USAGE'), true)
+    as private_slot_readable_by_server,
+  invites is not null and inbox is not null and reports is not null as rehearsal_ledgers_present,
+  coalesce(pg_catalog.has_function_privilege('service_role', answer, 'EXECUTE'), false)
+    and not coalesce(pg_catalog.has_function_privilege('anon', answer, 'EXECUTE'), true)
+    and not coalesce(pg_catalog.has_function_privilege('authenticated', answer, 'EXECUTE'), true)
+    as answer_rpc_server_only,
+  coalesce(pg_catalog.has_function_privilege('service_role', report, 'EXECUTE'), false)
+    and not coalesce(pg_catalog.has_function_privilege('anon', report, 'EXECUTE'), true)
+    and not coalesce(pg_catalog.has_function_privilege('authenticated', report, 'EXECUTE'), true)
+    as report_rpc_server_only
+from objects
+left join pg_catalog.pg_class c on c.oid = slot;

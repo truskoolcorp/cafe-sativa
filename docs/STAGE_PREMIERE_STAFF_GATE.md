@@ -23,6 +23,8 @@ The protected test needs an explicit preview-only room/window binding across the
 
 Record the exact commit/deployment and separate application session roles before the run. Verify that the report persists in the isolated database and that both viewers see the suppression, while the ordinary-message report and sensitive question remain visible only to scoped staff. Verify the performer is blocked during playback (including at the database write boundary) but can reply on either side, and that Laviche stays available during playback. Neither synthetic tests nor playback-only rehearsal satisfy these checks.
 
+Before opening the rehearsal, run the [read-only catalog preflight](security/stage-staff-preview-preflight.sql) against the authorized isolated database. All four checks must be true. Then run the [aggregate slot and roster check](security/stage-staff-preview-roster.sql): compare both timestamps with the exact approved preview configuration, confirm the slot is not missing or closed, and require two attendee-only accounts and one separate scoped moderator whose access extends through the post-show window. Neither query reads account identities or proves that anyone signed in. A failed or incomplete preflight is a hold, not authority to install SQL, change the slot, or grant access.
+
 If any required hosted receipt is missing, leave public activation off and report the actual blocker.
 
 ## December 4 database readback

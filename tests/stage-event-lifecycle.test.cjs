@@ -3,6 +3,7 @@ const fs = require('node:fs')
 const { stripTypeScriptTypes } = require('node:module')
 const test = require('node:test')
 const vm = require('node:vm')
+const { STALE_STAGE_WITHOUT_END_MS } = require('../lib/events/stage-join-window.ts')
 
 const now = Date.parse('2026-12-04T01:00:00Z')
 const code = stripTypeScriptTypes(fs.readFileSync(require.resolve('../app/api/content/stage-replay/route.ts'), 'utf8'))
@@ -25,6 +26,7 @@ function fixture({ production = true, authorized = true, stale = false, scanErro
   class Clock extends Date { static now() { return now } }
   const get = vm.runInNewContext(code + '\nGET', {
     Date: Clock,
+    STALE_STAGE_WITHOUT_END_MS,
     process: { env: { VERCEL_ENV: production ? 'production' : 'preview', CS_STAGE_REPLAY_PUBLISH_ENABLED: String(recorderGap), CS_STAGE_AS_AIRED_REPLAY_ENABLED: String(recorderGap), CS_STAGE_RECORDER_ENABLED: String(recorderOnly) } },
     cronAuthorized: () => authorized,
     createAdminClient: () => db,

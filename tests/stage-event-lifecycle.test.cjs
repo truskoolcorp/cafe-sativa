@@ -9,7 +9,7 @@ const now = Date.parse('2026-12-04T01:00:00Z')
 const code = stripTypeScriptTypes(fs.readFileSync(require.resolve('../app/api/content/stage-replay/route.ts'), 'utf8'))
   .replace(/^import .*\n/gm, '').replace(/^export /gm, '')
 
-function fixture({ production = true, authorized = true, stale = false, scanError = false, recorderGap = false, recorderOnly = false, recorderReadError = false, recorderResult } = {}) {
+function fixture({ production = true, authorized = true, stale = false, scanError = false, recorderGap = false, recorderOnly = false, recorderReadError = false, recorderResult, preparedCapped = false, receiptsCapped = false, dueApproval } = {}) {
   const queries = [], warnings = [], recorderCalls = []
   const db = { from(table) {
     const calls = [['from', table]]
@@ -39,13 +39,19 @@ function fixture({ production = true, authorized = true, stale = false, scanErro
     },
     prepareRecentStageAsAiredReceipt: async () => {
       if (!recorderGap) assert.fail('Recorder-only checks must not prepare archive receipts')
-      return { prepared: 0, held: 0, capped: false }
+      return { prepared: 0, held: 0, capped: preparedCapped }
     },
     readRecentStageAsAiredReceipts: async () => {
       if (!recorderGap) assert.fail('Recorder-only checks must not read the publish list')
-      return { approvals: [], invalid: 0, scanCapped: false }
+      return { approvals: dueApproval ? [dueApproval] : [], invalid: 0, scanCapped: receiptsCapped }
     },
-    publishStageReplay: () => assert.fail('A recorder gap must not authorize publishing'),
+    stageReplayDue: (approval, checkedAt) => Date.parse(approval.releaseAt) <= checkedAt,
+    publishStageReplay: async approval => {
+      assert.ok(dueApproval, 'A recorder gap must not authorize publishing')
+      assert.equal(approval, dueApproval)
+      recorderCalls.push('publish exact approval')
+      return 'registered'
+    },
     NextResponse: { json: (body, init) => ({ body: structuredClone(body), status: init.status ?? 200 }) },
     console: { info() {}, warn(...args) { warnings.push(args) }, error() {} },
   })
@@ -89,6 +95,37 @@ test('recorder-only health distinguishes invalid, unreadable, mismatched, and cl
     } })
     assert.deepEqual(recorderCalls, ['scan'])
   }
+})
+
+test('recorder-only health reports partial coverage without a service failure or replay writes', async () => {
+  const { run, recorderCalls, warnings } = fixture({ recorderOnly: true, recorderResult: { capped: true } })
+  assert.deepEqual(await run(), { status: 200, body: { state: 'recorder_partial', outcomes: { events_ended: 1, as_aired_scan_capped: 1 } } })
+  assert.deepEqual(recorderCalls, ['scan'])
+  assert.match(warnings[0][0], /prepublication/)
+})
+
+test('bounded replay work cannot report full coverage when any evidence scan is capped', async () => {
+  for (const options of [
+    { recorderResult: { capped: true } },
+    { recorderResult: {}, preparedCapped: true },
+    { recorderResult: {}, receiptsCapped: true },
+  ]) {
+    const { run, warnings } = fixture({ recorderGap: true, ...options })
+    assert.deepEqual(await run(), { status: 200, body: { state: 'partial', outcomes: { events_ended: 1, as_aired_scan_capped: 1 } } })
+    assert.equal(warnings.length, 1)
+    assert.match(warnings[0][0], /incomplete/)
+  }
+  const { run } = fixture({ recorderGap: true, recorderResult: {} })
+  assert.deepEqual(await run(), { status: 200, body: { state: 'checked', outcomes: { events_ended: 1 } } })
+  const held = fixture({ recorderGap: true, recorderResult: { capped: true, missing: 1 } })
+  assert.deepEqual(await held.run(), { status: 503, body: { state: 'held', outcomes: { events_ended: 1, as_aired_recorder_missing: 1, as_aired_scan_capped: 1 } } })
+})
+
+test('incomplete lane coverage does not block a separately verified due replay', async () => {
+  const dueApproval = { eventId: 'test-ended', releaseAt: '2026-12-04T00:00:00Z' }
+  const { run, recorderCalls } = fixture({ recorderGap: true, recorderResult: {}, receiptsCapped: true, dueApproval })
+  assert.deepEqual(await run(), { status: 200, body: { state: 'partial', outcomes: { events_ended: 1, as_aired_scan_capped: 1, registered: 1 } } })
+  assert.deepEqual(recorderCalls, ['scan', 'publish exact approval'])
 })
 
 test('stale missing ends are read-only and reported after 24 hours', async () => {

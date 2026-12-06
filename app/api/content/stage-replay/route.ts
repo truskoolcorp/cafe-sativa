@@ -82,7 +82,8 @@ export async function GET(req: NextRequest) {
       const failed = Boolean(outcomes.lifecycle_reconciliation_unavailable || outcomes.lifecycle_stale_scan_unavailable)
       if (failed) console.warn('[stage-lifecycle] lifecycle check incomplete', outcomes)
       else if (outcomes.events_ended) console.info('[stage-lifecycle] events reconciled', outcomes)
-      return NextResponse.json({ state: failed ? 'unavailable' : recorderHeld ? 'recorder_held' : 'replay_disabled', outcomes },
+      const state = failed ? 'unavailable' : recorderHeld ? 'recorder_held' : outcomes.as_aired_scan_capped ? 'recorder_partial' : 'replay_disabled'
+      return NextResponse.json({ state, outcomes },
         { status: failed || recorderHeld ? 503 : 200, headers })
     }
     let legacy: ReturnType<typeof readStageReplayApprovals> = []
@@ -138,9 +139,13 @@ export async function GET(req: NextRequest) {
       outcomes[state] = (outcomes[state] ?? 0) + 1
     }
     const held = heldOutcome()
+    // The bounded batch can safely process individual due replays. A scan
+    // cap nevertheless means the overall reconciliation was not complete.
+    const partial = Boolean(outcomes.as_aired_scan_capped)
     if (held) console.warn('[stage-replay] due replay held', outcomes)
+    else if (partial) console.warn('[stage-replay] replay check incomplete: scan limit reached', outcomes)
     else console.info('[stage-replay] replay check complete', outcomes)
-    return NextResponse.json({ state: held ? 'held' : 'checked', outcomes }, { status: held ? 503 : 200, headers })
+    return NextResponse.json({ state: held ? 'held' : partial ? 'partial' : 'checked', outcomes }, { status: held ? 503 : 200, headers })
   } catch {
     console.error('[stage-replay] configuration or dependencies unavailable')
     return NextResponse.json({ state: 'unavailable' }, { status: 503, headers })

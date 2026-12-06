@@ -29,7 +29,8 @@
     "sharp": "0.34.5",
     "stripe": "^18.5.0",
     "tailwind-merge": "^3.5.0",
-    "tailwindcss-animate": "^1.0.7"
+    "tailwindcss-animate": "^1.0.7",
+    "livekit-server-sdk": "^2.17.0"
   },
   "devDependencies": {
     "@types/node": "^20",

@@ -10,7 +10,9 @@ const busyGallery={id:'busy-gallery',slot_key:'2026-10-10:gallery',room:'gallery
 const galleryStill={...stillPreview,id:'gallery-still',slot_key:'canonical-still:gallery:reference',room:'gallery',canonical_asset_id:'gallery-reference'};
 const collectOnly=process.argv.includes('--collect-only');
 const paused=process.argv.includes('--paused');
-const busy=process.argv.includes('--busy');
+const conceptOnly=process.argv.includes('--concept-only');
+const busy=process.argv.includes('--busy')||conceptOnly;
+if(conceptOnly)Object.assign(busyGallery,{status:'approved',policy_version:'2026-10-11',blocker:'Owner visual override by owner: conceptual only',qa_approved_by:'owner',qa_approved_at:now,output_url:'concept.mp4'});
 const collection=process.argv.find(x=>x.startsWith('--collection='))?.split('=')[1];
 const collecting={id:'collecting',room:'stage',status:'generating',provider_task_id:'existing-task'};
 const jobs=busy?[gallery,busyGallery,galleryStill,stillPreview,original,bar]:[gallery,stillPreview,original,bar];let fetches=0;if(collection)jobs.unshift(collecting);

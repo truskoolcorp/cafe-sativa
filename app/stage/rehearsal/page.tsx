@@ -7,6 +7,7 @@ import StagePremiereVideo from '@/components/events/StagePremiereVideo'
 import StagePremiereRefresh from '@/components/events/StagePremiereRefresh'
 import { PRIVATE_STAGE_REHEARSAL_ROOM, privateStagePlaybackSlot, rehearsalInviteCoversCut, soloStageHostTest } from '@/lib/events/private-stage-rehearsal'
 import { stageStaffPreviewWindow } from '@/lib/events/stage-staff-preview-window'
+import { stagePreviewActivityPrompts } from '@/lib/events/stage-preview-activity-prompts'
 import { isCleanRehearsalSlot } from '@/lib/events/ahnika-premiere-media'
 import { signCleanRehearsalCut } from '@/lib/events/stage-rehearsal-storage'
 
@@ -38,7 +39,12 @@ export default async function Rehearsal() {
   const staffPreview = process.env.VERCEL_ENV === 'preview' && process.env.STAGE_STAFF_REHEARSAL_ENABLED === 'true'
   const staffWindow = stageStaffPreviewWindow(slot, invitation.expires_at, now, process.env)
   const staffInboxOpen = Boolean(staffWindow && staffWindow.phase !== 'waiting')
-  const boundary = staffWindow?.next ?? (slot && (now < slot.start ? slot.start : now < slot.end ? slot.end : null))
+  const activities = slot && staffWindow && staffInboxOpen
+    ? stagePreviewActivityPrompts(process.env, {
+      roomId: room.id, startsAt: slot.startsAt, start: slot.start, opens: staffWindow.opens, closes: staffWindow.closes, now,
+    }) : null
+  const playbackBoundary = staffWindow?.next ?? (slot && (now < slot.start ? slot.start : now < slot.end ? slot.end : null))
+  const boundary = playbackBoundary && activities?.next ? Math.min(playbackBoundary, activities.next) : playbackBoundary
   const cleanAvailable = slot && isCleanRehearsalSlot(slot, process.env) && now >= slot.start && now < slot.end
     ? Boolean(await signCleanRehearsalCut()) : false
   return (
@@ -62,6 +68,15 @@ export default async function Rehearsal() {
       ) : (
         <p role="status">The rehearsal playback window has ended. The private chat remains available for invited participants.</p>
       ))}
+      {activities?.prompt && <section aria-label="Private rehearsal activity" aria-live="polite"
+        className="space-y-2 rounded-2xl border border-border bg-card p-4">
+        <h2 className="font-semibold">{activities.prompt.kind === 'poll' ? 'Audience poll' : 'Stage trivia'}</h2>
+        <p>{activities.prompt.prompt}</p>
+        <ul className="list-none">{activities.prompt.options.map(option =>
+          <li key={option.id}><strong>{option.id.toUpperCase()}.</strong> {option.label}</li>
+        )}</ul>
+        <p className="text-sm text-muted-foreground">Reply in chat with just the option code. The host will announce the result.</p>
+      </section>}
       <section className="flex h-[34rem] flex-col rounded-2xl border border-border bg-card p-4" aria-label="Private rehearsal chat">
         <LoungeRoom roomId={room.id} userId={user.id} displayName={loungeDisplayName(profile.data?.display_name, room.id, user.id)}
           tier="explorer" minPostTier="explorer" isStaff={Boolean(profile.data?.is_staff || profile.data?.is_admin)}

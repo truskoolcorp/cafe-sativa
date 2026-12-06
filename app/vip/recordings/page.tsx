@@ -1,9 +1,7 @@
 'use client'
 import { useEffect,useState } from 'react'
 import Link from 'next/link'
-import { createReplaySelection } from '@/lib/events/vip-replay-selection'
-
-const replayId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
+import { createReplaySelection, vipReplayId } from '@/lib/events/vip-replay-selection'
 
 type Replay={id:string;title:string;description:string|null;release_at:string}
 export default function VIPReplaysPage(){
@@ -16,10 +14,10 @@ export default function VIPReplaysPage(){
  const [playback,setPlayback]=useState<{ id:string; url:string }|null>(null)
  useEffect(()=>{
   let active=true
-  const show=new URLSearchParams(window.location.search).get('show')
-  const target=show && replayId.test(show) ? show.toLowerCase() : null
+  const target=vipReplayId(new URLSearchParams(window.location.search).get('show'))
   setRequested(target)
-  fetch('/api/account/replays',{cache:'no-store'}).then(async r=>{
+  const catalogPath=target ? `/api/account/replays?show=${encodeURIComponent(target)}` : '/api/account/replays'
+  fetch(catalogPath,{cache:'no-store'}).then(async r=>{
    if(!active)return
    if(r.status===401){setSignInRequired(true);setMessage('');return}
    const body=await r.json()

@@ -6,6 +6,7 @@ import { approvedRelease } from '@/lib/content/music-release-contract'
 import { isExistingAhnikaArchive, readStageReplayApprovals, stageReplayAsset, stageReplayDue, stageReplayEventMatches, stageReplayMatches, STAGE_REPLAY_BUCKET, STAGE_REPLAY_COLUMNS } from '@/lib/content/stage-replay'
 import { assertStageAsAiredSource, readStageAsAiredReceipts, readStageReplayEvent } from '@/lib/content/stage-replay-server'
 import { loungeMembershipTier } from '@/lib/lounge-membership'
+import { vipReplayId } from '@/lib/events/vip-replay-selection'
 
 export const dynamic = 'force-dynamic'
 const noStore = {'Cache-Control':'private, no-store'}
@@ -17,13 +18,31 @@ export async function GET(req:NextRequest) {
   if(memberError)return NextResponse.json({error:'Membership could not be checked'},{status:503,headers:noStore})
   const entitled = loungeMembershipTier(member)==='vip' || member?.is_admin===true || user.app_metadata?.cafe_sativa_admin===true
   if(!entitled)return NextResponse.json({entitled:false,items:[]},{headers:noStore})
+  const play=req.nextUrl.searchParams.get('play')
+  const id=vipReplayId(play)
+  if(play!==null && !id)return NextResponse.json({error:'Invalid replay'},{status:400,headers:noStore})
+  const show=vipReplayId(req.nextUrl.searchParams.get('show'))
   const db=createAdminClient()
   const now=new Date().toISOString()
-  const {data,error}=await db.from('cs_vip_recordings').select(STAGE_REPLAY_COLUMNS).eq('status','published').not('approved_at','is',null).lte('release_at',now).order('release_at',{ascending:false}).limit(50)
-  if(error)return NextResponse.json({error:'Replay catalog unavailable'},{status:503,headers:noStore})
-  const id=req.nextUrl.searchParams.get('play')
+  const released=()=>db.from('cs_vip_recordings').select(STAGE_REPLAY_COLUMNS).eq('status','published').not('approved_at','is',null).lte('release_at',now)
+  const readExact=(replayId:string)=>released().eq('id',replayId).maybeSingle()
+  const rows=await (async()=>{
+    if(id){
+      const {data,error}=await readExact(id)
+      return error ? null : data ? [data] : []
+    }
+    const {data,error}=await released().order('release_at',{ascending:false}).limit(50)
+    if(error)return null
+    const recent=data||[]
+    if(!show || recent.some(row=>row.id===show))return recent
+    // A permalink may point to a recording older than the recent catalog.
+    const target=await readExact(show)
+    if(target.error)return null
+    return target.data ? [target.data,...recent] : recent
+  })()
+  if(!rows)return NextResponse.json({error:'Replay catalog unavailable'},{status:503,headers:noStore})
   let stageApprovals: ReturnType<typeof readStageReplayApprovals> = []
-  const stageRows=(data||[]).filter(row=>row.storage_bucket===STAGE_REPLAY_BUCKET && (!id || row.id===id))
+  const stageRows=rows.filter(row=>row.storage_bucket===STAGE_REPLAY_BUCKET)
   if(stageRows.length){
     try { stageApprovals=readStageReplayApprovals(process.env.CS_STAGE_REPLAY_APPROVALS).filter(isExistingAhnikaArchive) } catch { /* A bad legacy manifest does not hide other replays. */ }
     if(process.env.CS_STAGE_AS_AIRED_REPLAY_ENABLED==='true'){
@@ -31,13 +50,12 @@ export async function GET(req:NextRequest) {
       try { stageApprovals.push(...await readStageAsAiredReceipts(db,remaining.map(row=>row.id))) } catch { /* Missing production evidence hides only newly automated replays. */ }
     }
   }
-  const stageApprovalFor=(row: NonNullable<typeof data>[number])=>stageApprovals.find(approval=>stageReplayDue(approval,Date.parse(now))&&stageReplayMatches(approval,row))
-  const items=(data||[]).filter(row=>row.storage_bucket!==STAGE_REPLAY_BUCKET||stageApprovalFor(row))
+  const stageApprovalFor=(row: (typeof rows)[number])=>stageApprovals.find(approval=>stageReplayDue(approval,Date.parse(now))&&stageReplayMatches(approval,row))
+  const items=rows.filter(row=>row.storage_bucket!==STAGE_REPLAY_BUCKET||stageApprovalFor(row))
   if(id){
-    if(!/^[0-9a-f-]{36}$/i.test(id))return NextResponse.json({error:'Invalid replay'},{status:400,headers:noStore})
     const visible=items.find(record=>record.id===id)
     if(!visible)return NextResponse.json({error:'Replay unavailable'},{status:404,headers:noStore})
-    const result=await db.from('cs_vip_recordings').select(STAGE_REPLAY_COLUMNS).eq('id',id).eq('status','published').not('approved_at','is',null).lte('release_at',now).maybeSingle()
+    const result=await readExact(id)
     if(result.error || !result.data)return NextResponse.json({error:'Replay unavailable'},{status:404,headers:noStore})
     if(result.data.storage_bucket!==visible.storage_bucket||result.data.storage_path!==visible.storage_path)return NextResponse.json({error:'Replay unavailable'},{status:404,headers:noStore})
     if(result.data.storage_bucket===STAGE_REPLAY_BUCKET){

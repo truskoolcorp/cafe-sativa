@@ -80,12 +80,12 @@ test('holds before release, on event mismatch or when event changes during verif
   const early = fixture();
   assert.equal(await publishStageReplay(approval, now - 1, early.store), 'not_due');
   assert.deepEqual(early.counts, { verify: 0, insert: 0, saved: 0 });
-  for (const incorrect of [null, { ...event, status: 'cancelled' }, { ...event, status: 'live' }, { ...event, status: 'scheduled' }, { ...event, ends_at: null }, { ...event, category: 'gallery' }, { ...event, slug: 'other-show' }]) {
+  for (const incorrect of [null, { ...event, status: 'canceled' }, { ...event, status: 'live' }, { ...event, status: 'scheduled' }, { ...event, ends_at: null }, { ...event, category: 'gallery' }, { ...event, slug: 'other-show' }]) {
     const target = fixture(null, [incorrect]);
     assert.equal(await publishStageReplay(approval, now, target.store), 'event_held');
     assert.equal(target.counts.insert, 0);
   }
-  const changed = fixture(null, [event, { ...event, status: 'cancelled' }]);
+  const changed = fixture(null, [event, { ...event, status: 'canceled' }]);
   assert.equal(await publishStageReplay(approval, now, changed.store), 'event_held');
   assert.equal(changed.counts.insert, 0);
 });

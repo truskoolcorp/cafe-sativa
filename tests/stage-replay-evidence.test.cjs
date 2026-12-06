@@ -85,11 +85,12 @@ test('recorder gap scan distinguishes event drift and missing, invalid and unrea
   const clear = { missing:0, invalid:0, eventMismatch:0, unavailable:0, capped:false };
   assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline - 1), clear);
   assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline), { ...clear, missing:1 });
-  status = 'cancelled';
+  status = 'canceled';
   assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline), clear);
   assert.equal(playbackLookups, 1);
   for (const drift of [
-    { status:'cancelled', slug:'wrong-stage' },
+    { status:'canceled', slug:'wrong-stage' },
+    { status:'canceled', startsAt:'2026-12-03T07:01:00.000Z' },
     { status:'live' },
     { status:'ended', startsAt:'2026-12-03T07:01:00.000Z' },
     { status:'ended', eventPresent:false },

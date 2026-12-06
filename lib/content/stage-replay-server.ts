@@ -142,8 +142,9 @@ export async function scanRecentStageRecorderGaps(db: Admin, now: number) {
         const { raw, approval } = await readStorageLock(storage, entry, eventId)
         if (now < Date.parse(approval.endsAt) + recorderDeliveryGraceMs) return
         const event = await readStageReplayEvent(db, eventId)
-        // A deliberate cancellation of this exact occurrence needs no recording.
-        if (event?.status === 'cancelled' && stageReplayEventMatches(approval, { ...event, status: 'ended' })) return
+        // "canceled" is the production events enum value. An exact canceled
+        // occurrence is exempt from monitoring only, never replay-eligible.
+        if (event?.status === 'canceled' && stageReplayEventMatches(approval, { ...event, status: 'ended' })) return
         if (!stageReplayEventMatches(approval, event)) {
           counts.eventMismatch++
           return

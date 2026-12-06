@@ -18,6 +18,7 @@ async function privateReceiptStorage(db: Admin) {
 
 type ReceiptStorage = Awaited<ReturnType<typeof privateReceiptStorage>>
 type ReceiptEntry = { name: string; id: string | null; metadata: { size?: unknown } | null }
+type LockEntry = ReceiptEntry & { created_at?: string | null; updated_at?: string | null }
 
 async function downloadSmallJson(storage: ReceiptStorage, prefix: string, entry: ReceiptEntry, limit: number) {
   const bytes = entry.metadata?.size
@@ -33,16 +34,41 @@ async function lookup(storage: ReceiptStorage, prefix: string, name: string) {
   return data.find(item => item.name === name)
 }
 
+function storageMicros(value: unknown): bigint | null {
+  const fields = typeof value === 'string' &&
+    /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2})$/.exec(value)
+  if (!fields || fields[0] !== value) return null
+  const seconds = Date.parse(`${fields[1]}${fields[3]}`)
+  if (!Number.isFinite(seconds)) return null
+  return BigInt(seconds) * BigInt(1000) + BigInt((fields[2] ?? '').padEnd(6, '0'))
+}
+
+async function readStorageLock(storage: ReceiptStorage, entry: LockEntry, eventId: string) {
+  const raw = await downloadSmallJson(storage, STAGE_LOCKED_APPROVAL_PREFIX, entry, MAX_STAGE_PLAYBACK_EVIDENCE_BYTES)
+  const [approval, extra] = readStageReplayApprovals(`[${raw}]`)
+  if (!approval || extra || approval.eventId !== eventId || isExistingAhnikaArchive(approval)) throw Error('Stage recorder approval unavailable')
+  const created = storageMicros(entry.created_at), updated = storageMicros(entry.updated_at)
+  const approved = storageMicros(approval.approvedAt), starts = storageMicros(approval.startsAt)
+  // Self-declared dates are not proof that these bytes were locked before showtime.
+  if (created === null || updated === null || approved === null || starts === null ||
+      !(approved <= created && created <= updated && updated <= starts)) {
+    throw Error('Stage recorder approval was not locked before showtime')
+  }
+  const current = await lookup(storage, STAGE_LOCKED_APPROVAL_PREFIX, entry.name)
+  if (!current || current.id !== entry.id || current.created_at !== entry.created_at ||
+      current.updated_at !== entry.updated_at || current.metadata?.size !== entry.metadata?.size) {
+    throw Error('Stage recorder approval changed during read')
+  }
+  return { approval, raw }
+}
+
 export async function readLockedStageRecorderApproval(db: Admin, id: string) {
   const name = `${id}.json`
   if (!receiptName.test(name)) throw Error('Invalid Stage recorder id')
   const storage = await privateReceiptStorage(db)
   const entry = await lookup(storage, STAGE_LOCKED_APPROVAL_PREFIX, name)
   if (!entry) throw Error('No locked Stage recorder approval')
-  const raw = await downloadSmallJson(storage, STAGE_LOCKED_APPROVAL_PREFIX, entry, MAX_STAGE_PLAYBACK_EVIDENCE_BYTES)
-  const [approval, extra] = readStageReplayApprovals(`[${raw}]`)
-  if (!approval || extra || approval.eventId !== id || approval.approvedAt > approval.startsAt || isExistingAhnikaArchive(approval)) throw Error('Stage recorder approval unavailable')
-  return { approval, raw, storage, name }
+  return { ...await readStorageLock(storage, entry, id), storage, name }
 }
 
 export async function storeStageRecorderReport(db: Admin, id: string, evidence: string, now: number,
@@ -58,6 +84,7 @@ export async function storeStageRecorderReport(db: Admin, id: string, evidence: 
   }
   if ((await verify(stageReplayAsset(approval))).length !== mediaBytes) throw Error('Stage master size differs from recorder')
   if (!stageReplayEventMatches(approval, await readStageReplayEvent(db, id))) throw Error('Stage event has changed')
+  if ((await readLockedStageRecorderApproval(db, id)).raw !== raw) throw Error('Stage recorder approval changed during verification')
   const { error } = await storage.upload(`${STAGE_PRODUCTION_PLAYBACK_PREFIX}/${name}`, evidence, { contentType: 'application/json', upsert: false })
   if (!error) return 'recorded'
   const raced = await lookup(storage, STAGE_PRODUCTION_PLAYBACK_PREFIX, name)
@@ -76,8 +103,8 @@ async function deriveFromPrivateSources(storage: ReceiptStorage, evidence: Recei
   if (!eventId) throw Error('Invalid Stage playback evidence name')
   const locked = await lookup(storage, STAGE_LOCKED_APPROVAL_PREFIX, evidence.name)
   if (!locked) throw Error('No locked Stage approval')
-  const [approval, playback] = await Promise.all([
-    downloadSmallJson(storage, STAGE_LOCKED_APPROVAL_PREFIX, locked, MAX_STAGE_PLAYBACK_EVIDENCE_BYTES),
+  const [{ raw: approval }, playback] = await Promise.all([
+    readStorageLock(storage, locked, eventId),
     downloadSmallJson(storage, STAGE_PRODUCTION_PLAYBACK_PREFIX, evidence, MAX_STAGE_PLAYBACK_EVIDENCE_BYTES),
   ])
   return (requireRelease ? makeStageAsAiredReceipt : readStageProductionPlayback)(approval, playback, eventId, now)
@@ -112,10 +139,8 @@ export async function scanRecentStageRecorderGaps(db: Admin, now: number) {
       try {
         const eventId = receiptName.exec(entry.name)?.[1]
         if (!eventId) return
-        const raw = await downloadSmallJson(storage, STAGE_LOCKED_APPROVAL_PREFIX, entry, MAX_STAGE_PLAYBACK_EVIDENCE_BYTES)
-        const [approval, extra] = readStageReplayApprovals(`[${raw}]`)
-        if (!approval || extra || approval.eventId !== eventId || approval.approvedAt > approval.startsAt) throw Error('Invalid locked recorder approval')
-        if (isExistingAhnikaArchive(approval) || now < Date.parse(approval.endsAt) + recorderDeliveryGraceMs) return
+        const { raw, approval } = await readStorageLock(storage, entry, eventId)
+        if (now < Date.parse(approval.endsAt) + recorderDeliveryGraceMs) return
         const event = await readStageReplayEvent(db, eventId)
         // A deliberate cancellation of this exact occurrence needs no recording.
         if (event?.status === 'cancelled' && stageReplayEventMatches(approval, { ...event, status: 'ended' })) return

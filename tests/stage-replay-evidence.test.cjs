@@ -33,6 +33,7 @@ const approval = {
 const timeline = [ ['intro', 0, 28_000], ['handoff', 28_000, 30_000], ['performance', 30_000, 129_700], ['closing', 129_700, 132_000] ]
   .map(([kind, startMs, endMs]) => ({ kind, startMs, endMs, source: 'production_master', privateDebug: 'do-not-copy' }));
 const finished = '2026-12-03T07:02:13.000Z';
+const originalLock = { created_at: '2026-12-02T09:00:00.123456+00:00', updated_at: '2026-12-02T09:00:00.123456+00:00' };
 const deploymentId = 'dpl_TestFixture';
 const session = (n) => ({ sessionRef: `sessionfixture${n}`, viewerRef: `viewerfixture${n}`, signedIn: true, outcome: 'completed', deploymentId,
   mediaSha256: sha256, firstFrameAt: '2026-12-03T07:00:01.000Z', endedAt: finished, observedAt: '2026-12-03T07:03:00.000Z', audioConfirmed: true, endedConfirmed: true, playedRangesMs: [[0, 132_000]] });
@@ -50,13 +51,17 @@ test('recorder gap scan distinguishes event drift and missing, invalid and unrea
   let playbackRaw = JSON.stringify(evidence);
   const raw = JSON.stringify({ ...approval, releaseAt: '2026-12-05T07:10:00.000Z' });
   const name = `${eventId}.json`;
-  const item = { id: 'locked', name, metadata: { size: Buffer.byteLength(raw) } };
+  const item = { id: 'locked', name, ...originalLock, metadata: { size: Buffer.byteLength(raw) } };
   const db = {
     storage: {
       getBucket: async () => ({ data: { public: false } }),
       from: () => ({
         list: async (prefix, options) => {
           if (prefix === 'locked-stage-approvals-v1') {
+            if (options.search) {
+              assert.equal(options.search, name);
+              return { data: [item] };
+            }
             assert.equal(options.limit, 11);
             return { data: [item, ...Array.from({length:scanCapped ? 10 : 0}, (_, i) => ({ name:`folder-${i}` }))] };
           }
@@ -107,6 +112,11 @@ test('recorder gap scan distinguishes event drift and missing, invalid and unrea
   sourceReadFailed = true;
   scanCapped = true;
   assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline), { ...clear, unavailable:1, capped:true });
+  sourceReadFailed = false;
+  item.updated_at = '2026-12-03T07:00:00.000001Z';
+  const lookupsBefore = playbackLookups;
+  assert.deepEqual(await scanRecentStageRecorderGaps(db, deadline), { ...clear, unavailable:1, capped:true });
+  assert.equal(playbackLookups, lookupsBefore);
 });
 
 test('independent evidence produces a deterministic private receipt, with no viewer or debug data', () => {
@@ -174,11 +184,15 @@ test('private recorder saves completed evidence before a delayed release; the wo
   const delayedApproval = { ...approval, releaseAt: '2026-12-05T07:10:00.000Z' };
   const release = Date.parse(delayedApproval.releaseAt);
   const objects = new Map([[approvalPath, JSON.stringify(delayedApproval)]]);
-  let status = 'scheduled', publicBucket = false, uploads = 0;
+  let status = 'scheduled', publicBucket = false, uploads = 0, lock = { ...originalLock };
+  let replaceWhileDownloading = false;
   const storage = {
     list: async (prefix, { search } = {}) => ({ data: [...objects.entries()].filter(([key]) => key.startsWith(`${prefix}/`) && (!search || key.endsWith(`/${search}`)))
-      .map(([key, value]) => ({ name: key.split('/').at(-1), id: 'test-storage-id', metadata: { size: Buffer.byteLength(value) } })) }),
-    download: async (key) => ({ data: objects.has(key) ? new Blob([objects.get(key)]) : null }),
+      .map(([key, value]) => ({ name: key.split('/').at(-1), id: 'test-storage-id', ...(key === approvalPath ? lock : {}), metadata: { size: Buffer.byteLength(value) } })) }),
+    download: async (key) => {
+      if (key === approvalPath && replaceWhileDownloading) lock.updated_at = '2026-12-03T07:00:00.001Z';
+      return { data: objects.has(key) ? new Blob([objects.get(key)]) : null };
+    },
     upload: async (key, value, options) => {
       assert.ok([outputPath, sourcePath].includes(key));
       assert.equal(options.upsert, false);
@@ -199,6 +213,28 @@ test('private recorder saves completed evidence before a delayed release; the wo
   assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, now), { prepared: 0, held: 0, capped: false });
   assert.equal(uploads, 0);
   status = 'completed';
+  for (const timestamps of [
+    { created_at: null },
+    { updated_at: 'not-a-timestamp' },
+    { created_at: '2026-12-03T07:00:00.000001Z', updated_at: '2026-12-03T07:00:00.000001Z' },
+    { updated_at: '2026-12-03T08:00:00.000001+01:00' },
+    { created_at: '2026-12-01T08:00:00.000Z' },
+    { updated_at: '2026-12-02T08:00:00.000Z' },
+  ]) {
+    lock = { ...originalLock, ...timestamps };
+    await assert.rejects(storeStageRecorderReport(db, eventId, rawEvidence, now, verify), /not locked before showtime/);
+  }
+  lock = { ...originalLock };
+  replaceWhileDownloading = true;
+  await assert.rejects(storeStageRecorderReport(db, eventId, rawEvidence, now, verify), /changed during read/);
+  replaceWhileDownloading = false;
+  lock = { ...originalLock };
+  await assert.rejects(storeStageRecorderReport(db, eventId, rawEvidence, now, async () => {
+    lock.updated_at = '2026-12-03T07:15:00.000Z';
+    return { length: 430_000 };
+  }), /not locked before showtime/);
+  assert.equal(uploads, 0);
+  lock = { ...originalLock };
   await assert.rejects(storeStageRecorderReport(db, eventId, rawEvidence, Date.parse(approval.endsAt) - 1, verify), /window has not ended/);
   await assert.rejects(storeStageRecorderReport(db, eventId, rawEvidence, now, async () => ({ length: 100 })), /size differs/);
   assert.equal(await storeStageRecorderReport(db, eventId, rawEvidence, now, verify), 'recorded');
@@ -208,11 +244,17 @@ test('private recorder saves completed evidence before a delayed release; the wo
   assert.equal(objects.has(outputPath), false);
   assert.equal(uploads, 1);
   assert.equal(await publishStageReplay(delayedApproval, release - 1, {}), 'not_due');
+  lock.updated_at = '2026-12-03T07:00:00.001Z';
+  assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, release), { prepared: 0, held: 1, capped: false });
+  lock = { ...originalLock };
   assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, release), { prepared: 1, held: 0, capped: false });
   assert.equal((await assertStageAsAiredSource(db, eventId, release)).mediaBytes, 430_000);
   await assert.rejects(assertStageAsAiredSource(db, eventId, release - 1), /release is not due/);
   assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, release + 1), { prepared: 0, held: 0, capped: false });
   assert.equal(uploads, 2);
+  lock.updated_at = '2026-12-03T07:00:00.000001Z';
+  await assert.rejects(assertStageAsAiredSource(db, eventId, release), /not locked before showtime/);
+  lock = { ...originalLock };
   objects.delete(sourcePath);
   await assert.rejects(assertStageAsAiredSource(db, eventId, release), /Missing Stage playback source/);
   publicBucket = true;

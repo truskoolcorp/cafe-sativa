@@ -48,8 +48,13 @@ while the room is open; the performer timing checks must straddle the exact cue 
 
 Use per-run salted digests for role/account, session and shared subject identifiers, and a
 different SHA-256 for each retained observation. The viewers and moderator must be different
-accounts, not merely different tabs. Correlate the private question, spam target and reviewed
-reply to their own shared subject digests, with a separate observation for each role. Keep
+accounts, not merely different tabs. Use separate subject digests for the before-set private
+exchange, the spam target, the ordinary reported message, and the sensitive question. Don't
+combine the last two in one observation: capture each submission from Viewer A, each queue
+entry from the moderator, and Viewer B's separate checks that the ordinary message remains
+visible, unscoped review is denied, and the sensitive question is not visible. Bind the saved
+moderator answer and both viewers' delivery/isolation observations to that same sensitive
+question digest. Keep
 source records privately; never include user IDs, authenticators, cookies, message text or
 recording URLs in the packet. This tool never contacts the site or database. Its best result
 is `ready_for_manual_review`: it checks consistency, not authenticity. An operator must

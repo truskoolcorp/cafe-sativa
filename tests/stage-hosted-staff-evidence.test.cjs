@@ -21,8 +21,13 @@ const observations = [
   ['spam_report_persisted','moderator',startMs,102],
   ['spam_hidden_viewer_a','viewerA',startMs,102],
   ['spam_hidden_viewer_b','viewerB',startMs,102],
-  ['sensitive_question_and_report_queued','moderator',startMs],
-  ['unscoped_review_denied','viewerB',startMs],
+  ['ordinary_report_submitted','viewerA',startMs,104],
+  ['ordinary_report_queued','moderator',startMs+1,104],
+  ['ordinary_message_still_visible','viewerB',startMs+2,104],
+  ['unscoped_review_denied','viewerB',startMs+2,104],
+  ['sensitive_question_submitted','viewerA',startMs,103],
+  ['sensitive_question_queued','moderator',startMs+1,103],
+  ['sensitive_question_filtered','viewerB',startMs+2,103],
   ['ahnika_after','viewerA',endMs],
   ['truthful_direct_ai_answer','viewerA',endMs],
   ['ordinary_reply_without_ai_claim','viewerB',endMs],
@@ -78,4 +83,25 @@ test('a request that starts during the performance is not an across-kickoff obse
   const rows=observations.map(r=>r.check==='ahnika_inflight_blocked'?{...r,startedMs:startMs}:r)
   assert.equal(reviewStageStaffEvidence(binding,{...packet,observations:rows},closes).state,'held')
   assert.equal(reviewStageStaffEvidence(binding,packet,closes-1).state,'held')
+})
+
+test('ordinary reports and sensitive questions need separate cross-account evidence', () => {
+  for (const check of ['ordinary_report_submitted','ordinary_report_queued','ordinary_message_still_visible',
+    'sensitive_question_submitted','sensitive_question_queued','sensitive_question_filtered']) {
+    const partial = observations.filter(r => r.check !== check)
+    assert.deepEqual(reviewStageStaffEvidence(binding, {...packet, observations:partial}, closes).missing,[check])
+  }
+  for (const [check, changes] of [
+    ['ordinary_report_queued',{subjectDigest:digest(103)}],
+    ['ordinary_message_still_visible',{observedMs:startMs}],
+    ['unscoped_review_denied',{observedMs:startMs}],
+    ['sensitive_question_filtered',{observedMs:startMs}],
+    ['moderator_private_reply_saved',{subjectDigest:digest(120)}],
+    ['moderator_private_reply_saved',{observedMs:endMs+1}],
+    ['sensitive_question_queued',{observedMs:endMs+1}],
+    ['ordinary_report_queued',{check:'sensitive_question_and_report_queued'}],
+  ]) {
+    const rows = observations.map(r => r.check === check ? {...r,...changes} : r)
+    assert.equal(reviewStageStaffEvidence(binding, {...packet, observations:rows}, closes).state,'held')
+  }
 })

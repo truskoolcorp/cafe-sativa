@@ -12,8 +12,13 @@ const required = {
   spam_report_persisted: ['moderator', 'open'],
   spam_hidden_viewer_a: ['viewerA', 'open'],
   spam_hidden_viewer_b: ['viewerB', 'open'],
-  sensitive_question_and_report_queued: ['moderator', 'open'],
+  ordinary_report_submitted: ['viewerA', 'open'],
+  ordinary_report_queued: ['moderator', 'open'],
+  ordinary_message_still_visible: ['viewerB', 'open'],
   unscoped_review_denied: ['viewerB', 'open'],
+  sensitive_question_submitted: ['viewerA', 'open'],
+  sensitive_question_queued: ['moderator', 'open'],
+  sensitive_question_filtered: ['viewerB', 'open'],
   ahnika_after: ['viewerA', 'after'],
   truthful_direct_ai_answer: ['viewerA', 'after'],
   ordinary_reply_without_ai_claim: ['viewerB', 'after'],
@@ -66,7 +71,17 @@ const roles: readonly Role[] = ['viewerA', 'viewerB', 'moderator']
 const groups: readonly (readonly Check[])[] = [
   ['ahnika_before', 'private_question_filtered'],
   ['spam_report_persisted', 'spam_hidden_viewer_a', 'spam_hidden_viewer_b'],
-  ['moderator_private_reply_saved', 'moderator_private_reply_received', 'moderator_private_reply_filtered'],
+  ['ordinary_report_submitted', 'ordinary_report_queued', 'ordinary_message_still_visible', 'unscoped_review_denied'],
+  ['sensitive_question_submitted', 'sensitive_question_queued', 'sensitive_question_filtered',
+    'moderator_private_reply_saved', 'moderator_private_reply_received', 'moderator_private_reply_filtered'],
+]
+const mustFollow: readonly (readonly [Check, Check])[] = [
+  ['ordinary_report_queued', 'ordinary_message_still_visible'],
+  ['ordinary_report_queued', 'unscoped_review_denied'],
+  ['sensitive_question_queued', 'sensitive_question_filtered'],
+  ['sensitive_question_queued', 'moderator_private_reply_saved'],
+  ['moderator_private_reply_saved', 'moderator_private_reply_received'],
+  ['moderator_private_reply_saved', 'moderator_private_reply_filtered'],
 ]
 const digest = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) && value.length === 64
 const time = (value: number) => Number.isSafeInteger(value) && value > 0
@@ -127,6 +142,10 @@ export function reviewStageStaffEvidence(binding: Binding, packet: Packet, now: 
   for (const [first, ...later] of groups) {
     const sourceTime = matched.get(first)
     if (sourceTime !== undefined && later.some(check => (matched.get(check) ?? sourceTime) < sourceTime)) return held('observations')
+  }
+  for (const [first, later] of mustFollow) {
+    const sourceTime = matched.get(first)
+    if (sourceTime !== undefined && (matched.get(later) ?? sourceTime) < sourceTime) return held('observations')
   }
   const missing = keys.filter(key => !matched.has(key))
   return missing.length ? held('observations', missing) : { state: 'ready_for_manual_review' as const }

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { cronAuthorized, isContentAdmin } from '@/lib/content/auth'
-import { approvedAsset, CanonicalAsset, compileShot, CONTENT_POLICY } from '@/lib/content/policy'
+import { approvedAsset, CanonicalAsset, compileShot, CONTENT_POLICY, requiresCanonicalVenueReuse, venueReuseSourceAllowed } from '@/lib/content/policy'
 
 const BASE = 'https://api.dev.runwayml.com/v1'
 
@@ -112,9 +112,10 @@ export async function processContent(req: NextRequest, pilot = false, collectOnl
     if (!rooms.length) return NextResponse.json({submitted:0,reason:'No approved room references',blocked:missing.length})
     // Website-only stills are neither reusable footage nor provider activity.
     // An approved still must not clear the hold on another outstanding take.
-    const activity=await db.from('cs_content_jobs').select('canonical_asset_id,status,qa_approved_by,qa_approved_at,output_url,estimated_cost_cents').not('slot_key','like','canonical-still:%').in('canonical_asset_id',approved.map(asset=>asset.id)).in('status',['submitting','generating','pending_qa','submission_unknown','failed','approved','scheduled','published']).limit(1000)
+    const activity=await db.from('cs_content_jobs').select('canonical_asset_id,status,qa_approved_by,qa_approved_at,output_url,estimated_cost_cents,policy_version,blocker').not('slot_key','like','canonical-still:%').in('canonical_asset_id',approved.map(asset=>asset.id)).in('status',['submitting','generating','pending_qa','submission_unknown','failed','approved','scheduled','published']).limit(1000)
     if(activity.error)throw activity.error
-    const reusableMasters=new Set((activity.data || []).filter(row=>['approved','scheduled','published'].includes(row.status) && row.qa_approved_by && row.qa_approved_at && row.output_url).map(row=>row.canonical_asset_id))
+    const roomByMaster = new Map(approved.map(asset => [asset.id, asset.subject]))
+    const reusableMasters=new Set((activity.data || []).filter(row=>['approved','scheduled','published'].includes(row.status) && row.qa_approved_by && row.qa_approved_at && row.output_url && venueReuseSourceAllowed(roomByMaster.get(row.canonical_asset_id) ?? '', row)).map(row=>row.canonical_asset_id))
     const busyMasters=new Set((activity.data || []).filter(row=>!reusableMasters.has(row.canonical_asset_id)).map(row=>row.canonical_asset_id))
     const eligible=(waiting.data || []).filter(job=>{
       const asset=approved.find(asset=>asset.subject===job.room)
@@ -143,10 +144,13 @@ export async function processContent(req: NextRequest, pilot = false, collectOnl
     }
     if (!approvedAsset(asset) || !asset) return block(`Approved canonical keyframe missing for ${job.room}`)
     if (job.policy_version !== CONTENT_POLICY.version) return block('Job uses an outdated content policy')
-    const reusable = await db.from('cs_content_jobs').select('output_url').eq('canonical_asset_id', asset.id)
+    const strictReuse = requiresCanonicalVenueReuse(job.room)
+    const candidates = db.from('cs_content_jobs').select('output_url,policy_version,blocker').eq('canonical_asset_id', asset.id)
       .not('slot_key', 'like', 'canonical-still:%')
       .in('status', ['approved','scheduled','published']).not('qa_approved_by', 'is', null)
-      .not('qa_approved_at', 'is', null).not('output_url', 'is', null).limit(1)
+      .not('qa_approved_at', 'is', null).not('output_url', 'is', null)
+    if (strictReuse) candidates.eq('room', job.room).eq('policy_version', CONTENT_POLICY.version).is('blocker', null)
+    const reusable = await candidates.limit(1)
     if (reusable.error) throw reusable.error
     if (reusable.data?.[0]?.output_url) {
       const reused = await db.from('cs_content_jobs').update({
@@ -156,6 +160,7 @@ export async function processContent(req: NextRequest, pilot = false, collectOnl
       if (reused.error) throw reused.error
       return NextResponse.json({ submitted: 0, reused: 1, job_id: job.id })
     }
+    if (strictReuse && reusableMasters.has(asset.id)) return block('Canonical media approval no longer matches; no paid retry')
     const origin = process.env.NEXT_PUBLIC_SUPABASE_URL
     if (!origin || !asset.url.startsWith(`${origin.replace(/\/$/, '')}/storage/v1/object/public/cafe-sativa-canon/`)) return block('Canonical must be in the verified venue reference bucket')
     const reference = await fetch(asset.url, { redirect: 'error', signal: AbortSignal.timeout(10_000) })

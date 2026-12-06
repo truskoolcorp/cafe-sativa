@@ -30,6 +30,15 @@ function fixture(options={}) {
  ({jobs,source})=>jobs.push({...source,id:'pending',status:'pending_qa'}),
  ]) {f=fixture({configure});assert.equal((await f.run()).reused,0);}
  f=fixture({configure:({source})=>Object.assign(source,{policy_version:'2026-10-07',blocker:'Owner visual override by owner: reviewed'})});assert.equal((await f.run()).reused,1);
+ for (const room of ['stage','gallery']) {
+  const forRoom=({asset,draft,source})=>{asset.subject=room;draft.room=room;source.room=room;source.blocker=null};
+  f=fixture({configure:forRoom});assert.equal((await f.run()).reused,1,'Current canonical approval remains reusable');
+  for (const oldPolicy of [false,true]) {
+   f=fixture({configure:parts=>{forRoom(parts);Object.assign(parts.source,{policy_version:oldPolicy?'2026-10-07':version,blocker:'Owner visual override by owner: conceptual only'})}});
+   assert.equal((await f.run()).reused,0,'Concept-only approval must stay on its original placement');
+   assert.equal(f.draft.status,'planned');assert.equal(f.source.status,'approved');assert.equal(f.writes.length,0);
+  }
+ }
  f=fixture({beforeWrite:({draft})=>draft.updated_at='changed'});assert.equal((await f.run()).reused,0);
  f=fixture({configure:({jobs,source})=>{jobs.unshift(...Array.from({length:1001},(_,i)=>({...source,id:'unrelated'+i,room:'gallery',canonical_asset_id:'other'})));jobs.push({...source,id:'late-pending',status:'pending_qa'})}});assert.equal((await f.run()).reused,0,'Pending sibling beyond unrelated historical rows must block reuse');
  console.log('PASS: QA, policy, canonical, ambiguity, private path, queue and target CAS checks; only pending-QA fields written.');

@@ -17,6 +17,16 @@ export const CONTENT_POLICY = {
   ],
 } as const
 
+export function requiresCanonicalVenueReuse(room: string) {
+  return room === 'stage' || room === 'gallery'
+}
+
+// A one-off visual exception approves that use, not the source as a master.
+export function venueReuseSourceAllowed(room: string, source: { policy_version?: string | null; blocker?: string | null }) {
+  return !requiresCanonicalVenueReuse(room) ||
+    (source.policy_version === CONTENT_POLICY.version && source.blocker === null)
+}
+
 export type CanonicalAsset = {
   id: string; kind: 'venue' | 'character' | 'logo'; subject: string
   url: string; sha256: string; version: string; approved_by: string | null

@@ -1,8 +1,8 @@
 import { createAdminClient } from '@/lib/supabase/admin'
-import { approvedAsset, CanonicalAsset, CONTENT_POLICY } from '@/lib/content/policy'
+import { approvedAsset, CanonicalAsset, CONTENT_POLICY, venueReuseSourceAllowed } from '@/lib/content/policy'
 
 const privateClip = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.mp4$/i
-const approvedSource = (job: any) => !job.slot_key?.startsWith('canonical-still:') && ['approved','scheduled','published'].includes(job.status) && job.qa_approved_by && job.qa_approved_at && privateClip.test(job.output_url || '') && (job.policy_version===CONTENT_POLICY.version || (job.policy_version==='2026-10-07' && typeof job.blocker==='string' && job.blocker.startsWith('Owner visual override by ')))
+const approvedSource = (job: any) => !job.slot_key?.startsWith('canonical-still:') && ['approved','scheduled','published'].includes(job.status) && job.qa_approved_by && job.qa_approved_at && privateClip.test(job.output_url || '') && venueReuseSourceAllowed(job.room, job) && (job.policy_version===CONTENT_POLICY.version || (job.policy_version==='2026-10-07' && typeof job.blocker==='string' && job.blocker.startsWith('Owner visual override by ')))
 
 // Prepare only a private review draft. Final QA and publication gates remain
 // mandatory; these reads are deliberately not a publication authorization.

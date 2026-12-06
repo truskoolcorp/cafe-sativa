@@ -100,6 +100,8 @@ Chat requires authenticated moderator controls, rate limiting, block/remove capa
 
 Reusable Stage plans may define poll and trivia cues as offsets from the approved performance start. Keep the cue plan server-side; audience responses must be scoped to the exact signed-in room and show, and a trivia answer may be sent only after both its reveal time and a confirmed reveal for that cue. The chat tally can use a complete server-side snapshot: a signed-in attendee's first visible, in-window, stand-alone option ID counts, and the output contains only aggregate option totals. It holds on partial or contradictory inputs. The model does not read chat on its own, open a widget, or prove moderated participation. Until those checks are hosted and verified, use the approved chat fallback and host-led tally.
 
+Automatic Stage/Gallery clip reuse requires a clean approval under the current canon policy. Owner-approved conceptual placements are preserved, but their clip approvals do not qualify as reusable canonical footage or authorize a paid retry.
+
 The protected rehearsal can optionally show timed poll/trivia prompts above chat. This is off by default, has no public event path, and does not record votes or auto-reveal answers. Only after an authorized private rehearsal is confirmed may its operator set `STAGE_STAFF_PREVIEW_ACTIVITIES_ENABLED=true` and supply reviewed `STAGE_STAFF_PREVIEW_ACTIVITY_PLAN` JSON as `{ roomId, startsAt, plan }` in Preview. The room, exact UTC start, doors offset and close offset must match the signed-in staff rehearsal window. Use standalone option codes in chat and keep the host-led tally and reveal.
 
 ## Commerce and attribution

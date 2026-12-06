@@ -2,15 +2,14 @@
 const { createHash } = require('node:crypto')
 const { readFileSync } = require('node:fs')
 const { hasUnreviewedPostOptions } = require('./stage-metricool-receipt.cjs')
+const { STAGE_METRICOOL_ACCOUNT, checkStageMetricoolAccount } = require('../lib/content/stage-metricool-account.ts')
 
-const brandId = '7605217'
-const timezone = 'America/Chicago'
+const { brandId, timezone } = STAGE_METRICOOL_ACCOUNT
 const MAX_EXPORT_AGE_MS = 15 * 60_000
 const id = /^\d{1,20}$/
 const uuid = /^-?\d{1,20}$/
 const sha256 = /^[a-f0-9]{64}$/
 const asset = /^https:\/\/static\.metricool\.com\/planner\/\d{6}\/7605217-file-[\w.-]+$/
-const handle = /^[a-z0-9._]{1,30}$/
 const ref = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/
 const clock = new Intl.DateTimeFormat('en-CA', {
   timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',
@@ -36,6 +35,13 @@ function captureStageApprovals(manifest, snapshot, now = Date.now()) {
       !manifest.approvals.length || !Array.isArray(snapshot?.data) || !(captured <= now) || !Number.isFinite(now)) {
     throw new Error('Reviewed manifest and timestamped Café Sativa export required')
   }
+  const settingsCaptured = utc(snapshot.settingsCapturedAt)
+  if (!(settingsCaptured <= now && now - settingsCaptured <= MAX_EXPORT_AGE_MS)) {
+    throw new Error('Fresh, separately captured Metricool brand settings required')
+  }
+  const connection = checkStageMetricoolAccount(snapshot.brandSettings)
+  if (connection.state !== 'matched') throw new Error('Café Sativa Metricool account preflight held')
+  const { facebookAccountId, instagramUsername } = connection.account
   const seenIds = new Set()
   const seenUuids = new Set()
   const audit = []
@@ -51,8 +57,8 @@ function captureStageApprovals(manifest, snapshot, now = Date.now()) {
     if (now - captured > MAX_EXPORT_AGE_MS) fail('provider export is stale; capture a fresh pending export')
     const dateTime = local(scheduled)
     if (local(scheduled - 3_600_000) === dateTime || local(scheduled + 3_600_000) === dateTime) fail('ambiguous Central time')
-    if (network === 'facebook' ? !matches(id, expectedFacebookPageId) || snapshot.facebookPageId !== expectedFacebookPageId :
-      !matches(handle, expectedInstagramUsername) || snapshot.instagramUsername !== expectedInstagramUsername) fail('account mismatch')
+    if (network === 'facebook' ? expectedFacebookPageId !== facebookAccountId :
+      expectedInstagramUsername !== instagramUsername) fail('account mismatch')
     const found = snapshot.data.filter(p => numeric(p?.id) === postId || p?.uuid === postUuid)
     if (found.length !== 1) fail('scheduled post is missing or ambiguous')
     const [post] = found
@@ -72,7 +78,7 @@ function captureStageApprovals(manifest, snapshot, now = Date.now()) {
     return { postId, postUuid, network, captionSha256: createHash('sha256').update(caption).digest('hex'), scheduledAt, mediaUrl,
       ...(network === 'facebook' ? { expectedFacebookPageId } : {}) }
   })
-  return { brandId, capturedAt: snapshot.capturedAt, bindings, audit }
+  return { brandId, capturedAt: snapshot.capturedAt, settingsCapturedAt: snapshot.settingsCapturedAt, bindings, audit }
 }
 
 if (require.main === module) {

@@ -1,7 +1,7 @@
 import 'server-only'
 import { ahnikaLegacyReplayEnd } from '@/lib/events/ahnika-premiere-window'
 import type { createAdminClient } from '@/lib/supabase/admin'
-import { isExistingAhnikaArchive, MAX_STAGE_AS_AIRED_BYTES, readStageAsAiredApproval, readStageReplayApprovals, stageReplayDue, stageReplayEventMatches, stageReplayAsset, STAGE_AS_AIRED_PREFIX, STAGE_REPLAY_BUCKET, type StageReplayApproval } from '@/lib/content/stage-replay'
+import { isExistingAhnikaArchive, MAX_STAGE_AS_AIRED_BYTES, readStageAsAiredApproval, readStageReplayApprovals, stageReplayDue, stageReplayEventCanceled, stageReplayEventMatches, stageReplayAsset, STAGE_AS_AIRED_PREFIX, STAGE_REPLAY_BUCKET, type StageReplayApproval } from '@/lib/content/stage-replay'
 import { makeStageAsAiredReceipt, readStageProductionPlayback, MAX_STAGE_PLAYBACK_EVIDENCE_BYTES, STAGE_LOCKED_APPROVAL_PREFIX, STAGE_PRODUCTION_PLAYBACK_PREFIX } from '@/lib/content/stage-replay-evidence'
 
 type Admin = ReturnType<typeof createAdminClient>
@@ -142,9 +142,9 @@ export async function scanRecentStageRecorderGaps(db: Admin, now: number) {
         const { raw, approval } = await readStorageLock(storage, entry, eventId)
         if (now < Date.parse(approval.endsAt) + recorderDeliveryGraceMs) return
         const event = await readStageReplayEvent(db, eventId)
-        // "canceled" is the production events enum value. An exact canceled
-        // occurrence is exempt from monitoring only, never replay-eligible.
-        if (event?.status === 'canceled' && stageReplayEventMatches(approval, { ...event, status: 'ended' })) return
+        // An exact canceled occurrence needs no recorder report and remains
+        // ineligible for replay.
+        if (stageReplayEventCanceled(approval, event)) return
         if (!stageReplayEventMatches(approval, event)) {
           counts.eventMismatch++
           return
@@ -171,24 +171,29 @@ export async function prepareRecentStageAsAiredReceipt(db: Admin, now: number) {
   if (error || !data) throw Error('Stage production playback scan failed')
   const candidates = data.slice(0, scanLimit)
   const offset = candidates.length ? Math.floor(now / (15 * 60 * 1000)) % candidates.length : 0
-  let held = 0
+  let held = 0, canceled = 0
   for (const candidate of [...candidates.slice(offset), ...candidates.slice(0, offset)]) {
     try {
       if (!receiptName.test(candidate.name) || !candidate.id) throw Error('Invalid Stage playback object')
       if (await lookup(storage, STAGE_AS_AIRED_PREFIX, candidate.name)) continue
       const { approval, receipt } = await deriveFromPrivateSources(storage, candidate, now, false)
       if (!stageReplayDue(approval, now)) continue
-      if (!stageReplayEventMatches(approval, await readStageReplayEvent(db, approval.eventId))) throw Error('Stage event not completed')
+      const event = await readStageReplayEvent(db, approval.eventId)
+      if (stageReplayEventCanceled(approval, event)) {
+        canceled++
+        continue
+      }
+      if (!stageReplayEventMatches(approval, event)) throw Error('Stage event not completed')
       if (Buffer.byteLength(receipt) > MAX_STAGE_AS_AIRED_BYTES) throw Error('Stage receipt too large')
       const { error: writeError } = await storage.upload(`${STAGE_AS_AIRED_PREFIX}/${candidate.name}`, receipt, { contentType: 'application/json', upsert: false })
       if (writeError) {
         const existing = await lookup(storage, STAGE_AS_AIRED_PREFIX, candidate.name)
         if (!existing || await downloadSmallJson(storage, STAGE_AS_AIRED_PREFIX, existing, MAX_STAGE_AS_AIRED_BYTES) !== receipt) throw Error('Stage receipt write not confirmed')
       }
-      return { prepared: 1, held, capped: data.length > scanLimit }
+      return { prepared: 1, held, canceled, capped: data.length > scanLimit }
     } catch { held++ }
   }
-  return { prepared: 0, held, capped: data.length > scanLimit }
+  return { prepared: 0, held, canceled, capped: data.length > scanLimit }
 }
 
 export async function readStageAsAiredReceipts(db: Admin, ids: string[]) {

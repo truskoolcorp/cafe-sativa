@@ -158,6 +158,11 @@ after the scheduled start if there is no end. A hold on a stale listing does
 not imply a successful broadcast or promise a replay. Reconciliation reports
 the stale record without inventing an end time or changing its status.
 
+An exact production cancellation is terminal for replay reconciliation.
+The worker records the cancellation without preparing or registering a new
+replay, even if private playback evidence already exists. A canceled row that
+does not match the approved occurrence is still held for review.
+
 ## Automation and safety rules
 
 - Metricool brand 7605217 is the primary Café Sativa social scheduler.

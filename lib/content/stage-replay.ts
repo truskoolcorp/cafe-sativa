@@ -136,6 +136,12 @@ export function stageReplayEventMatches(approval: Approval, event: StageEvent | 
     event.ends_at && Date.parse(event.ends_at) === Date.parse(approval.endsAt))
 }
 
+// Only a cancellation of this exact occurrence is terminal. Drift in category,
+// slot or program identity is still a reconciliation hold.
+export function stageReplayEventCanceled(approval: Approval, event: StageEvent | null) {
+  return event?.status === 'canceled' && stageReplayEventMatches(approval, { ...event, status: 'ended' })
+}
+
 type ReplayStore = {
   readReplay(id: string): Promise<Partial<ReplayRow> | null>;
   readEvent(id: string): Promise<StageEvent | null>;
@@ -145,11 +151,15 @@ type ReplayStore = {
 
 export async function publishStageReplay(approval: Approval, now: number, store: ReplayStore) {
   if (!stageReplayDue(approval, now)) return 'not_due'
-  if (!stageReplayEventMatches(approval, await store.readEvent(approval.eventId))) return 'event_held'
+  const event = await store.readEvent(approval.eventId)
+  if (stageReplayEventCanceled(approval, event)) return 'event_canceled'
+  if (!stageReplayEventMatches(approval, event)) return 'event_held'
   const existing = await store.readReplay(approval.eventId)
   if (existing) return stageReplayMatches(approval, existing) ? 'already_registered' : 'identity_conflict'
   await store.verify(stageReplayAsset(approval))
-  if (!stageReplayEventMatches(approval, await store.readEvent(approval.eventId))) return 'event_held'
+  const current = await store.readEvent(approval.eventId)
+  if (stageReplayEventCanceled(approval, current)) return 'event_canceled'
+  if (!stageReplayEventMatches(approval, current)) return 'event_held'
   await store.insertMissing(stageReplayRow(approval))
   return stageReplayMatches(approval, await store.readReplay(approval.eventId)) ? 'registered' : 'identity_conflict'
 }

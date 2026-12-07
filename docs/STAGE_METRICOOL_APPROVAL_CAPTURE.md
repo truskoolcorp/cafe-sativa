@@ -12,7 +12,7 @@ The check relies on an authorized operator or audited caller for input provenanc
 
 For each publish observation, the receipt CLI can also read a third file: `node scripts/stage-metricool-receipt.cjs approved-bindings.json brand-scoped-export.json channel-analytics.json`. Use a separate brand-scoped Facebook/Instagram post-analytics export, not a copy of the Planner receipt. Normalize it to `{ "brandId": "7605217", "data": [...] }`; each row supplies `network`, string `nativeId`, `publicUrl`, verbatim `caption`, and `publishedAt` as UTC whole seconds with `Z` from a known source timezone. Do not guess timestamps or reconstruct the approval from analytics.
 
-The optional cross-check looks for the same post and exact caption no more than 30 minutes after the approved slot. A near-slot analytics row with the same caption but a different post, a changed caption on the same post, or multiple candidates reports `channel_analytics_conflict` without replacing Planner evidence. A missing row is inconclusive, not failed delivery or retry authority. Even corroboration does not establish logged-out public visibility.
+The optional cross-check looks for the same post and exact caption no more than 30 minutes after the approved slot. For a composite Facebook native ID (`PageID_PostID`), the Page prefix must also match the approved Page and the Page in the permalink. A near-slot analytics row with the same caption but a different post, a conflicting Page, a changed caption on the same post, or multiple candidates reports `channel_analytics_conflict` without replacing Planner evidence. A missing row is inconclusive, not failed delivery or retry authority. Even corroboration does not establish logged-out public visibility.
 
 ### Separate Stage account preflight
 

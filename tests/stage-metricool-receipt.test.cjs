@@ -139,6 +139,20 @@ test('keeps Facebook planner evidence but flags the conflicting exact-caption ch
   }
 })
 
+test('a Facebook native Page prefix must agree with the approved Page and permalink', () => {
+  const planner = exportFor(postFor(fb, { status: 'PUBLISHED', id: '789', publicUrl: fbUrl }))
+  for (const nativeId of ['123_789', '789']) {
+    const [receipt] = readStageReceipts([fb], planner, at(180_000), analyticsExport(analyticsRow('facebook', nativeId, fbUrl)))
+    assert.equal(receipt.postAnalytics.state, 'corroborated')
+    assert.equal(receipt.publiclyVerified, false)
+  }
+  const [receipt] = readStageReceipts([fb], planner, at(180_000), analyticsExport(analyticsRow('facebook', '456_789', fbUrl)))
+  assert.equal(receipt.state, 'channel_analytics_conflict')
+  assert.equal(receipt.postAnalytics.state, 'conflicting')
+  assert.equal(receipt.providerId, '789')
+  assert.equal(receipt.publiclyVerified, false)
+})
+
 test('missing channel analytics never promotes a scheduled receipt or infers a failed post', () => {
   const scheduled = exportFor(postFor(ig))
   const published = exportFor(postFor(ig, { status: 'PUBLISHED', id: igUrl, publicUrl: igUrl }))

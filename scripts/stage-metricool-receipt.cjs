@@ -71,9 +71,12 @@ function analyticsPostCheck(analytics, network, planner, captionSha256, schedule
       continue
     }
     const id = row.nativeId
-    const nativeKey = typeof id === 'string' && /^\d{1,24}(?:_\d{1,24})?$/.exec(id)?.[0] === id ? id.split('_').at(-1) : null
+    const native = typeof id === 'string' ? /^(?:(\d{1,24})_)?(\d{1,24})$/.exec(id) : null
+    const nativeKey = native && native[0] === id ? native[2] : null
+    const nativePage = native?.[1]
     candidates.push(sameKey && sameCaption && nativeKey &&
-      (network === 'facebook' ? nativeKey === planner.postKey && link.pageId === planner.pageId : id === nativeKey)
+      (network === 'facebook' ? nativeKey === planner.postKey && link.pageId === planner.pageId &&
+        (!nativePage || nativePage === planner.pageId) : id === nativeKey)
       ? { nativeId: id, publicUrl: link.href } : null)
   }
   if (!candidates.length) return { state: 'not_observed' }

@@ -95,6 +95,7 @@ export async function GET(req: NextRequest) {
         const prepared = await prepareRecentStageAsAiredReceipt(db, now)
         if (prepared.prepared) outcomes.as_aired_prepared = prepared.prepared
         if (prepared.held) outcomes.as_aired_playback_held = prepared.held
+        if (prepared.canceled) outcomes.as_aired_preparation_canceled = prepared.canceled
         if (prepared.capped) outcomes.as_aired_scan_capped = 1
       } catch { outcomes.as_aired_playback_unavailable = 1 }
       try {
@@ -106,7 +107,7 @@ export async function GET(req: NextRequest) {
     }
     const due = [...legacy, ...asAired].filter(row => stageReplayDue(row, now)).sort((a, b) => a.releaseAt.localeCompare(b.releaseAt) || a.eventId.localeCompare(b.eventId))
     if (!due.length && !Object.keys(outcomes).length) return NextResponse.json({ state: 'no_due_approval' }, { headers })
-    const heldOutcome = () => Object.keys(outcomes).some(key => !['registered', 'already_registered', 'as_aired_scan_capped', 'as_aired_prepared', 'events_ended', 'stale_stage_schedule_detected'].includes(key))
+    const heldOutcome = () => Object.keys(outcomes).some(key => !['registered', 'already_registered', 'event_canceled', 'as_aired_preparation_canceled', 'as_aired_scan_capped', 'as_aired_prepared', 'events_ended', 'stale_stage_schedule_detected'].includes(key))
     const offset = due.length ? Math.floor(now / (15 * 60 * 1000)) % due.length : 0
     const ordered = [...due.slice(offset), ...due.slice(0, offset)]
     let mediaAttempted = false

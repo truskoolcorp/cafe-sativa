@@ -186,6 +186,7 @@ test('private recorder saves completed evidence before a delayed release; the wo
   const release = Date.parse(delayedApproval.releaseAt);
   const objects = new Map([[approvalPath, JSON.stringify(delayedApproval)]]);
   let status = 'scheduled', publicBucket = false, uploads = 0, lock = { ...originalLock };
+  let slug = approval.eventSlug;
   let replaceWhileDownloading = false;
   const storage = {
     list: async (prefix, { search } = {}) => ({ data: [...objects.entries()].filter(([key]) => key.startsWith(`${prefix}/`) && (!search || key.endsWith(`/${search}`)))
@@ -206,12 +207,12 @@ test('private recorder saves completed evidence before a delayed release; the wo
   const db = {
     storage: { getBucket: async () => ({ data: { public: publicBucket } }), from: () => storage },
     from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: {
-      id: eventId, slug: approval.eventSlug, category: 'stage', status, starts_at: approval.startsAt, ends_at: approval.endsAt,
+      id: eventId, slug, category: 'stage', status, starts_at: approval.startsAt, ends_at: approval.endsAt,
     } }) }) }) }),
   };
   const verify = async (asset) => { assert.deepEqual(asset, stageReplayAsset(approval)); return { length: 430_000 }; };
   await assert.rejects(storeStageRecorderReport(db, eventId, rawEvidence, now, verify), /Stage event has not completed/);
-  assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, now), { prepared: 0, held: 0, capped: false });
+  assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, now), { prepared: 0, held: 0, canceled: 0, capped: false });
   assert.equal(uploads, 0);
   status = 'completed';
   for (const timestamps of [
@@ -241,17 +242,24 @@ test('private recorder saves completed evidence before a delayed release; the wo
   assert.equal(await storeStageRecorderReport(db, eventId, rawEvidence, now, verify), 'recorded');
   assert.equal(await storeStageRecorderReport(db, eventId, rawEvidence, now, verify), 'already_recorded');
   await assert.rejects(storeStageRecorderReport(db, eventId, rawEvidence + ' ', now, verify), /Conflicting Stage recorder report/);
-  assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, release - 1), { prepared: 0, held: 0, capped: false });
+  assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, release - 1), { prepared: 0, held: 0, canceled: 0, capped: false });
   assert.equal(objects.has(outputPath), false);
   assert.equal(uploads, 1);
   assert.equal(await publishStageReplay(delayedApproval, release - 1, {}), 'not_due');
+  status = 'canceled';
+  assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, release), { prepared: 0, held: 0, canceled: 1, capped: false });
+  assert.equal(objects.has(outputPath), false);
+  slug = 'drifted-stage';
+  assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, release), { prepared: 0, held: 1, canceled: 0, capped: false });
+  status = 'completed';
+  slug = approval.eventSlug;
   lock.updated_at = '2026-12-03T07:00:00.001Z';
-  assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, release), { prepared: 0, held: 1, capped: false });
+  assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, release), { prepared: 0, held: 1, canceled: 0, capped: false });
   lock = { ...originalLock };
-  assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, release), { prepared: 1, held: 0, capped: false });
+  assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, release), { prepared: 1, held: 0, canceled: 0, capped: false });
   assert.equal((await assertStageAsAiredSource(db, eventId, release)).mediaBytes, 430_000);
   await assert.rejects(assertStageAsAiredSource(db, eventId, release - 1), /release is not due/);
-  assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, release + 1), { prepared: 0, held: 0, capped: false });
+  assert.deepEqual(await prepareRecentStageAsAiredReceipt(db, release + 1), { prepared: 0, held: 0, canceled: 0, capped: false });
   assert.equal(uploads, 2);
   lock.updated_at = '2026-12-03T07:00:00.000001Z';
   await assert.rejects(assertStageAsAiredSource(db, eventId, release), /not locked before showtime/);

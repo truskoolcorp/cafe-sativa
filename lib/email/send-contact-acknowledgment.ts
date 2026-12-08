@@ -1,4 +1,4 @@
-import { sendEmail, type SendResult } from './send'
+import { sendContactEmail, type SendResult } from './send'
 
 /**
  * Contact-form acknowledgment email. Sent to the submitter so they
@@ -100,7 +100,7 @@ Or chat with a host: ${siteUrl}/ask
 
 Café Sativa`
 
-  return sendEmail({
+  return sendContactEmail({
     to: params.to,
     subject,
     html,

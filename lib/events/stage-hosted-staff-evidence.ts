@@ -9,6 +9,7 @@ const required = {
   ahnika_inflight_blocked: ['viewerA', 'performance'],
   ahnika_new_question_blocked: ['viewerB', 'performance'],
   laviche_during_set: ['viewerB', 'performance'],
+  spam_report_submitted: ['viewerA', 'open'],
   spam_report_persisted: ['moderator', 'open'],
   spam_hidden_viewer_a: ['viewerA', 'open'],
   spam_hidden_viewer_b: ['viewerB', 'open'],
@@ -70,12 +71,14 @@ const keys = Object.keys(required) as Check[]
 const roles: readonly Role[] = ['viewerA', 'viewerB', 'moderator']
 const groups: readonly (readonly Check[])[] = [
   ['ahnika_before', 'private_question_filtered'],
-  ['spam_report_persisted', 'spam_hidden_viewer_a', 'spam_hidden_viewer_b'],
+  ['spam_report_submitted', 'spam_report_persisted', 'spam_hidden_viewer_a', 'spam_hidden_viewer_b'],
   ['ordinary_report_submitted', 'ordinary_report_queued', 'ordinary_message_still_visible', 'unscoped_review_denied'],
   ['sensitive_question_submitted', 'sensitive_question_queued', 'sensitive_question_filtered',
     'moderator_private_reply_saved', 'moderator_private_reply_received', 'moderator_private_reply_filtered'],
 ]
 const mustFollow: readonly (readonly [Check, Check])[] = [
+  ['spam_report_persisted', 'spam_hidden_viewer_a'],
+  ['spam_report_persisted', 'spam_hidden_viewer_b'],
   ['ordinary_report_queued', 'ordinary_message_still_visible'],
   ['ordinary_report_queued', 'unscoped_review_denied'],
   ['sensitive_question_queued', 'sensitive_question_filtered'],

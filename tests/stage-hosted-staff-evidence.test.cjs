@@ -18,9 +18,10 @@ const observations = [
   ['ahnika_inflight_blocked','viewerA',startMs,0,startMs-500],
   ['ahnika_new_question_blocked','viewerB',startMs],
   ['laviche_during_set','viewerB',startMs],
-  ['spam_report_persisted','moderator',startMs,102],
-  ['spam_hidden_viewer_a','viewerA',startMs,102],
-  ['spam_hidden_viewer_b','viewerB',startMs,102],
+  ['spam_report_submitted','viewerA',startMs,102],
+  ['spam_report_persisted','moderator',startMs+1,102],
+  ['spam_hidden_viewer_a','viewerA',startMs+2,102],
+  ['spam_hidden_viewer_b','viewerB',startMs+3,102],
   ['ordinary_report_submitted','viewerA',startMs,104],
   ['ordinary_report_queued','moderator',startMs+1,104],
   ['ordinary_message_still_visible','viewerB',startMs+2,104],
@@ -100,6 +101,22 @@ test('ordinary reports and sensitive questions need separate cross-account evide
     ['moderator_private_reply_saved',{observedMs:endMs+1}],
     ['sensitive_question_queued',{observedMs:endMs+1}],
     ['ordinary_report_queued',{check:'sensitive_question_and_report_queued'}],
+  ]) {
+    const rows = observations.map(r => r.check === check ? {...r,...changes} : r)
+    assert.equal(reviewStageStaffEvidence(binding, {...packet, observations:rows}, closes).state,'held')
+  }
+})
+
+test('spam suppression needs the signed-in submission, matching persistence and both later readbacks', () => {
+  const missing = observations.filter(r => r.check !== 'spam_report_submitted')
+  assert.deepEqual(reviewStageStaffEvidence(binding, {...packet, observations:missing}, closes).missing,
+    ['spam_report_submitted'])
+  for (const [check, changes] of [
+    ['spam_report_submitted',{subjectDigest:digest(120)}],
+    ['spam_report_submitted',{role:'moderator',sessionDigest:sessions[2].sessionDigest}],
+    ['spam_report_persisted',{observedMs:startMs-1}],
+    ['spam_hidden_viewer_a',{observedMs:startMs}],
+    ['spam_hidden_viewer_b',{observedMs:startMs}],
   ]) {
     const rows = observations.map(r => r.check === check ? {...r,...changes} : r)
     assert.equal(reviewStageStaffEvidence(binding, {...packet, observations:rows}, closes).state,'held')

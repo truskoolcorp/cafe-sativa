@@ -49,7 +49,11 @@ while the room is open; the performer timing checks must straddle the exact cue 
 Use per-run salted digests for role/account, session and shared subject identifiers, and a
 different SHA-256 for each retained observation. The viewers and moderator must be different
 accounts, not merely different tabs. Use separate subject digests for the before-set private
-exchange, the spam target, the ordinary reported message, and the sensitive question. Don't
+exchange, the spam target, the ordinary reported message, and the sensitive question. For
+clear spam, retain Viewer A's signed-in report submission, the scoped moderator's persistence
+check, and both viewers' later display checks for the same message. The submission record
+must show which message was reported; the moderator's record must establish why it qualifies
+as clear repeated-link spam. Don't
 combine the last two in one observation: capture each submission from Viewer A, each queue
 entry from the moderator, and Viewer B's separate checks that the ordinary message remains
 visible, unscoped review is denied, and the sensitive question is not visible. Bind the saved

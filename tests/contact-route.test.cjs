@@ -9,7 +9,7 @@ function harness(options = {}) {
   let source = fs.readFileSync(require('node:path').join(__dirname, '../app/api/contact/route.ts'), 'utf8');
   source = source.replace(/^import .*\n/gm, '').replace(/export /g, '')
     .replace(/await import\(\s*'@\/lib\/email\/send-contact-acknowledgment'\s*\)/g, '({ sendContactAcknowledgment: mockAcknowledgment })')
-    .replace(/await import\('@\/lib\/email\/send'\)/g, '({ sendEmail: mockEmail })');
+    .replace(/await import\('@\/lib\/email\/send'\)/g, '({ sendContactEmail: mockEmail })');
   const notify = async (data) => { emails.push(data); await new Promise(resolve => setTimeout(resolve, 5)); done++; if (options.emailFailure) throw Error('mock failure'); return { ok: true }; };
   vm.runInNewContext(stripTypeScriptTypes(source) + '; out.handler=POST;', {
     NextResponse: { json: (data, init) => ({ data, status: init?.status || 200 }) },
@@ -23,6 +23,7 @@ function harness(options = {}) {
 }
 test('contact response waits for both notification attempts', async () => {
   const h = harness(); assert.equal((await h.run()).status, 200); assert.equal(h.counts().done, 2);
+  assert.equal(h.emails.find(e => e.to === 'team@example.invalid').replyTo, 'test@example.invalid');
 });
 test('user-controlled names and subjects are escaped in team HTML', async () => {
   const h = harness(); await h.run(); const html = h.emails.find(e => e.html).html;

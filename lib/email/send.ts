@@ -9,7 +9,8 @@ import { Resend } from 'resend'
  * etc., should succeed even if email delivery is broken.
  *
  * From-address rules:
- *   - FROM_ADDRESS env var overrides if set
+ *   - A dedicated transactional workflow may supply its verified sender.
+ *   - Otherwise EMAIL_FROM_ADDRESS overrides if set
  *   - Otherwise defaults to 'Café Sativa <hello@cafe-sativa.com>'
  *   - Requires cafe-sativa.com to be a verified sending domain
  *     in Resend; if it isn't, sends will bounce with a 403.
@@ -30,12 +31,14 @@ export async function sendEmail({
   html,
   text,
   replyTo,
+  from: sender,
 }: {
   to: string | string[]
   subject: string
   html: string
   text?: string
   replyTo?: string
+  from?: string
 }): Promise<SendResult> {
   const apiKey = process.env.RESEND_API_KEY
   if (!apiKey) {
@@ -50,7 +53,7 @@ export async function sendEmail({
     return { ok: false, reason: 'no_recipient' }
   }
 
-  const from = process.env.EMAIL_FROM_ADDRESS || DEFAULT_FROM
+  const from = sender || process.env.EMAIL_FROM_ADDRESS || DEFAULT_FROM
   const resend = new Resend(apiKey)
 
   try {
@@ -77,4 +80,9 @@ export async function sendEmail({
     console.error('[email] send threw', err)
     return { ok: false, reason: err?.message || 'threw' }
   }
+}
+
+/** Contact intake uses its verified sender without changing other workflows. */
+export function sendContactEmail(message: Omit<Parameters<typeof sendEmail>[0], 'from'>) {
+  return sendEmail({ ...message, from: 'Café Sativa <hello@auth.cafe-sativa.com>' })
 }

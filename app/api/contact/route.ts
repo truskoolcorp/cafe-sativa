@@ -117,7 +117,7 @@ export async function POST(req: NextRequest) {
       const { sendContactAcknowledgment } = await import(
         '@/lib/email/send-contact-acknowledgment'
       )
-      const { sendEmail } = await import('@/lib/email/send')
+      const { sendContactEmail } = await import('@/lib/email/send')
 
       // Await both attempts so serverless request completion cannot freeze them.
       // One notification failure must not discard the stored contact message.
@@ -131,7 +131,7 @@ export async function POST(req: NextRequest) {
         // Forward to the team inbox, if configured. Falls back silently
         // if CONTACT_FORWARD_TO isn't set.
         process.env.CONTACT_FORWARD_TO
-          ? sendEmail({
+          ? sendContactEmail({
               to: process.env.CONTACT_FORWARD_TO,
               subject: `[${topic}] Contact form — ${name}`,
               html: `

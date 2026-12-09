@@ -7,11 +7,11 @@ const endMs = startMs + 120000
 const closes = endMs + 900000
 const digest = n => n.toString(16).padStart(64, '0')
 const binding = { runId: 'test-staff-run', environment: 'preview', deploymentId: 'dpl_PreviewFixture',
-  commitSha: 'a'.repeat(40), projectRef: 'b'.repeat(20), startMs, endMs }
+  commitSha: 'a'.repeat(40), projectRef: 'b'.repeat(20), roomId: '5cafe000-0000-4000-8000-000000000001', startMs, endMs }
 const sessions = ['viewerA','viewerB','moderator'].map((role, i) =>
   ({ role, accountDigest: digest(i+20), sessionDigest: digest(i+30) }))
 const preflight = { exactBinding: true, catalogPassed: true, rosterPassed: true,
-  protectedServerWriteConfirmed: true, evidenceDigest: digest(40), observedMs: startMs - 120000 }
+  protectedServerWriteConfirmed: true, roomId: binding.roomId, evidenceDigest: digest(40), observedMs: startMs - 120000 }
 const observations = [
   ['ahnika_before','viewerA',startMs-2000,101],
   ['private_question_filtered','viewerB',startMs-1000,101],
@@ -39,7 +39,7 @@ const observations = [
 ].map(([check,role,observedMs,subject,startedMs], i) =>
   ({ check, role, observedMs, startedMs, subjectDigest: subject ? digest(subject) : undefined,
     evidenceDigest: digest(i+50), source: 'signed-in-hosted', runId: binding.runId,
-    deploymentId: binding.deploymentId, projectRef: binding.projectRef, commitSha: binding.commitSha,
+    deploymentId: binding.deploymentId, projectRef: binding.projectRef, roomId: binding.roomId, commitSha: binding.commitSha,
     sessionDigest: sessions.find(s=>s.role===role).sessionDigest }))
 const packet = { preflight, sessions, observations }
 
@@ -65,6 +65,20 @@ test('hosted evidence from a different build, mocked source or phase stays held'
   ]) {
     const rows=[{...observations[0],...change},...observations.slice(1)]
     assert.equal(reviewStageStaffEvidence(binding, {...packet,observations:rows}, closes).state,'held')
+  }
+})
+
+test('the approved room, protected preflight and all hosted observations must agree', () => {
+  const otherRoom = '5cafe000-0000-4000-8000-000000000002'
+  for (const roomId of [undefined, 'wrong-room', '00000000-0000-0000-0000-000000000000']) {
+    assert.equal(reviewStageStaffEvidence({...binding, roomId}, packet, closes).reason, 'binding')
+  }
+  for (const roomId of [undefined, otherRoom]) {
+    assert.equal(reviewStageStaffEvidence(binding, {...packet, preflight:{...preflight, roomId}}, closes).reason, 'preflight')
+    for (const check of ['spam_report_submitted', 'spam_hidden_viewer_b', 'moderator_private_reply_saved', 'closed_window_denied']) {
+      const rows = observations.map(r => r.check === check ? {...r, roomId} : r)
+      assert.equal(reviewStageStaffEvidence(binding, {...packet, observations:rows}, closes).reason, 'observations')
+    }
   }
 })
 test('missing, duplicate or unrelated observations cannot complete combined checks', () => {

@@ -30,14 +30,18 @@ function require(name) {
   if (!modules[name]) { modules[name] = {}; sources[name](modules[name], require); }
   return modules[name];
 }
-window.mount = props => ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(require('Lounge').LoungeRoom, props));`
+window.mount = props => {
+  window.root ??= ReactDOM.createRoot(document.getElementById('root'));
+  window.props = props;
+  window.root.render(React.createElement(require('Lounge').LoungeRoom, props));
+};`
 
 async function main() {
   const browser = await chromium.launch({ headless: true })
   const harness = fixture()
   harness.env.STAGE_LAVICHE_MODERATOR_ENABLED = 'true'
   harness.setServiceGrant()
-  const unexpected = [], guestErrors = []
+  const unexpected = [], guestErrors = [], roomPosts = []
   let queued = Promise.resolve()
   try {
     async function open(actor, moderator = false) {
@@ -49,7 +53,7 @@ async function main() {
         if (url.pathname === '/') {
           const props = { roomId, userId: actor, displayName: 'Fixture guest', tier: 'explorer', isStaff: false,
             minPostTier: 'explorer', initialMessages: [], conciergeDrafts: true, privateRoom: true,
-            rehearsalDraftModerator: moderator, stageHostInbox: true }
+            rehearsalDraftModerator: moderator, stageHostInbox: true, privateHostQuestionsOnly: true }
           return route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta charset="utf-8"><div id="root"></div><script src="/fixture.js"></script>' +
             `<script>window.mount(${JSON.stringify(props)})</script>` })
         }
@@ -63,6 +67,10 @@ async function main() {
           queued = response.catch(() => {})
           const { status, body } = await response
           return route.fulfill({ status, json: body })
+        }
+        if (url.pathname === '/api/lounge/post' && request.method() === 'POST') {
+          roomPosts.push(request.postDataJSON())
+          return route.fulfill({ json: { id: 'room-post-fixture', created_at: new Date().toISOString() } })
         }
         unexpected.push(request.url())
         return route.abort()
@@ -94,6 +102,22 @@ async function main() {
     await a.getByText('Moderator: Reviewed privately.', { exact: true }).waitFor()
     assert.equal(await b.getByText('Moderator: Reviewed privately.', { exact: true }).count(), 0)
     assert.equal(await a.locator('audio').count() + await b.locator('audio').count(), 0)
+    await a.getByRole('button', { name: 'Ask a host', exact: true }).click()
+    const hostDraft = a.getByRole('textbox', { name: 'Question for Laviche', exact: true })
+    await hostDraft.fill('Unsent private question')
+    await a.evaluate(() => window.mount({ ...window.props, stageHostInbox: false }))
+    await a.getByText('Private host questions are closed. Room chat is separate.', { exact: true }).waitFor()
+    assert.equal(await a.getByRole('button', { name: 'Send question', exact: true }).isDisabled(), true)
+    await hostDraft.press('Enter')
+    assert.equal(await hostDraft.inputValue(), 'Unsent private question')
+    await a.getByRole('button', { name: 'Room chat', exact: true }).click()
+    const chat = a.getByRole('textbox', { name: 'Message to the room', exact: true })
+    assert.equal(await chat.inputValue(), '')
+    await chat.fill('A new message for the room')
+    const posted = a.waitForResponse(response => new URL(response.url()).pathname === '/api/lounge/post')
+    await a.getByRole('button', { name: 'Send message', exact: true }).click()
+    await posted
+    assert.deepEqual(roomPosts, [{ room_id: roomId, content: 'A new message for the room' }])
     assert.deepEqual(unexpected, [])
     assert.deepEqual(guestErrors, [])
     console.log('Private Stage browser fixture: both text hosts and private moderator replies passed.')

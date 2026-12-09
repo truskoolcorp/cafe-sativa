@@ -39,7 +39,11 @@ node scripts/stage-hosted-staff-evidence.cjs /private/stage-staff-evidence.json
 
 The JSON has two top-level fields: `binding` and `packet`. Copy the binding from the approved
 preview release record, not from the observation list: `runId`, `environment: "preview"`,
-`deploymentId`, `commitSha`, `projectRef`, and UTC epoch milliseconds `startMs` and `endMs`.
+`deploymentId`, `commitSha`, `projectRef`, the configured rehearsal `roomId` (UUID), and UTC
+epoch milliseconds `startMs` and `endMs`. Record that same room UUID from the actual
+protected preflight and each hosted observation; do not infer it from the deployment or
+copy it into an observation that did not establish the room. Earlier packets without
+room readbacks remain held.
 The packet holds `preflight` (separate catalog, roster, exact binding and protected write checks,
 an evidence digest, and observation time), `sessions` (roles `viewerA`, `viewerB` and `moderator`),
 and `observations`. The [check list and field names](../lib/events/stage-hosted-staff-evidence.ts)

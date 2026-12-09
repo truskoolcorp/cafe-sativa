@@ -25,8 +25,32 @@ export const metadata: Metadata = {
  * The intro block at the top explains the gate so people don't
  * feel tricked when they hit the lock icons on cards.
  */
+type CigarProfile = [string, string, {
+  image: string
+  fields: [string, string][]
+  background: string
+  sources: [string, string][]
+}]
+
+async function getCigarMenu(): Promise<CigarProfile[]> {
+  try {
+    const response = await fetch('https://mall.truskool.net/assets/cigar-menu.json', {
+      next: { revalidate: 300 },
+      signal: AbortSignal.timeout(3500),
+    })
+    if (!response.ok) return []
+    const profiles = await response.json()
+    return Array.isArray(profiles) ? profiles : []
+  } catch {
+    return []
+  }
+}
+
 export default async function CigarLoungePage() {
-  const events = await getUpcomingEvents({ category: 'cigar_lounge' })
+  const [events, cigarMenu] = await Promise.all([
+    getUpcomingEvents({ category: 'cigar_lounge' }),
+    getCigarMenu(),
+  ])
 
   const intro = (
     <div className="flex flex-col md:flex-row md:items-center gap-4 md:gap-6">
@@ -59,7 +83,43 @@ export default async function CigarLoungePage() {
       vipGateEnabled
       intro={<div className="space-y-8"><RoomHost name="Don Aurelio Vanté" description="Start with What Are You Smoking?, Don Aurelio’s series on cigar craft and conversation." scheduleLabel="See Cigar Lounge events" />{intro}</div>}
       afterContent={
-        <SmokingPodcast />
+        <div className="space-y-12">
+          <section aria-labelledby="web-humidor-heading" className="space-y-4">
+            <h2 id="web-humidor-heading" className="text-3xl font-semibold">Cedar humidor</h2>
+            <p className="text-muted-foreground">Explore the cigar profiles featured in the Café Sativa walkthrough.</p>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {cigarMenu.map(([name, notes, details]) => (
+                <article key={name} className="rounded-lg border border-border bg-card p-5 space-y-3">
+                  <img src={details.image} alt={name} loading="lazy" decoding="async" className="h-36 w-full object-contain" />
+                  <h3 className="text-xl font-semibold">{name}</h3>
+                  <p className="text-muted-foreground">{notes}</p>
+                  <details>
+                    <summary className="cursor-pointer font-semibold">Blend details</summary>
+                    <dl className="my-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+                      {details.fields.map(([label, value]) => (
+                        <div className="contents" key={label}>
+                          <dt className="font-semibold">{label}</dt>
+                          <dd>{value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                    <p className="mb-3 text-sm text-muted-foreground">{details.background}</p>
+                    <ul className="space-y-1 text-sm">
+                      {details.sources.map(([label, href]) => (
+                        <li key={href}><a className="underline underline-offset-2" href={href}>{label}</a></li>
+                      ))}
+                    </ul>
+                  </details>
+                </article>
+              ))}
+            </div>
+            {cigarMenu.length === 0 && <p className="text-muted-foreground">The humidor profiles are temporarily unavailable.</p>}
+            <Button asChild variant="outline">
+              <a href="https://mall.truskool.net/cs-walkthrough.html?room=cigar-lounge">Explore the 3D Cigar Lounge</a>
+            </Button>
+          </section>
+          <SmokingPodcast />
+        </div>
       }
     />
   )

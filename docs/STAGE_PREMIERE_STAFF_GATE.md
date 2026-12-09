@@ -47,7 +47,9 @@ room readbacks remain held.
 The packet holds `preflight` (separate catalog, roster, exact binding and protected write checks,
 an evidence digest, and observation time), `sessions` (roles `viewerA`, `viewerB` and `moderator`),
 and `observations`. The [check list and field names](../lib/events/stage-hosted-staff-evidence.ts)
-define the packet schema and valid phases. Moderation observations can be taken at any point
+define the packet schema and valid phases. Record `preflight.binding` from the actual preflight
+readback: run, environment, deployment, commit, isolated database, room, and exact cue and end.
+A room-only or mismatched preflight stays held. Moderation observations can be taken at any point
 while the room is open; the performer timing checks must straddle the exact cue and end.
 
 Use per-run salted digests for role/account, session and shared subject identifiers, and a

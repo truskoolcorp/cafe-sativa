@@ -119,7 +119,8 @@ export async function POST(request: Request) {
     // The preview moderation exercise keeps its exact-fact policy. The bounded
     // solo path runs the persona only after the private insert wins dedup/rate checks.
     const decision = decideStageAutoReply({ question, host: host.id as 'laviche' | 'ahnika',
-      facts: { startsAt: access.startsAt, format: 'scheduled-premiere', enableSoundControl: false, vipReplayPublished: false },
+      facts: { startsAt: access.startsAt, format: access.staffPreviewPhase ? 'private-rehearsal' : 'scheduled-premiere',
+        enableSoundControl: false, vipReplayPublished: false },
       enabled: !access.solo && !access.publicPremiere && automaticPreview, paused: false })
     const disclosure = access.staffPreviewEndsAt && automaticPreview && safeStageConversationText(question)
       ? stageDisclosureAnswer(question) : null

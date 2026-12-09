@@ -82,6 +82,7 @@ test('preview preflight checks effective database permissions and counts separat
       create table public.stage_host_questions (id uuid);
       create table public.stage_premiere_message_reports (id uuid);
       create table public.lounge_messages (id uuid);
+      create table public.lounge_rooms (id uuid primary key);
     `)
     await db.exec(file('stage-staff-preview-answers'))
     await db.exec(file('stage-staff-preview-reports'))
@@ -94,6 +95,9 @@ test('preview preflight checks effective database permissions and counts separat
     await db.exec('revoke usage on schema stage_staff_preview from service_role')
     assert.equal((await catalog()).private_slot_readable_by_server, false)
     await db.exec('grant usage on schema stage_staff_preview to service_role')
+    const room = '5cafe000-0000-4000-8000-000000000001'
+    assert.equal((await roster()).slot_state, 'missing_room')
+    await db.query('insert into public.lounge_rooms values ($1)', [room])
     assert.equal((await roster()).slot_state, 'missing')
     await db.exec(`
       insert into stage_staff_preview.rehearsal_slot values (true, now()+interval '40 minutes', now()+interval '42 minutes');
@@ -104,12 +108,20 @@ test('preview preflight checks effective database permissions and counts separat
         ('00000000-0000-4000-8000-000000000004', now()+interval '60 minutes', null);
     `)
     const pending = await roster()
+    assert.equal(pending.room_id, room)
     assert.equal(pending.slot_state, 'before_doors')
     assert.equal(Number(pending.attendee_only_accounts_covering_slot), 1)
     assert.equal(Number(pending.scoped_moderators_covering_slot), 1)
     assert.doesNotMatch(JSON.stringify(pending), /00000000-0000/)
     await db.exec("update public.stage_rehearsal_invites set expires_at=(select ends_at+interval '15 minutes' from stage_staff_preview.rehearsal_slot) where user_id='00000000-0000-4000-8000-000000000002'")
     assert.equal(Number((await roster()).attendee_only_accounts_covering_slot), 2)
+    await db.query("update public.lounge_rooms set id = '5cafe000-0000-4000-8000-000000000002' where id = $1", [room])
+    const missingRoom = await roster()
+    assert.equal(missingRoom.room_id, null)
+    assert.equal(missingRoom.slot_state, 'missing_room')
+    assert.equal(Number(missingRoom.attendee_only_accounts_covering_slot), 0)
+    assert.equal(Number(missingRoom.scoped_moderators_covering_slot), 0)
+    await db.query('insert into public.lounge_rooms values ($1)', [room])
     await db.exec("grant execute on function public.stage_staff_preview_report(uuid,timestamptz,timestamptz,text,uuid) to public")
     assert.equal((await catalog()).report_rpc_server_only, false)
     await db.exec("update stage_staff_preview.rehearsal_slot set starts_at=now()-interval '90 minutes', ends_at=now()-interval '88 minutes'")

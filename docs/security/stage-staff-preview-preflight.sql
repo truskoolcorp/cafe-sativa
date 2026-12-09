@@ -1,5 +1,5 @@
 -- Read-only catalog checks. Use the authorized isolated preview database, not production.
--- No function is invoked, and no roster, credentials, or guest content is read.
+-- No application function is called, and no roster, credentials, or guest content is read.
 with objects as (
   select
     pg_catalog.to_regclass('stage_staff_preview.rehearsal_slot') as slot,
@@ -19,7 +19,12 @@ select
     and not coalesce(pg_catalog.has_schema_privilege('anon', c.relnamespace, 'USAGE'), true)
     and not coalesce(pg_catalog.has_schema_privilege('authenticated', c.relnamespace, 'USAGE'), true)
     as private_slot_readable_by_server,
-  invites is not null and inbox is not null and reports is not null as rehearsal_ledgers_present,
+  coalesce(i.relrowsecurity, false)
+    and coalesce(q.relrowsecurity, false)
+    and coalesce(m.relrowsecurity, false)
+    -- The inbox and report ledger are server-only. No row policies are needed.
+    and not exists (select 1 from pg_catalog.pg_policy p where p.polrelid in (inbox, reports))
+    as rehearsal_ledgers_protected,
   coalesce(pg_catalog.has_function_privilege('service_role', answer, 'EXECUTE'), false)
     and not coalesce(pg_catalog.has_function_privilege('anon', answer, 'EXECUTE'), true)
     and not coalesce(pg_catalog.has_function_privilege('authenticated', answer, 'EXECUTE'), true)
@@ -32,4 +37,7 @@ select
     and not coalesce(pg_catalog.has_function_privilege('authenticated', report, 'EXECUTE'), true)
     as report_rpc_server_only
 from objects
-left join pg_catalog.pg_class c on c.oid = slot;
+left join pg_catalog.pg_class c on c.oid = slot
+left join pg_catalog.pg_class i on i.oid = invites
+left join pg_catalog.pg_class q on q.oid = inbox
+left join pg_catalog.pg_class m on m.oid = reports;

@@ -62,7 +62,7 @@ type Packet = {
     catalogPassed: boolean
     rosterPassed: boolean
     protectedServerWriteConfirmed: boolean
-    roomId: string
+    binding: Binding
     evidenceDigest: string
     observedMs: number
   }
@@ -94,6 +94,14 @@ const isRoomId = (value: unknown): value is string => typeof value === 'string' 
   /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value) && value !== '00000000-0000-0000-0000-000000000000'
 const time = (value: number) => Number.isSafeInteger(value) && value > 0
 
+function matchesPreflightBinding(actual: Binding | undefined, expected: Binding): boolean {
+  if (!actual) return false
+  return actual.runId === expected.runId && actual.environment === expected.environment &&
+    actual.deploymentId === expected.deploymentId && actual.commitSha === expected.commitSha &&
+    actual.projectRef === expected.projectRef && actual.roomId === expected.roomId &&
+    actual.startMs === expected.startMs && actual.endMs === expected.endMs
+}
+
 /** Checks references for operator review only. Does not authenticate evidence, sign off, or release anything. */
 export function reviewStageStaffEvidence(binding: Binding, packet: Packet, now: number) {
   const { startMs, endMs } = binding
@@ -110,7 +118,7 @@ export function reviewStageStaffEvidence(binding: Binding, packet: Packet, now: 
       !isRoomId(binding.roomId) ||
       ![now, opens, startMs, endMs, closes].every(time) || endMs <= startMs) return held('binding')
   if (preflight.exactBinding !== true || preflight.catalogPassed !== true || preflight.rosterPassed !== true ||
-      preflight.roomId !== binding.roomId ||
+      !matchesPreflightBinding(preflight.binding, binding) ||
       preflight.protectedServerWriteConfirmed !== true || !digest(preflight.evidenceDigest) ||
       !time(preflight.observedMs) || preflight.observedMs >= startMs ||
       preflight.observedMs < opens - 86_400_000 || preflight.observedMs > now) return held('preflight')

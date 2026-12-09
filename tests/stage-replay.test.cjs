@@ -76,6 +76,21 @@ test('requires a reviewed intro and performance within the full export', () => {
   assert.deepEqual(readStageReplayApprovals(JSON.stringify([noClosing])), [noClosing]);
 });
 
+test('refuses to arm a future master without a handoff or enough booked time', () => {
+  const endAt = ms => new Date(Date.parse(approval.startsAt) + ms).toISOString();
+  const exact = { ...approval, endsAt: endAt(approval.coverage.runtimeMs) };
+  assert.deepEqual(readStageReplayApprovals(JSON.stringify([exact])), [exact]);
+  const tooShort = { ...exact, endsAt: endAt(approval.coverage.runtimeMs - 1) };
+  const noHandoff = { ...approval, coverage: { ...approval.coverage, performanceStartsMs: approval.coverage.introEndsMs } };
+  for (const invalid of [tooShort, noHandoff]) {
+    assert.throws(() => readStageReplayApprovals(JSON.stringify([invalid])), /Invalid Stage replay manifest/);
+    assert.throws(() => readAired({ ...receipt, approval: invalid }), /Invalid Stage as-aired receipt/);
+  }
+  const legacy = { ...existingArchive, coverage: noHandoff.coverage };
+  assert.deepEqual(readStageReplayApprovals(JSON.stringify([legacy])), [legacy]);
+  assert.throws(() => readStageReplayApprovals(JSON.stringify([{ ...legacy, sha256: approval.sha256 }])), /Invalid Stage replay manifest/);
+});
+
 test('holds before release, on event mismatch or when event changes during verification', async () => {
   const early = fixture();
   assert.equal(await publishStageReplay(approval, now - 1, early.store), 'not_due');

@@ -11,7 +11,7 @@ const binding = { runId: 'test-staff-run', environment: 'preview', deploymentId:
 const sessions = ['viewerA','viewerB','moderator'].map((role, i) =>
   ({ role, accountDigest: digest(i+20), sessionDigest: digest(i+30) }))
 const preflight = { exactBinding: true, catalogPassed: true, rosterPassed: true,
-  protectedServerWriteConfirmed: true, roomId: binding.roomId, evidenceDigest: digest(40), observedMs: startMs - 120000 }
+  protectedServerWriteConfirmed: true, binding: {...binding}, evidenceDigest: digest(40), observedMs: startMs - 120000 }
 const observations = [
   ['ahnika_before','viewerA',startMs-2000,101],
   ['private_question_filtered','viewerB',startMs-1000,101],
@@ -74,11 +74,29 @@ test('the approved room, protected preflight and all hosted observations must ag
     assert.equal(reviewStageStaffEvidence({...binding, roomId}, packet, closes).reason, 'binding')
   }
   for (const roomId of [undefined, otherRoom]) {
-    assert.equal(reviewStageStaffEvidence(binding, {...packet, preflight:{...preflight, roomId}}, closes).reason, 'preflight')
+    assert.equal(reviewStageStaffEvidence(binding,
+      {...packet, preflight:{...preflight, binding:{...binding, roomId}}}, closes).reason, 'preflight')
     for (const check of ['spam_report_submitted', 'spam_hidden_viewer_b', 'moderator_private_reply_saved', 'closed_window_denied']) {
       const rows = observations.map(r => r.check === check ? {...r, roomId} : r)
       assert.equal(reviewStageStaffEvidence(binding, {...packet, observations:rows}, closes).reason, 'observations')
     }
+  }
+})
+test('preflight from a different run, deployment, database or slot cannot be reused', () => {
+  const staleBindings = [
+    undefined, {roomId: binding.roomId},
+    {...binding, runId:'older-rehearsal'},
+    {...binding, environment:'production'},
+    {...binding, deploymentId:'dpl_OlderPreview'},
+    {...binding, commitSha:'c'.repeat(40)},
+    {...binding, projectRef:'d'.repeat(20)},
+    {...binding, startMs: startMs - 60_000},
+    {...binding, endMs: endMs - 60_000},
+  ]
+  for (const stale of staleBindings) {
+    const result = reviewStageStaffEvidence(binding, {...packet, preflight:{...preflight, binding:stale}}, closes)
+    assert.equal(result.state, 'held')
+    assert.equal(result.reason, 'preflight')
   }
 })
 test('missing, duplicate or unrelated observations cannot complete combined checks', () => {

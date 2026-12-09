@@ -36,6 +36,7 @@ type Binding = {
   deploymentId: string
   commitSha: string
   projectRef: string
+  roomId: string
   startMs: number
   endMs: number
 }
@@ -47,6 +48,7 @@ type Observation = {
   deploymentId: string
   commitSha: string
   projectRef: string
+  roomId: string
   role: Role
   sessionDigest: string
   observedMs: number
@@ -60,6 +62,7 @@ type Packet = {
     catalogPassed: boolean
     rosterPassed: boolean
     protectedServerWriteConfirmed: boolean
+    roomId: string
     evidenceDigest: string
     observedMs: number
   }
@@ -87,6 +90,8 @@ const mustFollow: readonly (readonly [Check, Check])[] = [
   ['moderator_private_reply_saved', 'moderator_private_reply_filtered'],
 ]
 const digest = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) && value.length === 64
+const isRoomId = (value: unknown): value is string => typeof value === 'string' && value.length === 36 &&
+  /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value) && value !== '00000000-0000-0000-0000-000000000000'
 const time = (value: number) => Number.isSafeInteger(value) && value > 0
 
 /** Checks references for operator review only. Does not authenticate evidence, sign off, or release anything. */
@@ -102,8 +107,10 @@ export function reviewStageStaffEvidence(binding: Binding, packet: Packet, now: 
       binding.commitSha.length !== 40 || !/^[a-f0-9]{40}$/.test(binding.commitSha) ||
       binding.projectRef.length !== 20 || !/^[a-z0-9]{20}$/.test(binding.projectRef) ||
       binding.projectRef === 'nwfxvhqbjtfvoopcadff' ||
+      !isRoomId(binding.roomId) ||
       ![now, opens, startMs, endMs, closes].every(time) || endMs <= startMs) return held('binding')
   if (preflight.exactBinding !== true || preflight.catalogPassed !== true || preflight.rosterPassed !== true ||
+      preflight.roomId !== binding.roomId ||
       preflight.protectedServerWriteConfirmed !== true || !digest(preflight.evidenceDigest) ||
       !time(preflight.observedMs) || preflight.observedMs >= startMs ||
       preflight.observedMs < opens - 86_400_000 || preflight.observedMs > now) return held('preflight')
@@ -119,7 +126,7 @@ export function reviewStageStaffEvidence(binding: Binding, packet: Packet, now: 
     const shape = Object.hasOwn(required, row.check) ? required[row.check] : undefined
     if (!shape || matched.has(row.check) || row.source !== 'signed-in-hosted' ||
         row.runId !== binding.runId || row.deploymentId !== binding.deploymentId ||
-        row.commitSha !== binding.commitSha || row.projectRef !== binding.projectRef ||
+        row.commitSha !== binding.commitSha || row.projectRef !== binding.projectRef || row.roomId !== binding.roomId ||
         row.role !== shape[0] || sessions.find(s => s.role === row.role)?.sessionDigest !== row.sessionDigest ||
         !time(row.observedMs) || row.observedMs < opens || row.observedMs < preflight.observedMs ||
         row.observedMs > now || !digest(row.evidenceDigest) || used.has(row.evidenceDigest)) return held('observations')

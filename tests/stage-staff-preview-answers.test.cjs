@@ -88,7 +88,23 @@ test('preview preflight checks effective database permissions and counts separat
     await db.exec(file('stage-staff-preview-reports'))
     assert.equal((await catalog()).answer_rpc_server_only, false)
     await db.exec(file('stage-staff-preview-moderator-answer'))
+    const ledgers = ['stage_rehearsal_invites', 'stage_host_questions', 'stage_premiere_message_reports']
+    assert.equal((await catalog()).rehearsal_ledgers_protected, false, 'table existence alone does not pass')
+    for (const table of ledgers) {
+      await db.exec(`alter table public.${table} enable row level security`)
+    }
     assert.deepEqual(Object.values(await catalog()), [true, true, true, true])
+    for (const table of ledgers) {
+      await db.exec(`alter table public.${table} disable row level security`)
+      assert.equal((await catalog()).rehearsal_ledgers_protected, false, table + ' must have RLS')
+      await db.exec(`alter table public.${table} enable row level security`)
+    }
+    for (const table of ['stage_host_questions', 'stage_premiere_message_reports']) {
+      await db.exec(`create policy test_unexpected_policy on public.${table} for select to authenticated using (false)`)
+      assert.equal((await catalog()).rehearsal_ledgers_protected, false, table + ' must have no row policies')
+      await db.exec(`drop policy test_unexpected_policy on public.${table}`)
+    }
+    assert.equal((await catalog()).rehearsal_ledgers_protected, true)
     await db.exec('alter role service_role nobypassrls')
     assert.equal((await catalog()).private_slot_readable_by_server, false)
     await db.exec('alter role service_role bypassrls')

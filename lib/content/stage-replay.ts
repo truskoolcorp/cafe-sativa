@@ -38,6 +38,10 @@ function valid(value: unknown): value is Approval {
       ![introEndsMs, performanceStartsMs, performanceEndsMs, runtimeMs].every(Number.isSafeInteger) ||
       introEndsMs <= 0 || performanceStartsMs < introEndsMs ||
       performanceEndsMs <= performanceStartsMs || runtimeMs < performanceEndsMs) return false
+  // A future recorder lock must describe a full master that can actually
+  // play within its booking. Playback clock tolerance only applies to receipts.
+  if (!matchesExistingAhnikaArchive(row.eventId, row.eventSlug, row.sha256) &&
+      (performanceStartsMs === introEndsMs || runtimeMs > Date.parse(row.endsAt) - Date.parse(row.startsAt))) return false
   return row.startsAt < row.endsAt && row.endsAt <= row.releaseAt && row.approvedAt <= row.releaseAt
 }
 
@@ -53,10 +57,13 @@ export function readStageReplayApprovals(raw: string | undefined): Approval[] {
 // Grandfather only the exact archive Keith asked to leave as published. No
 // future event may use an environment approval alone as an as-aired receipt.
 const EXISTING_ARCHIVE_EVENT_ID = '5a840b1f-3f80-45c5-a701-815827feb73b'
+function matchesExistingAhnikaArchive(eventId: unknown, eventSlug: unknown, sha256: unknown) {
+  return eventId === EXISTING_ARCHIVE_EVENT_ID && eventSlug === 'ahnika-already-gone' &&
+    sha256 === 'b3966a83bf96e14833821a467681e1e97b644d87b85083f5a297b9c5e596abb8'
+}
+
 export function isExistingAhnikaArchive(approval: Approval) {
-  return approval.eventId === EXISTING_ARCHIVE_EVENT_ID &&
-    approval.eventSlug === 'ahnika-already-gone' &&
-    approval.sha256 === 'b3966a83bf96e14833821a467681e1e97b644d87b85083f5a297b9c5e596abb8'
+  return matchesExistingAhnikaArchive(approval.eventId, approval.eventSlug, approval.sha256)
 }
 
 export const STAGE_AS_AIRED_PREFIX = 'as-aired-v1'

@@ -84,6 +84,7 @@ export default async function Rehearsal() {
           rehearsalDraftModerator={invitation.can_draft === true && !soloHost} soloStageHostTest={soloHost}
           ahnikaOnStage={staffWindow?.phase === 'performance'}
           stageReports={staffInboxOpen}
+          privateHostQuestionsOnly={staffPreview}
           stageHostInbox={soloHost || (process.env.VERCEL_ENV === 'preview' &&
             process.env.STAGE_HOST_INBOX_ENABLED === 'true' && (staffPreview ? staffInboxOpen : hostSlotActive))} />
       </section>

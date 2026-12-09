@@ -76,6 +76,7 @@ type Props = {
   rehearsalDraftModerator?: boolean
   premiereDraftModerator?: boolean
   stageHostInbox?: boolean
+  privateHostQuestionsOnly?: boolean
   stageReports?: boolean
   ahnikaOnStage?: boolean
   soloStageHostTest?: boolean
@@ -95,6 +96,7 @@ export function LoungeRoom({
   rehearsalDraftModerator = false,
   premiereDraftModerator = false,
   stageHostInbox = false,
+  privateHostQuestionsOnly = false,
   stageReports = false,
   ahnikaOnStage = false,
   soloStageHostTest = false,
@@ -204,10 +206,11 @@ export function LoungeRoom({
   const [selectedHost, setDraftHost] = useState('ahnika')
   const draftHost = ahnikaOnStage ? 'laviche' : selectedHost
   const askingHost = conciergeDrafts && composerMode === 'host'
+  const privateHostInboxClosed = privateHostQuestionsOnly && !stageHostInbox
   const hostName = draftHost === 'laviche' ? 'Laviche' : 'Ahnika'
   const hostPrefix = `[Ask ${draftHost}] `
   const maxComposerLength = askingHost ? (stageHostInbox ? 600 : 2000 - hostPrefix.length) : 2000
-  const canSendInput = !sending && Boolean(input.trim()) && input.trim().length <= maxComposerLength
+  const canSendInput = !sending && !(askingHost && privateHostInboxClosed) && Boolean(input.trim()) && input.trim().length <= maxComposerLength
   const [presenceCount, setPresenceCount] = useState(1) // ourselves
   const [presenceNames, setPresenceNames] = useState<string[]>([])
   const [newMessageBadge, setNewMessageBadge] = useState(0)
@@ -486,7 +489,10 @@ export function LoungeRoom({
     const plain = reaction ?? input.trim()
     const content = asHostQuestion ? `${hostPrefix}${plain}` : plain
     if (!plain || sending || !canPost || content.length > 2000 || (asHostQuestion && !conciergeDrafts)) return
-    if (asHostQuestion && stageHostInbox) return sendPrivateQuestion(plain)
+    if (asHostQuestion) {
+      if (stageHostInbox) return sendPrivateQuestion(plain)
+      if (privateHostQuestionsOnly) return
+    }
 
     setError(null)
     setPostStatus('')
@@ -745,11 +751,14 @@ export function LoungeRoom({
           <div className="mb-3 space-y-2">
             <div role="group" aria-label="Message destination" className="flex flex-wrap items-center gap-2">
               <Button type="button" size="sm" variant={askingHost ? 'outline' : 'default'}
-                aria-pressed={!askingHost} disabled={sending || drafting} onClick={() => setComposerMode('chat')}>
+                aria-pressed={!askingHost} disabled={sending || drafting} onClick={() => {
+                  if (privateHostQuestionsOnly && askingHost) setInput('')
+                  setComposerMode('chat')
+                }}>
                 Room chat
               </Button>
               <Button type="button" size="sm" variant={askingHost ? 'default' : 'outline'}
-                aria-pressed={askingHost} disabled={sending || drafting} onClick={() => setComposerMode('host')}>
+                aria-pressed={askingHost} disabled={sending || drafting || privateHostInboxClosed} onClick={() => setComposerMode('host')}>
                 Ask a host
               </Button>
               {askingHost && <label className="flex items-center gap-2 text-sm text-foreground">
@@ -760,7 +769,9 @@ export function LoungeRoom({
               </label>}
             </div>
             <p className="text-xs text-muted-foreground">
-              {askingHost
+              {privateHostInboxClosed
+                ? 'Private host questions are closed. Room chat is separate.'
+                : askingHost
                 ? stageHostInbox
                   ? soloStageHostTest ? 'Private rehearsal: ask the host a question or follow up. Replies are text only. No moderator is on duty.'
                     : 'Ask privately. Routine questions may get a host text reply; other questions may be reviewed by a moderator. Do not include passwords or payment details.'

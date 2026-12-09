@@ -30,10 +30,11 @@ function require(name) {
   if (!modules[name]) { modules[name] = {}; sources[name](modules[name], require); }
   return modules[name];
 }
+let fixtureRoot;
 window.mount = props => {
-  window.root ??= ReactDOM.createRoot(document.getElementById('root'));
+  fixtureRoot ??= ReactDOM.createRoot(document.getElementById('root'));
   window.props = props;
-  window.root.render(React.createElement(require('Lounge').LoungeRoom, props));
+  fixtureRoot.render(React.createElement(require('Lounge').LoungeRoom, props));
 };`
 
 async function main() {

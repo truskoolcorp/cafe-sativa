@@ -32,6 +32,7 @@ footerModule.require = (name) => {
 }
 footerModule._compile(compiled.outputText, filename)
 const html = renderToStaticMarkup(React.createElement(footerModule.exports.Footer))
+const walkthroughHref = 'https://mall.truskool.net/cs-walkthrough.html'
 const links = [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)].map(([, attributes, text]) => ({
   href: attributes.match(/\bhref="([^"]+)"/)?.[1].replace(/&amp;/g, '&'),
   label: text.replace(/<[^>]*>/g, ''),
@@ -48,14 +49,23 @@ test('footer renders all confirmed public social destinations exactly once', () 
     LinkedIn: 'https://www.linkedin.com/company/cafesativa',
     'X (Twitter)': 'https://x.com/skool_tru',
   }
-  assert.equal(links.filter(link => /^https:\/\//.test(link.href)).length, Object.keys(expected).length)
+  // The 3D venue is an external navigation destination, not a social profile.
+  const socialLinks = links.filter(link => /^https:\/\//.test(link.href) && link.href !== walkthroughHref)
+  assert.equal(socialLinks.length, Object.keys(expected).length)
   for (const [label, href] of Object.entries(expected)) {
-    const matches = links.filter(link => link.label === label)
+    const matches = socialLinks.filter(link => link.label === label)
     assert.equal(matches.length, 1, `${label} should appear exactly once`)
     assert.equal(matches[0].href, href)
     assert.match(matches[0].attributes, /\btarget="_blank"/)
     assert.match(matches[0].attributes, /\brel="noopener noreferrer"/)
   }
+})
+
+test('footer keeps the canonical 3D venue walkthrough in the current tab', () => {
+  const matches = links.filter(link => link.href === walkthroughHref)
+  assert.equal(matches.length, 1)
+  assert.equal(matches[0].label, 'Explore the 3D Venue')
+  assert.doesNotMatch(matches[0].attributes, /\btarget=/)
 })
 
 test('footer keeps contact, legal and venue links in the current tab', () => {

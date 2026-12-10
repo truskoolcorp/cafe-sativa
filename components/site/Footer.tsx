@@ -17,6 +17,7 @@ import { PUBLIC_ROOMS } from '@/lib/content/public-rooms'
  */
 
 const EXPLORE_LINKS = [
+  { href: 'https://mall.truskool.net/cs-walkthrough.html', label: 'Explore the 3D Venue' },
   { href: '/events', label: 'Events' },
   ...Object.values(PUBLIC_ROOMS).map((room) => ({ href: room.href, label: room.title })),
   { href: '/cold-stoned', label: 'Cold Stoned' },

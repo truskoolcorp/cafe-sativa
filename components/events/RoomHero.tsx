@@ -4,6 +4,15 @@ import type { ReactNode } from 'react'
 import { ArrowRight } from 'lucide-react'
 import { PUBLIC_ROOMS, roomEventsHref, roomHostAccess, type PublicRoom } from '@/lib/content/public-rooms'
 
+const twinStops: Record<PublicRoom, string> = {
+  stage: 'stage',
+  kitchen: 'show-kitchen',
+  bar: 'main-lounge-bar',
+  cigar_lounge: 'cigar-lounge',
+  gallery: 'gallery',
+  community: 'at-the-table',
+}
+
 /** One photograph and one typographic hierarchy; never place copy over a face. */
 export function RoomHero({ room, tagline, description, children }: {
   room: PublicRoom
@@ -33,6 +42,9 @@ export function RoomHero({ room, tagline, description, children }: {
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 lg:col-span-2">
           <Link href={hostAccess.href} className="inline-flex items-center gap-2 rounded-md border border-primary/40 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary/10">
             {hostAccess.label} <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </Link>
+          <Link href={`https://mall.truskool.net/cs-walkthrough.html?room=${twinStops[room]}`} className="inline-flex items-center gap-2 rounded-md border border-primary/40 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary/10">
+            Explore this room in 3D <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
           {children}
           <Link href={roomEventsHref(room)} className="inline-flex items-center gap-2 text-sm font-semibold text-primary underline-offset-4 hover:underline">

@@ -3,6 +3,7 @@ import './fonts.css'
 import type { Metadata } from 'next'
 import Script from 'next/script'
 import { Navbar } from '@/components/site/Navbar'
+import { ReturnToTwin } from '@/components/site/ReturnToTwin'
 import { Footer } from '@/components/site/Footer'
 
 // Pinned local WOFF2 files keep builds independent of Google CSS URL formats.
@@ -37,6 +38,7 @@ export default function RootLayout({
       </head>
       <body className="min-h-screen flex flex-col">
         <Navbar />
+        <ReturnToTwin />
         <main className="flex-1">{children}</main>
         <Footer />
         <Script

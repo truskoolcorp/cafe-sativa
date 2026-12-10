@@ -20,6 +20,7 @@ export default async function ColdStonedPage() {
         <p className="text-xs font-semibold uppercase tracking-[0.22em] text-primary">Cold Stoned Gelato · Café Sativa</p>
         <h1 className="mt-3 font-heading text-5xl font-bold leading-tight sm:text-6xl">Chill Different.</h1>
         <p className="mt-4 max-w-xl leading-relaxed text-muted-foreground">A peek at the gelato counter planned for Tenerife. See what Freya has on the opening list, from our signature pineapple-lime sorbet to the tasting flight.</p>
+        <Link href="https://mall.truskool.net/cs-walkthrough.html?room=cold-stoned" className="mt-4 mr-5 inline-block rounded-md border border-primary/40 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary/10">Explore Cold Stoned in 3D</Link>
         <Link href="/venue" className="mt-4 inline-block text-sm font-semibold text-primary underline-offset-4 hover:underline">Explore the venue concept →</Link>
       </header>
       <OpeningMenu room="cold-stoned" access={menuAccess} />

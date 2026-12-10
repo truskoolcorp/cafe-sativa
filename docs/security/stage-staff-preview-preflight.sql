@@ -12,10 +12,14 @@ with objects as (
 )
 select
   coalesce(c.relrowsecurity, false)
-    -- The private binding intentionally has RLS enabled and no allow policy.
+    -- The private binding intentionally has RLS enabled and no row policies.
+    and not exists (select 1 from pg_catalog.pg_policy p where p.polrelid = slot)
     and exists (select 1 from pg_catalog.pg_roles r where r.rolname = 'service_role' and r.rolbypassrls)
     and coalesce(pg_catalog.has_schema_privilege('service_role', c.relnamespace, 'USAGE'), false)
     and coalesce(pg_catalog.has_table_privilege('service_role', slot, 'SELECT'), false)
+    -- The app server reads the approved slot; it must not be able to rewrite it.
+    and not coalesce(pg_catalog.has_any_column_privilege('service_role', slot, 'INSERT, UPDATE'), true)
+    and not coalesce(pg_catalog.has_table_privilege('service_role', slot, 'DELETE, TRUNCATE, TRIGGER'), true)
     and not coalesce(pg_catalog.has_schema_privilege('anon', c.relnamespace, 'USAGE'), true)
     and not coalesce(pg_catalog.has_schema_privilege('authenticated', c.relnamespace, 'USAGE'), true)
     as private_slot_readable_by_server,

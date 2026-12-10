@@ -163,6 +163,27 @@ The worker records the cancellation without preparing or registering a new
 replay, even if private playback evidence already exists. A canceled row that
 does not match the approved occurrence is still held for review.
 
+### Replay audience and archive changes
+
+- Record who may watch the replay separately from who could join the event.
+  A free-for-all show is eligible for a public replay without sign-in only
+  when the owner approves that audience and replay rights and QA are verified
+  for the exact cut. Free admission alone is not public replay approval.
+- Member-only, VIP-only, and paid sessions stay restricted in the archive.
+  Enforce the matching membership, tier, or replay-valid purchase on the
+  server before returning a playable URL and when serving media. A sign-in
+  without the entitlement is not enough. Missing or conflicting policy,
+  entitlement, or media evidence holds playback rather than opening access.
+  Verify both allowed and denied playback independently.
+- Only an authorized archive operator may replace a recording. Review and
+  approve the replacement as a new immutable media version, retain the
+  prior audit record, and preserve the original access restrictions.
+- The free December 1 Ahnika Merlot “Already Gone” premiere is eligible for a
+  public replay. Keep the existing VIP entry unchanged until a complete,
+  replay-cleared cut is verified and the public playback path passes review.
+  Do not promote the existing partial archive, a private rehearsal, or a
+  performance-only excerpt as the complete Stage replay.
+
 ## Automation and safety rules
 
 - Metricool brand 7605217 is the primary Café Sativa social scheduler.

@@ -111,6 +111,16 @@ test('preview preflight checks effective database permissions and counts separat
     await db.exec('revoke usage on schema stage_staff_preview from service_role')
     assert.equal((await catalog()).private_slot_readable_by_server, false)
     await db.exec('grant usage on schema stage_staff_preview to service_role')
+    for (const privilege of ['insert', 'update (starts_at)', 'delete', 'truncate', 'trigger']) {
+      await db.exec(`grant ${privilege} on stage_staff_preview.rehearsal_slot to service_role`)
+      assert.equal((await catalog()).private_slot_readable_by_server, false, 'schedule binding must not grant ' + privilege)
+      await db.exec(`revoke ${privilege} on stage_staff_preview.rehearsal_slot from service_role`)
+      assert.equal((await catalog()).private_slot_readable_by_server, true)
+    }
+    await db.exec('create policy test_slot_policy on stage_staff_preview.rehearsal_slot for select using (false)')
+    assert.equal((await catalog()).private_slot_readable_by_server, false, 'the private slot must not have row policies')
+    await db.exec('drop policy test_slot_policy on stage_staff_preview.rehearsal_slot')
+    assert.equal((await catalog()).private_slot_readable_by_server, true)
     const room = '5cafe000-0000-4000-8000-000000000001'
     assert.equal((await roster()).slot_state, 'missing_room')
     await db.query('insert into public.lounge_rooms values ($1)', [room])

@@ -114,7 +114,7 @@ export async function Hero({ featured }: { featured: EventRow | null }) {
                   <Link href="/membership">Explore Membership</Link>
                 </Button>
                 <Button size="lg" variant="outline" asChild>
-                  <Link href="#walkthrough">Watch the Walkthrough</Link>
+                  <Link href="https://mall.truskool.net/cs-walkthrough.html">Explore in 3D</Link>
                 </Button>
               </div>
             </div>

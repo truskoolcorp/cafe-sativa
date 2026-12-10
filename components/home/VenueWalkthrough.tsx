@@ -6,6 +6,12 @@ export function VenueWalkthrough() {
         <p className="text-xs tracking-widest uppercase text-primary font-body font-semibold mb-3">SIP | SMOKE | VIBE</p>
         <h2 id="walkthrough-heading" className="font-heading text-3xl md:text-5xl font-bold">Step inside Café Sativa</h2>
         <p id="walkthrough-description" className="mt-4 mb-8 max-w-2xl text-muted-foreground leading-relaxed">Take a guided tour with Keith and our hosts—from music and art to the kitchen, cigar lounge, and conversations at the table.</p>
+        <a
+          href="https://mall.truskool.net/cs-walkthrough.html"
+          className="mb-6 inline-flex min-h-11 items-center rounded-md border border-primary/40 px-4 py-2 font-body text-sm font-medium text-primary transition-colors hover:bg-primary/10"
+        >
+          Enter the interactive 3D venue
+        </a>
         <video
           controls
           playsInline

@@ -9,6 +9,7 @@ import { AlertCircle, CheckCircle2 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { guestAuthError } from '@/lib/auth/guest-copy'
 import { cookbookAuthHref } from '@/lib/cookbook/auth-return'
+import { vipReplayAuthHref } from '@/lib/events/vip-replay-selection'
 import { AuthCard } from '@/components/auth/AuthCard'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -23,13 +24,8 @@ import { Input } from '@/components/ui/input'
  *  - On success, shows a confirmation banner then redirects to
  *    /auth/signin after 1.2s
  *
- * Cookbook purchases preserve a narrow, allowlisted return. Other
- * flows retain their existing behavior: this page does not preserve the
- * `redirect` query param on sign-up the way /auth/signin does. So
- * if a visitor bounces through signup from /membership?intent=vip,
- * they end up at /auth/signin and have to re-authenticate before
- * the intent resumes. Works, but clunky. Fix in a separate turn —
- * not a restyle concern.
+ * Cookbook purchases and selected VIP replays preserve only their
+ * allowlisted return paths.
  */
 
 export default function SignUpPage() {
@@ -45,7 +41,8 @@ export default function SignUpPage() {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    setSignInHref(cookbookAuthHref('signin', new URLSearchParams(window.location.search).get('next')))
+    const next = new URLSearchParams(window.location.search).get('next')
+    setSignInHref(vipReplayAuthHref('signin', next) ?? cookbookAuthHref('signin', next))
     setMounted(true)
   }, [])
 
@@ -92,7 +89,7 @@ export default function SignUpPage() {
       setMessage(
         signInHref === '/auth/signin'
           ? 'Account created. If we sent you a confirmation email, open it before signing in.'
-          : 'Account created. If we sent you a confirmation email, open it and return to this tab to sign in and continue to the cookbook.'
+          : 'Account created. If we sent you a confirmation email, open it and return to this tab to sign in and continue.'
       )
 
       setTimeout(() => {

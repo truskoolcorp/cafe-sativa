@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils'
 import { createMembershipStateLoader } from '@/lib/membership-state-loader'
 import { annualMembershipEnabled, MEMBERSHIP_OFFER_CENTS, type MembershipCadence } from '@/lib/membership-offers'
 import { MEMBER_COPY } from '@/lib/membership-copy'
+import { vipReplayCheckoutSuffix, vipReplayHref, vipReplayId, vipReplayMembershipHref } from '@/lib/events/vip-replay-selection'
 
 /**
  * /membership — the full tier feature matrix and paid-tier checkout.
@@ -166,6 +167,9 @@ function MembershipInner() {
   const successTier = searchParams.get('success') === '1' ? searchParams.get('tier') : null
   const wasCanceled = searchParams.get('canceled') === '1'
   const checkoutSessionId = searchParams.get('session_id')
+  const selectedReplay = vipReplayId(searchParams.get('show'))
+  const checkoutReplay = successTier === 'vip' ? selectedReplay : null
+  const replayHref = vipReplayHref(selectedReplay)
   const [confirmingCheckout, setConfirmingCheckout] = useState(false)
 
   const [authLoaded, setAuthLoaded] = useState(false)
@@ -236,7 +240,7 @@ function MembershipInner() {
         return
       }
       // Load the account afresh so access reflects the server-verified state.
-      window.location.assign('/account')
+      window.location.assign(checkoutReplay ? vipReplayHref(checkoutReplay) : '/account')
     } catch {
       setError('Could not confirm membership. Please retry.')
     } finally {
@@ -250,6 +254,7 @@ function MembershipInner() {
     const params = new URLSearchParams({ intent: tier, cadence: selectedCadence })
     const release = searchParams.get('release')
     if (release) params.set('release', release)
+    if (tier === 'vip' && selectedReplay) params.set('show', selectedReplay)
     const signIn = `/auth/signin?redirect=${encodeURIComponent(`/membership?${params}`)}`
 
     // Not signed in: bounce through signin and come back here.
@@ -265,7 +270,7 @@ function MembershipInner() {
       const res = await fetch('/api/create-checkout-session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tier, cadence: selectedCadence, releaseSlug: release || undefined }),
+        body: JSON.stringify({ tier, cadence: selectedCadence, releaseSlug: release || undefined, show: tier === 'vip' ? selectedReplay ?? undefined : undefined }),
       })
 
       const data = await res.json().catch(() => ({}))
@@ -302,7 +307,7 @@ function MembershipInner() {
     const intent = searchParams.get('intent') as Tier | null
     if (authLoaded && isSignedIn && !isContentAdmin && (intent === 'regular' || intent === 'vip')) {
       // Drop the intent param so refresh doesn't re-trigger
-      router.replace('/membership')
+      router.replace(vipReplayMembershipHref(selectedReplay))
       const requestedCadence = searchParams.get('cadence')
       if (requestedCadence !== null && requestedCadence !== 'monthly' && requestedCadence !== 'annual') {
         setError('Choose monthly or yearly billing to continue.')
@@ -368,7 +373,7 @@ function MembershipInner() {
       }
       return (
         <Button variant="outline" className="w-full" asChild>
-          <Link href="/auth/signup">Sign up free</Link>
+          <Link href={selectedReplay ? `/auth/signup?next=${encodeURIComponent(vipReplayMembershipHref(selectedReplay))}` : '/auth/signup'}>Sign up free</Link>
         </Button>
       )
     }
@@ -451,12 +456,12 @@ function MembershipInner() {
                   {checkoutSessionId && (
                     <div className="mt-3">
                       {authLoaded && !isSignedIn ? (
-                        <Link className="underline" href={`/auth/signin?redirect=${encodeURIComponent(`/membership?success=1&tier=${encodeURIComponent(successTier)}&session_id=${encodeURIComponent(checkoutSessionId)}`)}`}>
+                        <Link className="underline" href={`/auth/signin?redirect=${encodeURIComponent(`/membership?success=1&tier=${encodeURIComponent(successTier)}&session_id=${encodeURIComponent(checkoutSessionId)}${vipReplayCheckoutSuffix(successTier, checkoutReplay)}`)}`}>
                           Sign in to check your membership
                         </Link>
                       ) : (
                         <Button onClick={confirmCheckout} disabled={!authLoaded || confirmingCheckout}>
-                          {confirmingCheckout ? 'Checking payment…' : 'Check payment and open account'}
+                          {confirmingCheckout ? 'Checking payment…' : checkoutReplay ? 'Check payment and open your replay' : 'Check payment and open account'}
                         </Button>
                       )}
                     </div>
@@ -464,6 +469,10 @@ function MembershipInner() {
                 </div>
               </div>
             </div>
+          )}
+
+          {selectedReplay && (membership?.tier === 'vip' && membership.status === 'active') && (
+            <Link href={replayHref} className="text-primary underline">Return to your selected replay</Link>
           )}
 
           {wasCanceled && !successTier && (

@@ -71,6 +71,6 @@ test('return path includes Stripe reference, client submits POST and preserves s
   assert(page.includes("fetch('/api/membership/confirm'"))
   assert(page.includes('JSON.stringify({ sessionId: checkoutSessionId })'))
   assert(page.includes('encodeURIComponent(checkoutSessionId)'))
-  assert(page.includes("window.location.assign('/account')"))
+  assert(page.includes("window.location.assign(checkoutReplay ? vipReplayHref(checkoutReplay) : '/account')"))
   assert(page.includes('result.synchronized !== true'))
 })

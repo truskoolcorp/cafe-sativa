@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
 const test = require('node:test')
-const { createReplaySelection } = require('../lib/events/vip-replay-selection.ts')
+const { createReplaySelection, vipReplayHref, vipReplayMembershipHref, vipReplayAuthHref, vipReplayCheckoutSuffix } = require('../lib/events/vip-replay-selection.ts')
 
 function deferred() {
   let resolve, reject
@@ -42,4 +42,29 @@ test('leaving the replay page aborts and invalidates in-flight results', async (
   assert.equal(signal.aborted, true)
   pending.resolve('late')
   await result
+})
+
+const replay = '5a840b1f-3f80-45c5-a701-815827feb73b'
+test('a selected replay has stable membership and playback paths', () => {
+  assert.equal(vipReplayMembershipHref(replay.toUpperCase()), '/membership?show=' + replay)
+  assert.equal(vipReplayHref(replay), '/vip/recordings?show=' + replay)
+  assert.equal(vipReplayMembershipHref(null), '/membership')
+  assert.equal(vipReplayHref(replay + '\n'), '/vip/recordings')
+  assert.equal(vipReplayHref(replay + '&session_id=bad'), '/vip/recordings')
+})
+
+test('only exact internal replay destinations may survive signup', () => {
+  for (const path of ['/vip/recordings?show=', '/membership?show=']) {
+    assert.equal(vipReplayAuthHref('signup', path + replay), '/auth/signup?next=' + encodeURIComponent(path + replay))
+  }
+  for (const path of [null, '//example.test', 'https://example.test/membership?show=' + replay,
+    '/membership?show=' + replay + '&intent=vip', '/membership?show=' + replay + '\n']) {
+    assert.equal(vipReplayAuthHref('signin', path), null)
+  }
+})
+
+test('only VIP checkout can carry the diagnostic-free replay selection', () => {
+  assert.equal(vipReplayCheckoutSuffix('vip', replay), '&show=' + replay)
+  assert.equal(vipReplayCheckoutSuffix('regular', replay), '')
+  assert.equal(vipReplayCheckoutSuffix('vip', '//example.test'), '')
 })

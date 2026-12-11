@@ -5,6 +5,7 @@ const {offers,prices}=require('./load-membership-offers.cjs')(env);
 class Stripe { constructor(){this.prices={retrieve:async()=>price};this.subscriptions={retrieve:async()=>({status:subStatus})};this.checkout={sessions:{create:async args=>{lastSession=args;created++;if(providerError)throw Error('SENSITIVE_PROVIDER_DETAIL');return {url:'https://checkout.stripe.com/test',id:'cs_test'}}}}} }
 const scope={exports:{},process:{env},console:{error(){}},URL,require(name){
  if(name==='next/server')return {NextResponse:{json:(body,opts)=>({body,status:opts?.status||200})}};
+ if(name.endsWith('/vip-replay-selection'))return require('../lib/events/vip-replay-selection.ts');
  if(name.endsWith('/membership-prices'))return prices;
  if(name.endsWith('/membership-offers'))return offers;
  if(name.endsWith('/music-release-contract'))return {publicRelease:r=>r?.status==='approved'};
@@ -88,4 +89,20 @@ const request=(origin='https://www.cafe-sativa.com',tier='regular')=>({url:'http
  providerError=true;const failed=await scope.exports.POST(request());assert.equal(failed.status,500);assert(!JSON.stringify(failed).includes('SENSITIVE_PROVIDER_DETAIL'));
  delete env.STRIPE_SECRET_KEY;assert(!JSON.stringify(await scope.exports.POST(request())).includes('STRIPE_SECRET_KEY'));
  console.log('PASS: existing monthly guards, exact annual Stripe prices, legacy price isolation, and annual subscriber recognition when sales are paused');
+
+ // Stripe is mocked: validate exact return/cancel URLs without a charge.
+ membership=null;providerError=false;env.STRIPE_SECRET_KEY='test-only';
+ env.STRIPE_PRICE_VIP_MONTHLY=Object.keys(prices.CAFE_MEMBERSHIP_PRICES).find(key=>prices.CAFE_MEMBERSHIP_PRICES[key]==='vip');
+ price={active:true,currency:'usd',type:'recurring',unit_amount:2499,recurring:{interval:'month',interval_count:1}};
+ const replay='5a840b1f-3f80-45c5-a701-815827feb73b';
+ const withReplay=(tier,show)=>({...request(),json:async()=>({tier,show})});
+ assert.equal((await scope.exports.POST(withReplay('vip',replay))).status,200);
+ assert.equal(lastSession.success_url,'https://www.cafe-sativa.com/membership?success=1&tier=vip&session_id={CHECKOUT_SESSION_ID}&show='+replay);
+ assert.equal(lastSession.cancel_url,'https://www.cafe-sativa.com/membership?canceled=1&show='+replay);
+ assert.equal((await scope.exports.POST(withReplay('vip',replay+'&tier=regular'))).status,200);
+ assert.equal(lastSession.cancel_url,'https://www.cafe-sativa.com/membership?canceled=1');
+ price={...price,unit_amount:999};
+ assert.equal((await scope.exports.POST(withReplay('regular',replay))).status,200);
+ assert.equal(lastSession.success_url,'https://www.cafe-sativa.com/membership?success=1&tier=regular&session_id={CHECKOUT_SESSION_ID}');
+
 })().catch(e=>{console.error(e);process.exitCode=1});

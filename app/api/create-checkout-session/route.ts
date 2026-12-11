@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import Stripe from 'stripe'
+import { vipReplayCheckoutSuffix } from '@/lib/events/vip-replay-selection'
 import {publicRelease} from '@/lib/content/music-release-contract'
 import { createClient as createServerSupabase } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
@@ -154,6 +155,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'This membership plan is temporarily unavailable.' }, { status: 503 })
     }
 
+    const replaySuffix = vipReplayCheckoutSuffix(tier, typeof body.show === 'string' ? body.show : null)
     const session = await stripe.checkout.sessions.create({
       mode: 'subscription',
       line_items: [{ price: priceId, quantity: 1 }],
@@ -188,8 +190,8 @@ export async function POST(req: Request) {
       },
       // These are read from NEXT_PUBLIC_SITE_URL so they resolve to prod
       // regardless of which Vercel preview URL the request came from.
-      success_url: `${siteUrl}/membership?success=1&tier=${tier}&session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${siteUrl}/membership?canceled=1`,
+      success_url: `${siteUrl}/membership?success=1&tier=${tier}&session_id={CHECKOUT_SESSION_ID}${replaySuffix}`,
+      cancel_url: `${siteUrl}/membership?canceled=1${replaySuffix}`,
     })
 
     return NextResponse.json({

@@ -8,6 +8,7 @@ import { AHNIKA_AUDIENCE_SCHEDULE, AHNIKA_PREMIERE_SLUG as slug, AHNIKA_PREMIERE
 import { ahnikaTrackCta } from '@/lib/events/ahnika-track-cta'
 import { LoungeRoom } from '@/app/lounge/LoungeRoom'
 import { loungeMembershipTier } from '@/lib/lounge-membership'
+import { vipReplayMembershipHref } from '@/lib/events/vip-replay-selection'
 import { loungeDisplayName } from '@/lib/lounge-speaker'
 import { createClient } from '@/lib/supabase/server'
 
@@ -105,7 +106,7 @@ export default async function AhnikaPremierePage() {
           <p className="mt-3">The premiere has ended. Check the VIP archive for the “Already Gone” replay.</p>
           <div className="mt-4 flex flex-wrap gap-4">
             <Link href={`/vip/recordings?show=${encodeURIComponent(event.id)}`} className="text-primary underline">Find the “Already Gone” replay</Link>
-            <Link href="/membership" className="text-primary underline">Explore VIP membership</Link>
+            <Link href={vipReplayMembershipHref(event.id)} className="text-primary underline">Explore VIP membership</Link>
             <Link href="/ask?host=ahnika" className="text-primary underline">Talk to Ahnika</Link>
           </div>
         </section>

@@ -9,6 +9,7 @@ import { AlertCircle } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { guestAuthError } from '@/lib/auth/guest-copy'
 import { cookbookAuthHref } from '@/lib/cookbook/auth-return'
+import { vipReplayAuthHref } from '@/lib/events/vip-replay-selection'
 import { AuthCard } from '@/components/auth/AuthCard'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -183,7 +184,11 @@ function SignInSkeleton() {
 
 function SignUpLink() {
   const params = useSearchParams()
-  return <Link href={cookbookAuthHref('signup', params.get('next'))} className="text-primary hover:underline font-body font-semibold">
+  const next = params.get('next')
+  const redirect = params.get('redirect')
+  const requested = redirect?.startsWith('/membership?') ? new URLSearchParams(redirect.slice('/membership?'.length)) : null
+  const show = requested?.get('intent') === 'vip' ? requested.get('show') : null
+  return <Link href={vipReplayAuthHref('signup', next) ?? vipReplayAuthHref('signup', show ? '/membership?show=' + show : null) ?? cookbookAuthHref('signup', next)} className="text-primary hover:underline font-body font-semibold">
     Sign up free
   </Link>
 }

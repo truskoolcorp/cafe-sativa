@@ -171,7 +171,7 @@ export default async function ProductDetailPage({ params }: Params) {
 
               </>}
               <div className={priceDisplay !== null ? "mt-4" : undefined}>
-                {product.slug === debutWork.slug ? (
+                {params.slug === debutWork.slug ? (
                   <Link href="/contact?topic=general&artwork=where-the-brass-meets-the-tide" className="inline-flex min-h-11 items-center rounded-md border border-primary px-4 font-medium text-primary">
                     Inquire about this artwork
                   </Link>

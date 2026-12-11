@@ -171,12 +171,11 @@ async function main() {
       const cardGrid = await page.getByRole('link', { name: /where the brass meets the tide/i }).evaluate(el => getComputedStyle(el.parentElement).gridTemplateColumns.split(' ').length)
       assert.equal(cardGrid, name === 'mobile' ? 1 : 4)
       await page.screenshot({ path: path.join(Out, 'gallery-' + name + '.png'), fullPage: true })
-      await page.keyboard.press('Tab')
-      assert.equal(await page.getByRole('link', { name: 'Meet Zaria' }).evaluate(el => el === document.activeElement), true)
-      await page.keyboard.press('Tab')
-      await page.keyboard.press('Tab')
-      const step = page.getByRole('link', { name: 'Look inside' })
-      assert.equal(await step.evaluate(el => el === document.activeElement), true)
+      for (const label of ['Meet Zaria', 'Explore this room in 3D', 'Explore the collection', 'Look inside']) {
+        await page.keyboard.press('Tab')
+        const link = page.getByRole('link', { name: label, exact: true })
+        assert.equal(await link.evaluate(el => el === document.activeElement), true, name + ' Tab did not reach ' + label)
+      }
       await page.keyboard.press('Enter')
       assert.equal(await page.locator('html').evaluate(() => location.hash), '#inside-gallery')
       const assertWholeArt = async title => {

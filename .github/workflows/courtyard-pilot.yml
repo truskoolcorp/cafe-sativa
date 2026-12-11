@@ -1,0 +1,29 @@
+name: Courtyard pilot checks
+
+on:
+  pull_request:
+    paths:
+      - 'app/courtyard/**'
+      - 'lib/events/courtyard-policy.ts'
+      - 'supabase/migrations/*_courtyard_member_pilot.sql'
+      - 'tests/courtyard-*.test.cjs'
+      - '.github/workflows/courtyard-pilot.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Install disposable PostgreSQL fixture
+        run: npm install --prefix "$RUNNER_TEMP/courtyard-pg" --ignore-scripts --no-audit --no-fund --package-lock=false @electric-sql/pglite@0.5.17
+      - name: Verify sharing and member isolation
+        run: NODE_PATH="$RUNNER_TEMP/courtyard-pg/node_modules" REQUIRE_COURTYARD_DB_TEST=1 node --test tests/courtyard-*.test.cjs

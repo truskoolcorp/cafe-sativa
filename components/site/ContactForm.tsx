@@ -32,7 +32,9 @@ export function ContactForm() {
   const [topic, setTopic] = useState(initialTopic)
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
-  const [subject, setSubject] = useState('')
+  const [subject, setSubject] = useState(
+    searchParams.get('artwork') === 'where-the-brass-meets-the-tide' ? 'Artwork inquiry: Where the Brass Meets the Tide' : '',
+  )
   const [message, setMessage] = useState('')
   const [state, setState] = useState<FormState>('idle')
   const [errorMessage, setErrorMessage] = useState<string | null>(null)

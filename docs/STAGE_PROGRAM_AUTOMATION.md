@@ -194,6 +194,8 @@ does not match the approved occurrence is still held for review.
 - No silent paid retry, duplicate post, or ambiguous provider resubmission.
 - No third-party watermark.
 - Media failing canon, rights, product accuracy, venue geometry, audio, lipsync, visible text, or watermark QA stays held.
+- For new Stage narration and voice assets, apply the current, versioned **Tru Skool Pronunciation Canon — Owner Reference** (initial revision December 12, 2026). Preserve visible spellings such as Café Sativa, Ahnika Merlot, and Laviche Cárdenas. A transcript or phonetic hint is not a passed audio check.
+- Before approving a new spoken cut, audition the names in complete lines on its exact provider/model/voice path and verify them in the final audio. Record the canon revision, dictionary/version (or verified equivalent), provider/model/voice, exact cut reference, and listening verdict. A pass in one voice or renderer does not clear another. Missing or unresolved pronunciation holds the affected new spoken cut; do not regenerate or replace existing published or approved media as part of this check. The text-only rehearsal stays unchanged.
 - Stage and Gallery generation remain disabled while their current room/object-drift failures are unresolved.
 - During the controlled canary, public material uses the existing approval/publish-on-approve gate.
 - Eligible pre-approved recurring content may become fully automatic only after seven consecutive days of successful end-to-end receipts with no duplicate, canon, rights, destination, moderation, or stale-content failure.

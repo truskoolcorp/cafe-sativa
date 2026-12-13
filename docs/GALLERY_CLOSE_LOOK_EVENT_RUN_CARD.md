@@ -31,6 +31,8 @@ Keith will not be available to start, run, or recover the event. The target rema
 - `lib/events/gallery-close-look.ts` provides pure cue and vote windows. Tests cover phase boundaries, reconnect, and invalid clocks. This does not start a room, persist votes, verify pricing, or prove hosted audio. Before publication pin the deployed website and worker versions, and verify usage controls against already-authorized capacity without new spend.
 - If the December 19 target cannot clear these gates in time to give guests meaningful notice, keep it off the public calendar. Do not ask Keith to operate it during the party.
 
+After both votes close, use `closeLookHostTally` with a complete, sealed snapshot of server-accepted ballots for the exact occurrence. Keep ballot identities out of Zaria’s context. If either round is empty, do not compare. If the tally is unavailable or inconsistent, do not call that zero participation. This helper is not wired to a hosted ballot store yet.
+
 ## Review the protected QA evidence
 
 Use `reviewGalleryCloseLookRehearsal` to check normalized records from authorized staff and provider readbacks. Pin one rehearsal run, provider room, exact artwork, website commit and worker version. Use the exact approved voice ID from Gallery canon, not a display name or an attendee-supplied value. Keep attendee account/session references opaque; do not include logins, chat contents or tokens in PRs.

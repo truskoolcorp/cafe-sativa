@@ -4,8 +4,8 @@ Status: internal booking candidate, not confirmed, not a public listing.
 
 ## First booking candidate
 
-- Candidate slot: Saturday, December 19, 2026 at 1:00–1:25 p.m. Dallas (19:00–19:25 UTC; 8:00–8:25 p.m. Germany). Doors at 12:55 p.m. Dallas if the eventual room supports a timed lobby. If coverage cannot be verified, do not publish this slot; choose a new one.
-- Format: free, 25-minute interactive Gallery close-looking session. Zaria Solenne is the venue's assigned virtual Gallery host; live event operation and scoped staff backup are not yet confirmed. Keith is not the event operator.
+- Candidate slot: Saturday, December 19, 2026 at 1:00–1:15 p.m. Dallas (19:00–19:15 UTC; 8:00–8:15 p.m. Germany). Doors at 12:55 p.m. Dallas if the eventual room supports a timed lobby. If coverage cannot be verified, do not publish this slot; choose a new one.
+- Format: free, 15-minute interactive Gallery close-looking session. Zaria Solenne is the venue's assigned virtual Gallery host; live event operation and scoped staff backup are not yet confirmed. Keith is not the event operator.
 - Exact artwork: [Where the Brass Meets the Tide](https://www.cafe-sativa.com/gallery/where-the-brass-meets-the-tide), Café Sativa Studio. Use its approved public display image. Do not use the private master, promise sales, or enable checkout.
 - Optional preparation: [Art Enthusiast with Zaria Solenne](https://feeds.transistor.fm/art-enthusiast-with-zaria-solenne), episode “Where the Brass Meets the Tide,” is a separately published companion. Do not market it as live, reupload it, or make listening a prerequisite. No new asset generation, cost, or provider dispatch is part of this candidate.
 
@@ -13,13 +13,13 @@ Status: internal booking candidate, not confirmed, not a public listing.
 
 | Minutes | Cue |
 | --- | --- |
-| 0–4 | Welcome, explain how to join the discussion, link the artwork. |
-| 4–9 | Quiet first look: what caught your eye, and where did your eye travel next? |
-| 9–17 | Compare the brightest area, the shadows, and the line from the saxophone to the water. Invite one short chat response per guest. |
-| 17–23 | Discuss selected responses and audience questions; keep the presenter attribution accurate and send sensitive matters to the scoped staff moderator. |
-| 23–25 | Recap, link the artwork and optional companion episode. End and close the event room as configured. |
+| 0–2 | Show the full artwork and open a chat vote: what caught your eye first—the saxophone, the sunset, or something else? |
+| 2–6 | Guide a second look from the bright brass through the shadows to the water. Ask guests to share one detail others might have missed. |
+| 6–10 | Compare a few responses, show the full image again, and repeat the opening vote. If chat is quiet, contrast two ways to read the image instead of waiting. |
+| 10–14 | Take up to two audience questions or share one final observation if none come in. Keep presenter attribution accurate and send sensitive matters to the scoped moderator. |
+| 14–15 | Share the artwork and optional companion episode, then close on time. |
 
-Guest-facing candidate copy: “Spend 25 minutes with one artwork in the Café Sativa Gallery. Look closely at Where the Brass Meets the Tide, compare what you notice with other guests, and bring one question. Free to attend.” Add the host, start time and sign-in requirement only after they are verified.
+Guest-facing candidate copy: “One artwork. Two looks. Did your first impression change? Spend 15 minutes with Where the Brass Meets the Tide in the Café Sativa Gallery. Vote, share a detail others might miss, and compare what you see. Free to attend.” Add the host, start time and sign-in requirement only after they are verified.
 
 ## Publish checklist
 

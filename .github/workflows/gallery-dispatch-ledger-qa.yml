@@ -1,0 +1,70 @@
+name: Gallery dispatch ledger QA
+on:
+  pull_request:
+    paths:
+      - 'lib/events/gallery-close-look*.ts'
+      - 'tests/gallery-close-look*.mjs'
+      - 'docs/security/gallery-voice-dispatch-ledger.draft.sql'
+      - '.github/workflows/gallery-dispatch-ledger-qa.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test cue, reservation and retry decisions
+        run: node --test tests/gallery-close-look*.mjs
+      - name: Verify the draft schema on disposable runner PostgreSQL only
+        run: |
+          set -euo pipefail
+          sudo systemctl start postgresql
+          sudo -u postgres createdb -h /var/run/postgresql gallery_dispatch_fixture
+          db() { sudo -u postgres psql -X -qAt -h /var/run/postgresql -v ON_ERROR_STOP=1 -d gallery_dispatch_fixture "$@"; }
+          db <<'SQL'
+          create role anon nologin;
+          create role authenticated nologin;
+          create role service_role nologin bypassrls;
+          -- Test independence from existing default grants on a server.
+          alter default privileges grant select, insert, update, delete on tables to anon, authenticated, service_role;
+          SQL
+          db < docs/security/gallery-voice-dispatch-ledger.draft.sql
+          db <<'SQL'
+          do $$
+          begin
+            assert (select relrowsecurity from pg_class where oid = 'public.cs_gallery_voice_dispatches'::regclass);
+            assert not has_any_column_privilege('anon', 'public.cs_gallery_voice_dispatches', 'SELECT,INSERT,UPDATE');
+            assert not has_any_column_privilege('authenticated', 'public.cs_gallery_voice_dispatches', 'SELECT,INSERT,UPDATE');
+            assert not has_table_privilege('anon', 'public.cs_gallery_voice_dispatches', 'DELETE');
+            assert not has_table_privilege('authenticated', 'public.cs_gallery_voice_dispatches', 'DELETE');
+            assert not has_table_privilege('service_role', 'public.cs_gallery_voice_dispatches', 'DELETE');
+            assert not has_column_privilege('service_role', 'public.cs_gallery_voice_dispatches', 'occurrence_key', 'UPDATE');
+            assert not has_column_privilege('service_role', 'public.cs_gallery_voice_dispatches', 'provider_receipt_id', 'INSERT');
+          end $$;
+          SQL
+
+          run_dir=$(mktemp -d)
+          pids=()
+          for attempt in {1..8}; do
+            db -c "set role service_role; insert into public.cs_gallery_voice_dispatches (occurrence_key)
+              values ('339fc640-80d0-472a-9d92-ea2d1bcd8f99-1797706800000')
+              on conflict (occurrence_key) do nothing returning 'acquired';" > "$run_dir/$attempt" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          test "$(awk '$0 == "acquired" {count++} END {print count+0}' "$run_dir"/*)" -eq 1
+
+          # New connections represent worker/app restarts. The prior hold and
+          # finalized receipt must both survive without a second reservation.
+          test "$(db -c "set role service_role; select count(*) from public.cs_gallery_voice_dispatches where provider_receipt_id is null")" -eq 1
+          first=$(db -c "set role service_role; update public.cs_gallery_voice_dispatches set provider_receipt_id = 'receipt-one' where provider_receipt_id is null returning provider_receipt_id")
+          test "$first" = receipt-one
+          second=$(db -c "set role service_role; update public.cs_gallery_voice_dispatches set provider_receipt_id = 'receipt-two' where provider_receipt_id is null returning provider_receipt_id")
+          test -z "$second"
+          test "$(db -c 'set role service_role; select provider_receipt_id from public.cs_gallery_voice_dispatches')" = receipt-one

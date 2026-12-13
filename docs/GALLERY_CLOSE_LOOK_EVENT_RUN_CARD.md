@@ -21,6 +21,16 @@ Status: internal booking candidate, not confirmed, not a public listing.
 
 Guest-facing candidate copy: “One artwork. Two looks. Did your first impression change? Spend 15 minutes with Where the Brass Meets the Tide in the Café Sativa Gallery. Vote, share a detail others might miss, and compare what you see. Free to attend.” Add the host, start time and sign-in requirement only after they are verified.
 
+## Unattended spoken hosting
+
+Keith will not be available to start, run, or recover the event. The target remains the slot above; the event stays unpublished until the shared voice path passes a real hosted run.
+
+- One admitted Gallery room, one Zaria dispatch per event occurrence, and one server-clock timeline. The current one-to-one `/api/concierge/livekit/session` creates a fresh room per visitor; do not use it as the audience join endpoint. Late joins and reconnects pick up the current phase without restarting the show, doubling cues, or opening voting again.
+- Zaria speaks through the exact approved Bree / ElevenLabs `eleven_v4` path with no substitute. Use verified artwork and Café Sativa facts as her reasoning context. Distinguish observations from facts, acknowledge what she cannot verify, respond to selected guest questions in the shared room, and never invent votes, artist intent, anecdotes or guest responses. Start with the first vote and compare both rounds only if real responses exist. Use verified room-scoped moderator controls; keep any private handoff private.
+- Prove two authorized guests can hear identical opening, real spoken response to a guest, second look and wrap. Verify an aggregate tally, question selection, late join, hard close, and the no-response path. Verify scoped human moderation independently; Keith is not the fallback. Demonstrate worker timeout/provider failure without duplicating dispatch or substituting a voice. Use a clear not-running notice if voice is unavailable; no silent text-only substitution or unsupervised public launch.
+- `lib/events/gallery-close-look.ts` provides pure cue and vote windows. Tests cover phase boundaries, reconnect, and invalid clocks. This does not start a room, persist votes, verify pricing, or prove hosted audio. Before publication pin the deployed website and worker versions, and verify usage controls against already-authorized capacity without new spend.
+- If the December 19 target cannot clear these gates in time to give guests meaningful notice, keep it off the public calendar. Do not ask Keith to operate it during the party.
+
 ## Publish checklist
 
 1. Bind the exact date, ending time, and the intended room and host to a single event record. Confirm the approved artwork’s public display asset, and do not reuse an unrelated lounge or Stage room. Validate any platform capacity rather than inventing it.

@@ -1,5 +1,6 @@
 import { RoomHero } from "@/components/events/RoomHero"
 import { SiteFeatures } from "@/components/events/SiteFeatures"
+import { roomEventsHref } from '@/lib/content/public-rooms'
 import { approvedVenueCovers } from '@/lib/content/venue-covers'
 import type { Metadata } from 'next'
 import Link from 'next/link'
@@ -91,6 +92,7 @@ export default async function GalleryPage({ searchParams }: { searchParams: { ki
       <RoomHero room="gallery" tagline="Art worth staying for." description="Step into Zaria Solenne’s Gallery to discover original artwork and the stories behind it.">
         <a href="#artwork" className="text-sm font-semibold text-primary underline underline-offset-4">Explore the collection</a>
         <a href="#inside-gallery" className="text-sm font-semibold text-primary underline underline-offset-4">Look inside</a>
+        <Link href={roomEventsHref('gallery')} className="text-sm font-semibold text-primary underline underline-offset-4">See Gallery events</Link>
       </RoomHero>
       <section id="inside-gallery" aria-labelledby="gallery-tour-heading" className="scroll-mt-24 max-w-7xl mx-auto px-6 lg:px-12 py-14 md:py-20">
         <div className="grid lg:grid-cols-[1.4fr_1fr] gap-8 lg:gap-14 items-center">

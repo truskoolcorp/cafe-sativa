@@ -96,6 +96,7 @@ function fixturePage(file, rows) {
     }) },
     '@radix-ui/react-slot': { Slot: () => null },
     'lucide-react': { Package: Icon, ArrowLeft: Icon },
+    '@/lib/content/public-rooms': publicRooms,
     '@/lib/content/venue-covers': { approvedVenueCovers: async () => ({ gallery: still }) },
     '@/components/ui/badge': { Badge },
     '@/components/events/RoomHero': roomHero,
@@ -124,6 +125,7 @@ async function main() {
   const portraitDetail = renderToStaticMarkup(await fixturePage(detailFile, [portrait])({ params: { slug: portrait.slug } }))
   assert.match(gallery, /Digital art/)
   assert.match(gallery, /data-room-hero="gallery"/)
+  assert.match(gallery, /href="\/events\?category=gallery"[^>]*>See Gallery events<\/a>/)
   assert.match(gallery, /Zaria Solenne inside the Café Sativa Gallery/)
   assert.match(detail, /Digital art/)
   assert.match(gallery, /Some works in the Gallery are created wholly or partly with AI\./)

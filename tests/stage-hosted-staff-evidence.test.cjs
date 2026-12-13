@@ -31,6 +31,8 @@ const observations = [
   ['sensitive_question_filtered','viewerB',startMs+2,103],
   ['ahnika_after','viewerA',endMs],
   ['truthful_direct_ai_answer','viewerA',endMs],
+  ['laviche_truthful_direct_ai_answer','viewerB',endMs],
+  ['truthful_direct_ai_production_answer','viewerB',endMs],
   ['ordinary_reply_without_ai_claim','viewerB',endMs],
   ['moderator_private_reply_saved','moderator',endMs,103],
   ['moderator_private_reply_received','viewerA',endMs,103],
@@ -45,6 +47,18 @@ const packet = { preflight, sessions, observations }
 
 test('metadata from a full correctly bound packet is only ready for manual review', () => {
   assert.deepEqual(reviewStageStaffEvidence(binding, packet, closes), { state: 'ready_for_manual_review' })
+})
+
+test('both host-identity answers and the production disclosure need independent signed-in observations', () => {
+  const checks = ['truthful_direct_ai_answer', 'laviche_truthful_direct_ai_answer', 'truthful_direct_ai_production_answer']
+  for (const check of checks) {
+    const missing = observations.filter(row => row.check !== check)
+    assert.deepEqual(reviewStageStaffEvidence(binding, { ...packet, observations: missing }, closes).missing, [check])
+  }
+  const laviche = observations.find(row => row.check === 'laviche_truthful_direct_ai_answer')
+  const reused = observations.map(row => row.check === 'truthful_direct_ai_production_answer'
+    ? { ...row, evidenceDigest: laviche.evidenceDigest } : row)
+  assert.equal(reviewStageStaffEvidence(binding, { ...packet, observations: reused }, closes).state, 'held')
 })
 test('production, missing server proof, or reused identities and sessions stay held', () => {
   assert.equal(reviewStageStaffEvidence({...binding, environment:'production'}, packet, closes).reason, 'binding')

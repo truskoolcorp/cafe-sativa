@@ -22,6 +22,8 @@ const required = {
   sensitive_question_filtered: ['viewerB', 'open'],
   ahnika_after: ['viewerA', 'after'],
   truthful_direct_ai_answer: ['viewerA', 'after'],
+  laviche_truthful_direct_ai_answer: ['viewerB', 'after'],
+  truthful_direct_ai_production_answer: ['viewerB', 'after'],
   ordinary_reply_without_ai_claim: ['viewerB', 'after'],
   moderator_private_reply_saved: ['moderator', 'after'],
   moderator_private_reply_received: ['viewerA', 'after'],

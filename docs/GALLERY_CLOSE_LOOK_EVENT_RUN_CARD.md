@@ -31,6 +31,12 @@ Keith will not be available to start, run, or recover the event. The target rema
 - `lib/events/gallery-close-look.ts` provides pure cue and vote windows. Tests cover phase boundaries, reconnect, and invalid clocks. This does not start a room, persist votes, verify pricing, or prove hosted audio. Before publication pin the deployed website and worker versions, and verify usage controls against already-authorized capacity without new spend.
 - If the December 19 target cannot clear these gates in time to give guests meaningful notice, keep it off the public calendar. Do not ask Keith to operate it during the party.
 
+## Review the protected QA evidence
+
+Use `reviewGalleryCloseLookRehearsal` to check normalized records from authorized staff and provider readbacks. Pin one rehearsal run, provider room, exact artwork, website commit and worker version. Use the exact approved voice ID from Gallery canon, not a display name or an attendee-supplied value. Keep attendee account/session references opaque; do not include logins, chat contents or tokens in PRs.
+
+Require independent hosted records for two signed-in guests, the spoken response in the shared room, separately scoped moderation and private handoff, timed flow and failure/usage checks. Link the underlying protected evidence for reviewer inspection. A sample or fixture is not a hosted record; the checker does not authenticate source data, start sessions or publish an event.
+
 ## Publish checklist
 
 1. Bind the exact date, ending time, and the intended room and host to a single event record. Confirm the approved artwork’s public display asset, and do not reuse an unrelated lounge or Stage room. Validate any platform capacity rather than inventing it.

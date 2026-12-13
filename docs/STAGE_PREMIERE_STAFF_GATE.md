@@ -69,6 +69,11 @@ source records privately; never include user IDs, authenticators, cookies, messa
 recording URLs in the packet. This tool never contacts the site or database. Its best result
 is `ready_for_manual_review`: it checks consistency, not authenticity. An operator must
 review the real retained observations and independently confirm the exact approved binding.
+After playback, record separate signed-in exchanges for Ahnika's direct identity answer
+(`truthful_direct_ai_answer`), Laviche's direct identity answer (`laviche_truthful_direct_ai_answer`),
+and a direct question about AI in the production (`truthful_direct_ai_production_answer`).
+Review each answer against the wording above. An identity answer cannot stand in for the
+production answer, and neither can stand in for a normal venue reply without an AI claim.
 Do not use fixture data to construct a packet or substitute a packet for playback, replay,
 or final release approval.
 

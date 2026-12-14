@@ -10,6 +10,9 @@ import { Footer } from '@/components/site/Footer'
 // fonts.css preserves the existing families, weights, subsets and variables.
 
 export const metadata: Metadata = {
+  manifest: '/mobile.webmanifest',
+  icons: { apple: '/mobile-icon-192.png' },
+  appleWebApp: { capable: true, title: 'Café Sativa' },
   title: {
     default: 'Café Sativa — Where Culture Gathers',
     template: '%s | Café Sativa',

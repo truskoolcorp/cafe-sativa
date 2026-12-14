@@ -13,6 +13,15 @@ function id(value) {
 }
 const network = value => allowedNetworks.has(value) ? value : null
 
+function chicagoWallTime(publicationDate) {
+  const raw = publicationDate?.dateTime
+  if (publicationDate?.timezone !== 'America/Chicago' ||
+      !exact(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/, raw)) return null
+  // UTC round-trip checks calendar fields only; it does not convert Chicago time.
+  const fields = new Date(raw + 'Z')
+  return Number.isFinite(fields.getTime()) && fields.toISOString().slice(0, 19) === raw ? raw : null
+}
+
 function auditCafeMetricoolQueue(ledger, queue) {
   if (ledger?.brandId !== brandId || queue?.brandId !== brandId ||
       !Array.isArray(ledger.data) || !Array.isArray(queue.data)) {
@@ -38,22 +47,24 @@ function auditCafeMetricoolQueue(ledger, queue) {
   }
   const findings = []
   for (const post of queue.data) {
-    if (post?.autoPublish !== true || post.draft === true) continue
-    const postId = id(post.id), uuid = exact(token, post.uuid) ? post.uuid : null
-    const dateTime = post.publicationDate?.dateTime
-    const scheduledLocal = post.publicationDate?.timezone === 'America/Chicago' &&
-      exact(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/, dateTime) ? dateTime : null
+    if (post?.autoPublish === false || post?.draft === true) continue
+    const postId = id(post?.id), uuid = exact(token, post?.uuid) ? post.uuid : null
+    const scheduledLocal = chicagoWallTime(post?.publicationDate)
     const record = (state, channel = null) => findings.push({ postId, network: channel, scheduledLocal, state })
-    if (post.draft !== false || !postId || !uuid || !scheduledLocal ||
+    if (post?.autoPublish !== true || post?.draft !== false || !postId || !uuid || !scheduledLocal ||
         !Array.isArray(post.providers) || !post.providers.length ||
-        !post.providers.every(p => network(p?.network) && typeof p?.status === 'string' && p.status.trim()) ||
+        !post.providers.every(p => network(p?.network)) ||
         new Set(post.providers.map(p => p.network)).size !== post.providers.length) {
       record('queue_record_unconfirmed')
       continue
     }
     const idMatch = byId.get(postId), uuidMatch = byUuid.get(uuid)
     for (const provider of post.providers) {
-      if (provider.status !== 'PENDING') continue
+      if (provider.status === 'PUBLISHED') continue
+      if (provider.status !== 'PENDING') {
+        record('provider_status_unconfirmed', provider.network)
+        continue
+      }
       if (idCounts.get(postId) !== 1 || uuidCounts.get(uuid) !== 1) record('queue_identity_ambiguous', provider.network)
       else if (!idMatch && !uuidMatch) record('no_approved_ledger_reference', provider.network)
       else if (idMatch !== uuidMatch) record('ledger_identity_mismatch', provider.network)

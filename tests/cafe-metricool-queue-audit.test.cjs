@@ -40,10 +40,23 @@ test('does not present drafts, manually posted items, or published channels as p
   assert.deepEqual(states(audit(wrap(), queue)), [['facebook', 'no_approved_ledger_reference']])
 })
 
-test('an active record lacking a verified shape is not silently cleared', () => {
-  for (const changes of [{ draft: undefined }, { uuid: '' }, { providers: [pending('facebook'), pending('facebook')] },
-    { providers: [pending('unknown')] }, { publicationDate: { dateTime: '2026-12-19T12:00:00', timezone: 'UTC' } }]) {
+test('a record lacking a verified shape is not silently cleared', () => {
+  for (const changes of [{ autoPublish: undefined }, { autoPublish: 'true' }, { draft: undefined }, { uuid: '' },
+    { providers: [pending('facebook'), pending('facebook')] }, { providers: [pending('unknown')] },
+    { publicationDate: { dateTime: '2026-12-19T12:00:00', timezone: 'UTC' } },
+    { publicationDate: { dateTime: '2026-02-30T12:00:00', timezone: 'America/Chicago' } },
+    { publicationDate: { dateTime: '2026-12-19T24:00:00', timezone: 'America/Chicago' } }]) {
     assert.deepEqual(states(audit(wrap(reference), wrap({ ...queued, ...changes }))), [[null, 'queue_record_unconfirmed']])
+  }
+  assert.deepEqual(states(audit(wrap(), wrap(null))), [[null, 'queue_record_unconfirmed']])
+})
+
+test('flags unexpected provider states without suppressing pending siblings or echoing raw states', () => {
+  for (const status of ['NEW_PROVIDER_STATE', 'pending', undefined, '']) {
+    const providers = [{ network: 'facebook', status }, pending('instagram')]
+    const out = audit(wrap(reference), wrap({ ...queued, providers }))
+    assert.deepEqual(states(out), [['facebook', 'provider_status_unconfirmed'], ['instagram', 'ledger_reference_matched']])
+    assert.deepEqual(Object.keys(out[0]), ['postId', 'network', 'scheduledLocal', 'state'])
   }
 })
 

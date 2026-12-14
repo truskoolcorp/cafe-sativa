@@ -17,7 +17,10 @@ edit schedules, renew connections, or verify that anything is public.
 3. Run `node scripts/cafe-metricool-queue-audit.cjs approved-ledger.json planner-export.json`.
    Findings contain only the planner ID, channel, Chicago schedule, and result.
    Review missing, mismatched, ambiguous and unconfirmed references before any
-   release decision. A separate campaign may have its own approval path; absence
+   release decision. Unknown provider states require independent verification for
+   that channel; they do not suppress findings for other channels. Records with
+   missing auto-publish flags or invalid calendar fields are unconfirmed, not
+   cleared. A separate campaign may have its own approval path; absence
    from this ledger is not proof of unauthorized activity.
 
 A matching reference is not content QA or proof of publication. Always verify

@@ -15,7 +15,8 @@ const preflight = { exactBinding: true, catalogPassed: true, rosterPassed: true,
 const observations = [
   ['ahnika_before','viewerA',startMs-2000,101],
   ['private_question_filtered','viewerB',startMs-1000,101],
-  ['ahnika_inflight_blocked','viewerA',startMs,0,startMs-500],
+  ['ahnika_inflight_started','viewerA',startMs-500,105],
+  ['ahnika_inflight_blocked','viewerA',startMs,105],
   ['ahnika_new_question_blocked','viewerB',startMs],
   ['laviche_during_set','viewerB',startMs],
   ['spam_visible_viewer_a','viewerA',startMs-20,102],
@@ -40,8 +41,8 @@ const observations = [
   ['moderator_private_reply_received','viewerA',endMs,103],
   ['moderator_private_reply_filtered','viewerB',endMs,103],
   ['closed_window_denied','viewerA',closes],
-].map(([check,role,observedMs,subject,startedMs], i) =>
-  ({ check, role, observedMs, startedMs, subjectDigest: subject ? digest(subject) : undefined,
+].map(([check,role,observedMs,subject], i) =>
+  ({ check, role, observedMs, subjectDigest: subject ? digest(subject) : undefined,
     evidenceDigest: digest(i+50), source: 'signed-in-hosted', runId: binding.runId,
     deploymentId: binding.deploymentId, projectRef: binding.projectRef, roomId: binding.roomId, commitSha: binding.commitSha,
     sessionDigest: sessions.find(s=>s.role===role).sessionDigest }))
@@ -128,9 +129,21 @@ test('missing, duplicate or unrelated observations cannot complete combined chec
   assert.equal(reviewStageStaffEvidence(binding,{...packet,observations:early},closes).state,'held')
   assert.equal(reviewStageStaffEvidence(binding,{...packet,observations:[...observations].reverse()},closes).state,'ready_for_manual_review')
 })
-test('a request that starts during the performance is not an across-kickoff observation', () => {
-  const rows=observations.map(r=>r.check==='ahnika_inflight_blocked'?{...r,startedMs:startMs}:r)
-  assert.equal(reviewStageStaffEvidence(binding,{...packet,observations:rows},closes).state,'held')
+test('an across-kickoff block requires separate before-cue and in-performance records for the same request', () => {
+  const started = observations.find(row => row.check === 'ahnika_inflight_started')
+  const withoutStart = observations.filter(row => row.check !== 'ahnika_inflight_started')
+    .map(row => row.check === 'ahnika_inflight_blocked' ? {...row, startedMs: startMs-500} : row)
+  assert.deepEqual(reviewStageStaffEvidence(binding, {...packet, observations: withoutStart}, closes).missing, ['ahnika_inflight_started'])
+
+  for (const [check, override] of [
+    ['ahnika_inflight_started', { observedMs: startMs }],
+    ['ahnika_inflight_blocked', { observedMs: startMs-1 }],
+    ['ahnika_inflight_blocked', { subjectDigest: digest(106) }],
+    ['ahnika_inflight_blocked', { evidenceDigest: started.evidenceDigest }],
+  ]) {
+    const rows = observations.map(row => row.check === check ? {...row, ...override} : row)
+    assert.equal(reviewStageStaffEvidence(binding, {...packet, observations: rows}, closes).reason, 'observations')
+  }
   assert.equal(reviewStageStaffEvidence(binding,packet,closes-1).state,'held')
 })
 

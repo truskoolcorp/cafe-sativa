@@ -51,6 +51,10 @@ define the packet schema and valid phases. Record `preflight.binding` from the a
 readback: run, environment, deployment, commit, isolated database, room, and exact cue and end.
 A room-only or mismatched preflight stays held. Moderation observations can be taken at any point
 while the room is open; the performer timing checks must straddle the exact cue and end.
+For an in-flight request that crosses kickoff, retain two distinct Viewer A observations
+for the same request: its pre-cue start (`ahnika_inflight_started`) and the block during
+playback (`ahnika_inflight_blocked`). Bind both to a separate salted request digest. A
+timestamp on the block record alone does not prove the request started before the cue.
 
 Use per-run salted digests for role/account, session and shared subject identifiers, and a
 different SHA-256 for each retained observation. The viewers and moderator must be different

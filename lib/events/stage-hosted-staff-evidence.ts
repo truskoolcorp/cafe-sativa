@@ -6,6 +6,7 @@ type Phase = 'before' | 'performance' | 'after' | 'closed' | 'open'
 const required = {
   ahnika_before: ['viewerA', 'before'],
   private_question_filtered: ['viewerB', 'before'],
+  ahnika_inflight_started: ['viewerA', 'before'],
   ahnika_inflight_blocked: ['viewerA', 'performance'],
   ahnika_new_question_blocked: ['viewerB', 'performance'],
   laviche_during_set: ['viewerB', 'performance'],
@@ -56,7 +57,6 @@ type Observation = {
   role: Role
   sessionDigest: string
   observedMs: number
-  startedMs?: number
   evidenceDigest: string
   subjectDigest?: string
 }
@@ -79,6 +79,7 @@ const roles: readonly Role[] = ['viewerA', 'viewerB', 'moderator']
 const spamBaseline = ['spam_visible_viewer_a', 'spam_visible_viewer_b'] as const
 const groups: readonly (readonly Check[])[] = [
   ['ahnika_before', 'private_question_filtered'],
+  ['ahnika_inflight_started', 'ahnika_inflight_blocked'],
   ['spam_report_submitted', 'spam_report_persisted', 'spam_hidden_viewer_a', 'spam_hidden_viewer_b'],
   ['ordinary_report_submitted', 'ordinary_report_queued', 'ordinary_message_still_visible', 'unscoped_review_denied'],
   ['sensitive_question_submitted', 'sensitive_question_queued', 'sensitive_question_filtered',
@@ -151,11 +152,8 @@ export function reviewStageStaffEvidence(binding: Binding, packet: Packet, now: 
         row.observedMs > now || !digest(row.evidenceDigest) || used.has(row.evidenceDigest)) return held('observations')
     const phase = row.observedMs < startMs ? 'before' : row.observedMs < endMs ? 'performance' :
       row.observedMs < closes ? 'after' : 'closed'
-    const initiated = row.startedMs ?? 0
     if ((shape[1] === 'open' ? phase === 'closed' : phase !== shape[1]) ||
-        row.observedMs > closes + STAGE_AFTER_SHOW_MS ||
-        (row.check === 'ahnika_inflight_blocked' && (!time(initiated) ||
-          initiated < Math.max(opens, preflight.observedMs) || initiated >= startMs))) return held('observations')
+        row.observedMs > closes + STAGE_AFTER_SHOW_MS) return held('observations')
     const group = subjectGroups.findIndex(checks => checks.includes(row.check))
     if (group >= 0) {
       const subject = row.subjectDigest

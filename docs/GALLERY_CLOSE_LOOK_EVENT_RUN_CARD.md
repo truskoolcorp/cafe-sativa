@@ -39,6 +39,8 @@ Use `reviewGalleryCloseLookRehearsal` to check normalized records from authorize
 
 Require independent hosted records for two signed-in guests, the spoken response in the shared room, separately scoped moderation and private handoff, timed flow and failure/usage checks. Link the underlying protected evidence for reviewer inspection. A sample or fixture is not a hosted record; the checker does not authenticate source data, start sessions or publish an event.
 
+Pin doors and close to the protected booking's UTC instants. Require a scoped moderator grant starting no later than doors and expiring after close (expiry is exclusive), authenticated moderator presence at both boundaries, and a moderator session distinct from either guest. A grant alone is not evidence of attendance.
+
 ## Publish checklist
 
 1. Bind the exact date, ending time, and the intended room and host to a single event record. Confirm the approved artwork’s public display asset, and do not reuse an unrelated lounge or Stage room. Validate any platform capacity rather than inventing it.

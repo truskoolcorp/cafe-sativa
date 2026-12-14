@@ -21,20 +21,33 @@ type Guest = Receipt & Readonly<{
 type Evidence = Readonly<{
   voice?: Receipt & { voiceId: string; model: string; guestQuestionAnswered: boolean; usedApprovedArtworkContext: boolean }
   guests?: readonly Guest[]
-  moderation?: Receipt & { accountRef: string; roomScopeVerified: boolean; privateHandoffVerified: boolean }
+  moderation?: Receipt & {
+    accountRef: string
+    sessionRef: string
+    roomScopeVerified: boolean
+    privateHandoffVerified: boolean
+    authorizedFromMs: number
+    authorizedUntilMs: number
+    presentAtDoors: boolean
+    presentAtClose: boolean
+  }
   flow?: Receipt & { timedStart: boolean; bothVotes: boolean; lateJoinResumed: boolean; hardClose: boolean; noResponsePath: boolean }
   recovery?: Receipt & { timeoutHeld: boolean; duplicatePrevented: boolean; noVoiceSubstitution: boolean; usageWithinAllowance: boolean }
 }>
 
 const BINDING_KEYS = ['runId', 'roomId', 'artwork', 'siteCommit', 'workerVersion'] as const
 const nonempty = (value?: string) => typeof value === 'string' && value.length > 0 && value === value.trim()
+const validInstant = (value: number) => Number.isSafeInteger(value) && value > 0
 
 export function reviewGalleryCloseLookRehearsal(
-  target: GalleryRehearsalBinding & { approvedVoiceId: string },
+  target: GalleryRehearsalBinding & { approvedVoiceId: string; doorsAtMs: number; closesAtMs: number },
   evidence: Evidence,
 ) {
   if (!BINDING_KEYS.every(key => nonempty(target[key])) || !nonempty(target.approvedVoiceId) ||
-      !/^[a-f0-9]{40}$/.test(target.siteCommit)) return { ready: false, missing: ['target-binding'] }
+      !/^[a-f0-9]{40}$/.test(target.siteCommit) || !validInstant(target.doorsAtMs) ||
+      !validInstant(target.closesAtMs) || target.doorsAtMs >= target.closesAtMs) {
+    return { ready: false, missing: ['target-binding'] }
+  }
 
   const matching = <T extends Receipt>(receipt?: T): receipt is T => Boolean(receipt &&
     receipt.kind === 'hosted' && nonempty(receipt.receiptId) && BINDING_KEYS.every(key => receipt[key] === target[key]))
@@ -50,14 +63,18 @@ export function reviewGalleryCloseLookRehearsal(
   accept('approved-interactive-voice', voice, matching(voice) && voice.voiceId === target.approvedVoiceId &&
     voice.model === 'eleven_v4' && voice.guestQuestionAnswered === true && voice.usedApprovedArtworkContext === true)
   accept('room-moderation', moderation, matching(moderation) && nonempty(moderation.accountRef) &&
-    moderation.roomScopeVerified === true && moderation.privateHandoffVerified === true)
+    nonempty(moderation.sessionRef) && moderation.roomScopeVerified === true && moderation.privateHandoffVerified === true &&
+    validInstant(moderation.authorizedFromMs) && validInstant(moderation.authorizedUntilMs) &&
+    moderation.authorizedFromMs <= target.doorsAtMs && moderation.authorizedUntilMs > target.closesAtMs &&
+    moderation.presentAtDoors === true && moderation.presentAtClose === true)
   accept('timed-audience-flow', flow, matching(flow) && flow.timedStart === true && flow.bothVotes === true &&
     flow.lateJoinResumed === true && flow.hardClose === true && flow.noResponsePath === true)
   accept('failure-and-usage-controls', recovery, matching(recovery) && recovery.timeoutHeld === true &&
     recovery.duplicatePrevented === true && recovery.noVoiceSubstitution === true && recovery.usageWithinAllowance === true)
 
   const guests = (evidence.guests ?? []).filter(guest => matching(guest) && !used.has(guest.receiptId) &&
-    nonempty(guest.accountRef) && guest.accountRef !== moderation?.accountRef && nonempty(guest.sessionRef) &&
+    nonempty(guest.accountRef) && guest.accountRef !== moderation?.accountRef &&
+    nonempty(guest.sessionRef) && guest.sessionRef !== moderation?.sessionRef &&
     guest.heardOpening === true && guest.heardGuestReply === true && guest.heardSecondLook === true && guest.heardWrap === true)
   if (!guests.some(first => guests.some(second => first.accountRef !== second.accountRef &&
     first.sessionRef !== second.sessionRef && first.receiptId !== second.receiptId))) missing.push('two-independent-guests')

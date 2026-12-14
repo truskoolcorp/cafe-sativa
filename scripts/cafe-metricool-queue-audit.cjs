@@ -1,0 +1,80 @@
+'use strict'
+// Offline comparison only. A matching ledger reference is not publish authority.
+const { readFileSync } = require('node:fs')
+
+const brandId = '7605217'
+const allowedNetworks = new Set(['facebook', 'instagram', 'threads', 'youtube', 'tiktok', 'twitter', 'linkedin', 'pinterest', 'gmb', 'bluesky'])
+const decimal = /^\d{1,20}$/
+const token = /^[-a-zA-Z0-9_]{1,80}$/
+const exact = (re, value) => typeof value === 'string' && re.exec(value)?.[0] === value
+function id(value) {
+  const raw = typeof value === 'string' ? value : Number.isSafeInteger(value) ? String(value) : ''
+  return exact(decimal, raw) ? raw : null
+}
+const network = value => allowedNetworks.has(value) ? value : null
+
+function auditCafeMetricoolQueue(ledger, queue) {
+  if (ledger?.brandId !== brandId || queue?.brandId !== brandId ||
+      !Array.isArray(ledger.data) || !Array.isArray(queue.data)) {
+    throw new Error('Two Café Sativa brand-scoped exports are required')
+  }
+  const byId = new Map(), byUuid = new Map()
+  for (const row of ledger.data) {
+    const postId = id(row?.postId)
+    if (!postId || !exact(token, row?.postUuid) || !Array.isArray(row.networks) ||
+        !row.networks.length || !row.networks.every(network) ||
+        new Set(row.networks).size !== row.networks.length ||
+        byId.has(postId) || byUuid.has(row.postUuid)) {
+      throw new Error('Invalid or duplicate approved ledger reference')
+    }
+    byId.set(postId, row)
+    byUuid.set(row.postUuid, row)
+  }
+  const idCounts = new Map(), uuidCounts = new Map()
+  for (const post of queue.data) {
+    const postId = id(post?.id), uuid = exact(token, post?.uuid) ? post.uuid : null
+    if (postId) idCounts.set(postId, (idCounts.get(postId) ?? 0) + 1)
+    if (uuid) uuidCounts.set(uuid, (uuidCounts.get(uuid) ?? 0) + 1)
+  }
+  const findings = []
+  for (const post of queue.data) {
+    if (post?.autoPublish !== true || post.draft === true) continue
+    const postId = id(post.id), uuid = exact(token, post.uuid) ? post.uuid : null
+    const dateTime = post.publicationDate?.dateTime
+    const scheduledLocal = post.publicationDate?.timezone === 'America/Chicago' &&
+      exact(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/, dateTime) ? dateTime : null
+    const record = (state, channel = null) => findings.push({ postId, network: channel, scheduledLocal, state })
+    if (post.draft !== false || !postId || !uuid || !scheduledLocal ||
+        !Array.isArray(post.providers) || !post.providers.length ||
+        !post.providers.every(p => network(p?.network) && typeof p?.status === 'string' && p.status.trim()) ||
+        new Set(post.providers.map(p => p.network)).size !== post.providers.length) {
+      record('queue_record_unconfirmed')
+      continue
+    }
+    const idMatch = byId.get(postId), uuidMatch = byUuid.get(uuid)
+    for (const provider of post.providers) {
+      if (provider.status !== 'PENDING') continue
+      if (idCounts.get(postId) !== 1 || uuidCounts.get(uuid) !== 1) record('queue_identity_ambiguous', provider.network)
+      else if (!idMatch && !uuidMatch) record('no_approved_ledger_reference', provider.network)
+      else if (idMatch !== uuidMatch) record('ledger_identity_mismatch', provider.network)
+      else if (!idMatch.networks.includes(provider.network)) record('network_not_in_ledger', provider.network)
+      else record('ledger_reference_matched', provider.network)
+    }
+  }
+  return findings
+}
+
+if (require.main === module) {
+  try {
+    if (process.argv.length !== 4) throw new Error('Usage: node scripts/cafe-metricool-queue-audit.cjs approved-ledger.json planner-export.json')
+    const read = path => {
+      try { return JSON.parse(readFileSync(path, 'utf8')) } catch { throw new Error('Could not read the supplied JSON export') }
+    }
+    process.stdout.write(JSON.stringify(auditCafeMetricoolQueue(read(process.argv[2]), read(process.argv[3])), null, 2) + '\n')
+  } catch (error) {
+    console.error(error.message)
+    process.exitCode = 1
+  }
+}
+
+module.exports = { auditCafeMetricoolQueue }

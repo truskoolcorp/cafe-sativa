@@ -1,0 +1,26 @@
+# Café Sativa Metricool queue audit
+
+Use the read-only audit to surface provider-side posts that are pending automatic
+publication without a matching approved delivery reference. It does not publish,
+edit schedules, renew connections, or verify that anything is public.
+
+1. Export a bounded date range from Café Sativa’s Metricool planner (brand
+   `7605217`, timezone `America/Chicago`). Save its records as `data` with that
+   top-level `brandId`. Do not widen the audit to other brands.
+2. Separately export trusted, recorded Café Sativa delivery approvals and their
+   provider binding for the same scope as
+   `{"brandId":"7605217","data":[{"postId":"12345","postUuid":"-123","networks":["facebook"]}]}`.
+   Include only rows with an actual recorded approval and independently recorded
+   IDs and approved networks. Do not copy IDs from the planner to manufacture a
+   ledger lookup. Use an empty array only after verifying no matching approvals
+   are recorded; a failed ledger export is not an empty ledger.
+3. Run `node scripts/cafe-metricool-queue-audit.cjs approved-ledger.json planner-export.json`.
+   Findings contain only the planner ID, channel, Chicago schedule, and result.
+   Review missing, mismatched, ambiguous and unconfirmed references before any
+   release decision. A separate campaign may have its own approval path; absence
+   from this ledger is not proof of unauthorized activity.
+
+A matching reference is not content QA or proof of publication. Always verify
+the exact asset and caption, destination account, timing and approval separately.
+Use the existing Stage publication receipt check for the Facebook and Instagram
+canary. No queue item is held or published by this audit.

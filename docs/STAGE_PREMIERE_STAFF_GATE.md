@@ -56,8 +56,11 @@ Use per-run salted digests for role/account, session and shared subject identifi
 different SHA-256 for each retained observation. The viewers and moderator must be different
 accounts, not merely different tabs. Use separate subject digests for the before-set private
 exchange, the spam target, the ordinary reported message, and the sensitive question. For
-clear spam, retain Viewer A's signed-in report submission, the scoped moderator's persistence
-check, and both viewers' later display checks for the same message. The submission record
+clear spam, first retain separate signed-in readbacks showing the same message visible to
+both viewers before the report. Then retain Viewer A's report submission, the scoped
+moderator's persistence check, and both viewers' later display checks for the same message.
+Keep distinct observation times for the baseline, submission, persistence, and later reads
+so their order can be verified. Without a baseline, absence does not show suppression. The submission record
 must show which message was reported; the moderator's record must establish why it qualifies
 as clear repeated-link spam. Don't
 combine the last two in one observation: capture each submission from Viewer A, each queue

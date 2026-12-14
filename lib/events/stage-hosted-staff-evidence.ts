@@ -9,6 +9,8 @@ const required = {
   ahnika_inflight_blocked: ['viewerA', 'performance'],
   ahnika_new_question_blocked: ['viewerB', 'performance'],
   laviche_during_set: ['viewerB', 'performance'],
+  spam_visible_viewer_a: ['viewerA', 'open'],
+  spam_visible_viewer_b: ['viewerB', 'open'],
   spam_report_submitted: ['viewerA', 'open'],
   spam_report_persisted: ['moderator', 'open'],
   spam_hidden_viewer_a: ['viewerA', 'open'],
@@ -74,6 +76,7 @@ type Packet = {
 
 const keys = Object.keys(required) as Check[]
 const roles: readonly Role[] = ['viewerA', 'viewerB', 'moderator']
+const spamBaseline = ['spam_visible_viewer_a', 'spam_visible_viewer_b'] as const
 const groups: readonly (readonly Check[])[] = [
   ['ahnika_before', 'private_question_filtered'],
   ['spam_report_submitted', 'spam_report_persisted', 'spam_hidden_viewer_a', 'spam_hidden_viewer_b'],
@@ -81,15 +84,21 @@ const groups: readonly (readonly Check[])[] = [
   ['sensitive_question_submitted', 'sensitive_question_queued', 'sensitive_question_filtered',
     'moderator_private_reply_saved', 'moderator_private_reply_received', 'moderator_private_reply_filtered'],
 ]
+const subjectGroups = groups.map(group => group[0] === 'spam_report_submitted' ? [...group, ...spamBaseline] : group)
 const mustFollow: readonly (readonly [Check, Check])[] = [
-  ['spam_report_persisted', 'spam_hidden_viewer_a'],
-  ['spam_report_persisted', 'spam_hidden_viewer_b'],
   ['ordinary_report_queued', 'ordinary_message_still_visible'],
   ['ordinary_report_queued', 'unscoped_review_denied'],
   ['sensitive_question_queued', 'sensitive_question_filtered'],
   ['sensitive_question_queued', 'moderator_private_reply_saved'],
   ['moderator_private_reply_saved', 'moderator_private_reply_received'],
   ['moderator_private_reply_saved', 'moderator_private_reply_filtered'],
+]
+const spamChronology: readonly (readonly [Check, Check])[] = [
+  ['spam_visible_viewer_a', 'spam_report_submitted'],
+  ['spam_visible_viewer_b', 'spam_report_submitted'],
+  ['spam_report_submitted', 'spam_report_persisted'],
+  ['spam_report_persisted', 'spam_hidden_viewer_a'],
+  ['spam_report_persisted', 'spam_hidden_viewer_b'],
 ]
 const digest = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) && value.length === 64
 const isRoomId = (value: unknown): value is string => typeof value === 'string' && value.length === 36 &&
@@ -147,7 +156,7 @@ export function reviewStageStaffEvidence(binding: Binding, packet: Packet, now: 
         row.observedMs > closes + STAGE_AFTER_SHOW_MS ||
         (row.check === 'ahnika_inflight_blocked' && (!time(initiated) ||
           initiated < Math.max(opens, preflight.observedMs) || initiated >= startMs))) return held('observations')
-    const group = groups.findIndex(checks => checks.includes(row.check))
+    const group = subjectGroups.findIndex(checks => checks.includes(row.check))
     if (group >= 0) {
       const subject = row.subjectDigest
       if (!digest(subject) || (subjects.has(group) && subjects.get(group) !== subject) ||
@@ -166,6 +175,13 @@ export function reviewStageStaffEvidence(binding: Binding, packet: Packet, now: 
   for (const [first, later] of mustFollow) {
     const sourceTime = matched.get(first)
     if (sourceTime !== undefined && (matched.get(later) ?? sourceTime) < sourceTime) return held('observations')
+  }
+  // A hidden readback alone cannot distinguish suppression from a message
+  // that was never visible. Pair both signed-in baselines with this report.
+  for (const [first, later] of spamChronology) {
+    const firstTime = matched.get(first)
+    const laterTime = matched.get(later)
+    if (firstTime !== undefined && laterTime !== undefined && firstTime >= laterTime) return held('observations')
   }
   const missing = keys.filter(key => !matched.has(key))
   return missing.length ? held('observations', missing) : { state: 'ready_for_manual_review' as const }

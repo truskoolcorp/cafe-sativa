@@ -18,6 +18,8 @@ const observations = [
   ['ahnika_inflight_blocked','viewerA',startMs,0,startMs-500],
   ['ahnika_new_question_blocked','viewerB',startMs],
   ['laviche_during_set','viewerB',startMs],
+  ['spam_visible_viewer_a','viewerA',startMs-20,102],
+  ['spam_visible_viewer_b','viewerB',startMs-30,102],
   ['spam_report_submitted','viewerA',startMs,102],
   ['spam_report_persisted','moderator',startMs+1,102],
   ['spam_hidden_viewer_a','viewerA',startMs+2,102],
@@ -161,10 +163,24 @@ test('spam suppression needs the signed-in submission, matching persistence and 
     ['spam_report_submitted',{subjectDigest:digest(120)}],
     ['spam_report_submitted',{role:'moderator',sessionDigest:sessions[2].sessionDigest}],
     ['spam_report_persisted',{observedMs:startMs-1}],
+    ['spam_report_persisted',{observedMs:startMs}],
     ['spam_hidden_viewer_a',{observedMs:startMs}],
+    ['spam_hidden_viewer_a',{observedMs:startMs+1}],
     ['spam_hidden_viewer_b',{observedMs:startMs}],
+    ['spam_hidden_viewer_b',{observedMs:startMs+1}],
   ]) {
     const rows = observations.map(r => r.check === check ? {...r,...changes} : r)
     assert.equal(reviewStageStaffEvidence(binding, {...packet, observations:rows}, closes).state,'held')
+  }
+})
+
+test('spam suppression must change the same message from visible to hidden for both signed-in viewers', () => {
+  for (const check of ['spam_visible_viewer_a', 'spam_visible_viewer_b']) {
+    const withoutBaseline = observations.filter(row => row.check !== check)
+    assert.deepEqual(reviewStageStaffEvidence(binding, { ...packet, observations: withoutBaseline }, closes).missing, [check])
+    for (const override of [{ subjectDigest: digest(103) }, { observedMs: startMs }, { observedMs: startMs+1 }]) {
+      const rows = observations.map(row => row.check === check ? { ...row, ...override } : row)
+      assert.equal(reviewStageStaffEvidence(binding, { ...packet, observations: rows }, closes).state, 'held')
+    }
   }
 })

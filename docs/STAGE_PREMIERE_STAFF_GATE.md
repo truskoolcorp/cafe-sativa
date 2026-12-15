@@ -84,6 +84,10 @@ production answer, and neither can stand in for a normal venue reply without an 
 Do not use fixture data to construct a packet or substitute a packet for playback, replay,
 or final release approval.
 
+The Persona browser QA workflow runs the offline packet-checker regression tests on
+every pull request. Its success is synthetic evidence only; it does not confirm an
+actual hosted staff session.
+
 ## December 4 database readback
 
 Production recorded the Stage premiere report lane as migration `20261203225303`; the repository file is versioned `20261128191753_stage_premiere_report_lane.sql`. Read-only comparison confirmed the deployed bodies of the report, report-state, staff-review and performer-write-gate functions exactly match the repository bodies after trimming leading/trailing whitespace. The three report function grants are visible to `service_role`, not `anon` or `authenticated`, and the performer write trigger is enabled. Do not replay the migration solely because the repository timestamp differs; reconcile migration history through the normal database release review before any future migration operation.

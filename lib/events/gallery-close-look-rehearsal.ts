@@ -6,6 +6,9 @@ export type GalleryRehearsalBinding = Readonly<{
   artwork: string
   siteCommit: string
   workerVersion: string
+  doorsAtMs: number
+  startsAtMs: number
+  closesAtMs: number
 }>
 
 type Receipt = GalleryRehearsalBinding & Readonly<{ receiptId: string; kind: 'hosted' | 'fixture' }>
@@ -35,17 +38,19 @@ type Evidence = Readonly<{
   recovery?: Receipt & { timeoutHeld: boolean; duplicatePrevented: boolean; noVoiceSubstitution: boolean; usageWithinAllowance: boolean }
 }>
 
-const BINDING_KEYS = ['runId', 'roomId', 'artwork', 'siteCommit', 'workerVersion'] as const
+const REFERENCE_KEYS = ['runId', 'roomId', 'artwork', 'siteCommit', 'workerVersion'] as const
+const BINDING_KEYS = [...REFERENCE_KEYS, 'doorsAtMs', 'startsAtMs', 'closesAtMs'] as const
 const nonempty = (value?: string) => typeof value === 'string' && value.length > 0 && value === value.trim()
 const validInstant = (value: number) => Number.isSafeInteger(value) && value > 0
 
 export function reviewGalleryCloseLookRehearsal(
-  target: GalleryRehearsalBinding & { approvedVoiceId: string; doorsAtMs: number; closesAtMs: number },
+  target: GalleryRehearsalBinding & { approvedVoiceId: string },
   evidence: Evidence,
 ) {
-  if (!BINDING_KEYS.every(key => nonempty(target[key])) || !nonempty(target.approvedVoiceId) ||
-      !/^[a-f0-9]{40}$/.test(target.siteCommit) || !validInstant(target.doorsAtMs) ||
-      !validInstant(target.closesAtMs) || target.doorsAtMs >= target.closesAtMs) {
+  if (!REFERENCE_KEYS.every(key => nonempty(target[key])) || !nonempty(target.approvedVoiceId) ||
+      !/^[a-f0-9]{40}$/.test(target.siteCommit) ||
+      ![target.doorsAtMs, target.startsAtMs, target.closesAtMs].every(validInstant) ||
+      target.doorsAtMs > target.startsAtMs || target.startsAtMs >= target.closesAtMs) {
     return { ready: false, missing: ['target-binding'] }
   }
 

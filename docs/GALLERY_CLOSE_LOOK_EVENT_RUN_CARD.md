@@ -39,7 +39,7 @@ Use `reviewGalleryCloseLookRehearsal` to check normalized records from authorize
 
 Require independent hosted records for two signed-in guests, the spoken response in the shared room, separately scoped moderation and private handoff, timed flow and failure/usage checks. Link the underlying protected evidence for reviewer inspection. A sample or fixture is not a hosted record; the checker does not authenticate source data, start sessions or publish an event.
 
-Pin doors and close to the protected booking's UTC instants. Require a scoped moderator grant starting no later than doors and expiring after close (expiry is exclusive), authenticated moderator presence at both boundaries, and a moderator session distinct from either guest. A grant alone is not evidence of attendance.
+Pin doors, show start, and close to the protected booking's exact UTC instants. Every receipt must carry all three instants from that booking. A time change invalidates the packet even if the same moderator grant still covers it. Require a scoped moderator grant starting no later than doors and expiring after close (expiry is exclusive), authenticated moderator presence at both boundaries, and a moderator session distinct from either guest. A grant alone is not evidence of attendance.
 
 ## Publish checklist
 

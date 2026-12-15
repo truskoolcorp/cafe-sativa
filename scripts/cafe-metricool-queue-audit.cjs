@@ -1,6 +1,7 @@
 'use strict'
 // Offline comparison only. A matching ledger reference is not publish authority.
 const { readFileSync } = require('node:fs')
+const { createHash } = require('node:crypto')
 
 const brandId = '7605217'
 const allowedNetworks = new Set(['facebook', 'instagram', 'threads', 'youtube', 'tiktok', 'twitter', 'linkedin', 'pinterest', 'gmb', 'bluesky'])
@@ -20,6 +21,30 @@ function chicagoWallTime(publicationDate) {
   // UTC round-trip checks calendar fields only; it does not convert Chicago time.
   const fields = new Date(raw + 'Z')
   return Number.isFinite(fields.getTime()) && fields.toISOString().slice(0, 19) === raw ? raw : null
+}
+
+const chicago = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Chicago', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit',
+})
+function localTime(ms) {
+  const p = Object.fromEntries(chicago.formatToParts(ms).map(({ type, value }) => [type, value]))
+  return p.year + '-' + p.month + '-' + p.day + 'T' + p.hour + ':' + p.minute + ':' + p.second
+}
+
+function checkApproval(row, post, scheduledLocal) {
+  if (row.brandId !== brandId || !exact(/^[0-9a-f]{64}$/, row.captionHash) ||
+      !exact(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.000)?Z$/, row.scheduledAt)) return 'approval_unconfirmed'
+  const ms = Date.parse(row.scheduledAt)
+  if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 19) !== row.scheduledAt.slice(0, 19)) {
+    return 'approval_unconfirmed'
+  }
+  if (localTime(ms) !== scheduledLocal) return 'schedule_mismatch'
+  // The planner's Chicago wall clock cannot distinguish the two fall-back hours.
+  if (localTime(ms - 3600000) === scheduledLocal || localTime(ms + 3600000) === scheduledLocal) return 'schedule_ambiguous'
+  if (typeof post.text !== 'string' || !post.text.trim()) return 'caption_unconfirmed'
+  if (createHash('sha256').update(post.text).digest('hex') !== row.captionHash) return 'caption_mismatch'
+  return 'ledger_reference_matched'
 }
 
 function auditCafeMetricoolQueue(ledger, queue) {
@@ -69,7 +94,7 @@ function auditCafeMetricoolQueue(ledger, queue) {
       else if (!idMatch && !uuidMatch) record('no_approved_ledger_reference', provider.network)
       else if (idMatch !== uuidMatch) record('ledger_identity_mismatch', provider.network)
       else if (!idMatch.networks.includes(provider.network)) record('network_not_in_ledger', provider.network)
-      else record('ledger_reference_matched', provider.network)
+      else record(checkApproval(idMatch, post, scheduledLocal), provider.network)
     }
   }
   return findings

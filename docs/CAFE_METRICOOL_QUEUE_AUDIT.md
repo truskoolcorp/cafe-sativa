@@ -9,7 +9,14 @@ edit schedules, renew connections, or verify that anything is public.
    top-level `brandId`. Do not widen the audit to other brands.
 2. Separately export trusted, recorded Café Sativa delivery approvals and their
    provider binding for the same scope as
-   `{"brandId":"7605217","data":[{"postId":"12345","postUuid":"-123","networks":["facebook"]}]}`.
+   `{"brandId":"7605217","data":[{"brandId":"7605217","postId":"12345","postUuid":"-123","networks":["facebook"],"captionHash":"<approved SHA-256>","scheduledAt":"2026-12-19T19:00:00Z"}]}`.
+   The example time and identifiers are illustrative. Require independent brand
+   evidence per row: the legacy corporate delivery worker is not Café approval.
+   Use the lowercase SHA-256 of the exact approved UTF-8 caption (no trimming)
+   and the approved UTC instant at whole-second precision (Z or .000Z).
+   Never derive those fields from the planner. Older ID-only matches are
+   `approval_unconfirmed`. A changed caption or time is flagged separately;
+   a repeated Chicago fall-back hour is ambiguous even if the local time matches.
    Include only rows with an actual recorded approval and independently recorded
    IDs and approved networks. Do not copy IDs from the planner to manufacture a
    ledger lookup. Use an empty array only after verifying no matching approvals
@@ -23,7 +30,8 @@ edit schedules, renew connections, or verify that anything is public.
    cleared. A separate campaign may have its own approval path; absence
    from this ledger is not proof of unauthorized activity.
 
-A matching reference is not content QA or proof of publication. Always verify
-the exact asset and caption, destination account, timing and approval separately.
+A matching reference is not content QA or proof of publication. The text check
+covers the planner's shared text only. Always verify the exact asset, any
+network-specific overrides, destination account, timing and approval separately.
 Use the existing Stage publication receipt check for the Facebook and Instagram
 canary. No queue item is held or published by this audit.

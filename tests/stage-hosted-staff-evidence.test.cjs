@@ -38,8 +38,8 @@ const observations = [
   ['truthful_direct_ai_production_answer','viewerB',endMs],
   ['ordinary_reply_without_ai_claim','viewerB',endMs],
   ['moderator_private_reply_saved','moderator',endMs,103],
-  ['moderator_private_reply_received','viewerA',endMs,103],
-  ['moderator_private_reply_filtered','viewerB',endMs,103],
+  ['moderator_private_reply_received','viewerA',endMs+1,103],
+  ['moderator_private_reply_filtered','viewerB',endMs+1,103],
   ['closed_window_denied','viewerA',closes],
 ].map(([check,role,observedMs,subject], i) =>
   ({ check, role, observedMs, subjectDigest: subject ? digest(subject) : undefined,
@@ -50,6 +50,24 @@ const packet = { preflight, sessions, observations }
 
 test('metadata from a full correctly bound packet is only ready for manual review', () => {
   assert.deepEqual(reviewStageStaffEvidence(binding, packet, closes), { state: 'ready_for_manual_review' })
+})
+
+test('cross-account moderation readbacks must be observed strictly after the action they verify', () => {
+  for (const [first, later] of [
+    ['ahnika_before', 'private_question_filtered'],
+    ['ordinary_report_submitted', 'ordinary_report_queued'],
+    ['ordinary_report_queued', 'ordinary_message_still_visible'],
+    ['ordinary_report_queued', 'unscoped_review_denied'],
+    ['sensitive_question_submitted', 'sensitive_question_queued'],
+    ['sensitive_question_queued', 'sensitive_question_filtered'],
+    ['moderator_private_reply_saved', 'moderator_private_reply_received'],
+    ['moderator_private_reply_saved', 'moderator_private_reply_filtered'],
+  ]) {
+    const { observedMs } = observations.find(row => row.check === first)
+    const rows = observations.map(row => row.check === later ? { ...row, observedMs } : row)
+    assert.equal(reviewStageStaffEvidence(binding, { ...packet, observations: rows }, closes).reason,
+      'observations', `${later} must prove it followed ${first}`)
+  }
 })
 
 test('both host-identity answers and the production disclosure need independent signed-in observations', () => {

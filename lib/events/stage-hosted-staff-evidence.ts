@@ -164,22 +164,23 @@ export function reviewStageStaffEvidence(binding: Binding, packet: Packet, now: 
     matched.set(row.check, row.observedMs)
     used.add(row.evidenceDigest)
   }
-  // Filtered displays and delivered replies cannot precede the corresponding
-  // observed write. Compare timestamps, not the operator's array ordering.
+  // A tied timestamp doesn't show that a readback followed the action.
+  // Compare observation times, not the operator's array ordering.
+  const notProvenLater = (first: Check, later: Check) => {
+    const firstTime = matched.get(first)
+    const laterTime = matched.get(later)
+    return firstTime !== undefined && laterTime !== undefined && laterTime <= firstTime
+  }
   for (const [first, ...later] of groups) {
-    const sourceTime = matched.get(first)
-    if (sourceTime !== undefined && later.some(check => (matched.get(check) ?? sourceTime) < sourceTime)) return held('observations')
+    if (later.some(check => notProvenLater(first, check))) return held('observations')
   }
   for (const [first, later] of mustFollow) {
-    const sourceTime = matched.get(first)
-    if (sourceTime !== undefined && (matched.get(later) ?? sourceTime) < sourceTime) return held('observations')
+    if (notProvenLater(first, later)) return held('observations')
   }
   // A hidden readback alone cannot distinguish suppression from a message
   // that was never visible. Pair both signed-in baselines with this report.
   for (const [first, later] of spamChronology) {
-    const firstTime = matched.get(first)
-    const laterTime = matched.get(later)
-    if (firstTime !== undefined && laterTime !== undefined && firstTime >= laterTime) return held('observations')
+    if (notProvenLater(first, later)) return held('observations')
   }
   const missing = keys.filter(key => !matched.has(key))
   return missing.length ? held('observations', missing) : { state: 'ready_for_manual_review' as const }

@@ -85,16 +85,20 @@ function auditCafeMetricoolQueue(ledger, queue) {
     }
     const idMatch = byId.get(postId), uuidMatch = byUuid.get(uuid)
     for (const provider of post.providers) {
-      if (provider.status === 'PUBLISHED') continue
-      if (provider.status !== 'PENDING') {
+      const reportedPublished = provider.status === 'PUBLISHED'
+      if (!reportedPublished && provider.status !== 'PENDING') {
         record('provider_status_unconfirmed', provider.network)
         continue
       }
-      if (idCounts.get(postId) !== 1 || uuidCounts.get(uuid) !== 1) record('queue_identity_ambiguous', provider.network)
-      else if (!idMatch && !uuidMatch) record('no_approved_ledger_reference', provider.network)
-      else if (idMatch !== uuidMatch) record('ledger_identity_mismatch', provider.network)
-      else if (!idMatch.networks.includes(provider.network)) record('network_not_in_ledger', provider.network)
-      else record(checkApproval(idMatch, post, scheduledLocal), provider.network)
+      const state = idCounts.get(postId) !== 1 || uuidCounts.get(uuid) !== 1 ? 'queue_identity_ambiguous'
+        : !idMatch && !uuidMatch ? 'no_approved_ledger_reference'
+        : idMatch !== uuidMatch ? 'ledger_identity_mismatch'
+        : !idMatch.networks.includes(provider.network) ? 'network_not_in_ledger'
+        : checkApproval(idMatch, post, scheduledLocal)
+      // A provider-side publication is still subject to reconciliation. This
+      // prefix distinguishes an observed delivery from an outstanding queue item;
+      // it is not independent public verification or proof of exact approval.
+      record(reportedPublished ? 'provider_reported_published_' + state : state, provider.network)
     }
   }
   return findings

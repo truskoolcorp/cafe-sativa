@@ -36,10 +36,35 @@ test('keeps untracked, changed, and ambiguous references distinct', () => {
   }
 })
 
-test('does not present drafts, manually posted items, or published channels as pending', () => {
+test('does not present drafts or manual items as pending; reconciles reported publications separately', () => {
   const queue = wrap({ ...queued, autoPublish: false }, { ...queued, id: 456, uuid: '-456', draft: true },
     { ...queued, id: 789, uuid: '-789', providers: [{ network: 'instagram', status: 'PUBLISHED' }, pending('facebook')] })
-  assert.deepEqual(states(audit(wrap(), queue)), [['facebook', 'no_approved_ledger_reference']])
+  assert.deepEqual(states(audit(wrap(), queue)), [
+    ['instagram', 'provider_reported_published_no_approved_ledger_reference'],
+    ['facebook', 'no_approved_ledger_reference'],
+  ])
+})
+
+test('a pending item remains visible when the provider later reports it published', () => {
+  const first = { ...queued, providers: [pending('youtube')] }
+  const after = { ...first, providers: [{ network: 'youtube', status: 'PUBLISHED', id: 'provider-id', publicUrl: 'private-url' }] }
+  assert.deepEqual(states(audit(wrap(), wrap(first))), [['youtube', 'no_approved_ledger_reference']])
+  const rows = audit(wrap(), wrap(after))
+  assert.deepEqual(states(rows), [['youtube', 'provider_reported_published_no_approved_ledger_reference']])
+  assert.doesNotMatch(JSON.stringify(rows), /provider-id|private-url/)
+})
+
+test('reported publications still require exact channel, caption, timing and identities', () => {
+  const published = { ...queued, providers: [{ network: 'facebook', status: 'PUBLISHED' }] }
+  for (const [changes, ledger, state] of [
+    [{}, wrap(reference), 'ledger_reference_matched'],
+    [{ text: 'changed' }, wrap(reference), 'caption_mismatch'],
+    [{ uuid: '-999' }, wrap(reference), 'ledger_identity_mismatch'],
+    [{ publicationDate: { ...queued.publicationDate, dateTime: '2026-12-19T13:00:01' } }, wrap(reference), 'schedule_mismatch'],
+    [{ providers: [{ network: 'youtube', status: 'PUBLISHED' }] }, wrap(reference), 'network_not_in_ledger'],
+  ]) {
+    assert.equal(audit(ledger, wrap({ ...published, ...changes }))[0].state, 'provider_reported_published_' + state)
+  }
 })
 
 test('a record lacking a verified shape is not silently cleared', () => {

@@ -1,12 +1,14 @@
 # Café Sativa Metricool queue audit
 
-Use the read-only audit to surface provider-side posts that are pending automatic
-publication without a matching approved delivery reference. It does not publish,
+Use the read-only audit to surface provider-side automatic posts, both pending
+and reported published, without a matching approved delivery reference. It does not publish,
 edit schedules, renew connections, or verify that anything is public.
 
 1. Export a bounded date range from Café Sativa’s Metricool planner (brand
    `7605217`, timezone `America/Chicago`). Save its records as `data` with that
-   top-level `brandId`. Do not widen the audit to other brands.
+   top-level `brandId`. Include the recently elapsed delivery window as well as
+   upcoming posts; where the planner returns published records, retain them.
+   Do not widen the audit to other brands.
 2. Separately export trusted, recorded Café Sativa delivery approvals and their
    provider binding for the same scope as
    `{"brandId":"7605217","data":[{"brandId":"7605217","postId":"12345","postUuid":"-123","networks":["facebook"],"captionHash":"<approved SHA-256>","scheduledAt":"2026-12-19T19:00:00Z"}]}`.
@@ -24,7 +26,12 @@ edit schedules, renew connections, or verify that anything is public.
 3. Run `node scripts/cafe-metricool-queue-audit.cjs approved-ledger.json planner-export.json`.
    Findings contain only the planner ID, channel, Chicago schedule, and result.
    Review missing, mismatched, ambiguous and unconfirmed references before any
-   release decision. Unknown provider states require independent verification for
+   release decision. `provider_reported_published_` findings use the same
+   approval comparison after the channel reports publication. Investigate an
+   unmatched published result as a reconciliation exception, preserve the
+   provider receipt separately, and do not backfill approval from a publication
+   receipt. Never treat the prefix as independent confirmation of public access
+   or use it to resubmit. Unknown provider states require independent verification for
    that channel; they do not suppress findings for other channels. Records with
    missing auto-publish flags or invalid calendar fields are unconfirmed, not
    cleared. A separate campaign may have its own approval path; absence

@@ -90,3 +90,68 @@ jobs:
             assert (select provider_receipt_id = 'receipt-one' from public.cs_gallery_voice_dispatches);
           end $$;
           SQL
+
+          # Private writer may read evidence and invoke the clock-gated RPC,
+          # but neither audience role nor service_role may mutate rows directly.
+          db <<'SQL'
+          do $privileges$
+          begin
+            assert (select relrowsecurity from pg_class where oid = 'public.cs_gallery_close_look_ballots'::regclass);
+            assert not has_table_privilege('anon', 'public.cs_gallery_close_look_ballots', 'SELECT,INSERT,UPDATE,DELETE');
+            assert not has_table_privilege('authenticated', 'public.cs_gallery_close_look_ballots', 'SELECT,INSERT,UPDATE,DELETE');
+            assert not has_table_privilege('service_role', 'public.cs_gallery_close_look_ballots', 'INSERT,UPDATE,DELETE');
+            assert not has_function_privilege('anon', 'public.cs_record_gallery_close_look_ballot(text,uuid,text)', 'EXECUTE');
+            assert not has_function_privilege('authenticated', 'public.cs_record_gallery_close_look_ballot(text,uuid,text)', 'EXECUTE');
+            assert has_function_privilege('service_role', 'public.cs_record_gallery_close_look_ballot(text,uuid,text)', 'EXECUTE');
+          end;
+          $privileges$;
+
+          set role service_role;
+          do $vote$
+          declare
+            prefix constant text := '339fc640-80d0-472a-9d92-ea2d1bcd8f98-';
+            guest_one constant uuid := '339fc640-80d0-472a-9d92-ea2d1bcd8f95';
+            guest_two constant uuid := '339fc640-80d0-472a-9d92-ea2d1bcd8f96';
+            now_ms bigint := floor(extract(epoch from clock_timestamp()) * 1000)::bigint;
+            first_key text := prefix || (now_ms - 30000);
+            second_key text := prefix || (now_ms - 420000);
+            gap_key text := prefix || (now_ms - 240000);
+            ended_key text := prefix || (now_ms - 960000);
+            future_key text := prefix || (now_ms + 60000);
+            pending_key text := prefix || (now_ms - 31000);
+          begin
+            insert into public.cs_gallery_voice_dispatches (occurrence_key)
+              values (first_key), (second_key), (gap_key), (ended_key), (future_key), (pending_key);
+            update public.cs_gallery_voice_dispatches set provider_receipt_id = 'fixture-receipt'
+              where occurrence_key in (first_key, second_key, gap_key, ended_key, future_key);
+
+            assert public.cs_record_gallery_close_look_ballot(first_key, guest_one, 'saxophone') = 'accepted';
+            assert public.cs_record_gallery_close_look_ballot(first_key, guest_one, 'saxophone') = 'already-recorded';
+            assert public.cs_record_gallery_close_look_ballot(first_key, guest_one, 'sunset') = 'conflict';
+            assert public.cs_record_gallery_close_look_ballot(first_key, guest_two, 'sunset') = 'accepted';
+            assert public.cs_record_gallery_close_look_ballot(second_key, guest_one, 'something-else') = 'accepted';
+            assert public.cs_record_gallery_close_look_ballot(gap_key, guest_one, 'sunset') = 'closed';
+            assert public.cs_record_gallery_close_look_ballot(ended_key, guest_one, 'sunset') = 'closed';
+            assert public.cs_record_gallery_close_look_ballot(future_key, guest_one, 'sunset') = 'closed';
+            assert public.cs_record_gallery_close_look_ballot(pending_key, guest_one, 'sunset') = 'unavailable';
+            assert public.cs_record_gallery_close_look_ballot(first_key, guest_two, 'invalid') = 'invalid';
+            assert (select count(*) from public.cs_gallery_close_look_ballots where occurrence_key = first_key and round = 'first') = 2;
+            assert (select count(*) from public.cs_gallery_close_look_ballots where occurrence_key = second_key and round = 'second') = 1;
+            assert (select choice from public.cs_gallery_close_look_ballots where occurrence_key = first_key and guest_ref = guest_one) = 'saxophone';
+          end;
+          $vote$;
+          SQL
+
+          # Competing connections representing reconnects cannot create a
+          # second ballot for the same admitted guest and occurrence.
+          vote_key=$(db -c "select '339fc640-80d0-472a-9d92-ea2d1bcd8f97-' || (floor(extract(epoch from clock_timestamp()) * 1000)::bigint - 30000)")
+          db -c "set role service_role; insert into public.cs_gallery_voice_dispatches (occurrence_key) values ('$vote_key'); update public.cs_gallery_voice_dispatches set provider_receipt_id = 'fixture-race' where occurrence_key = '$vote_key'"
+          pids=()
+          for attempt in {1..8}; do
+            db -c "set role service_role; select public.cs_record_gallery_close_look_ballot('$vote_key', '339fc640-80d0-472a-9d92-ea2d1bcd8f95', 'saxophone')" > "$run_dir/vote-$attempt" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          test "$(awk '$0 == "accepted" {count++} END {print count+0}' "$run_dir"/vote-*)" -eq 1
+          test "$(awk '$0 == "already-recorded" {count++} END {print count+0}' "$run_dir"/vote-*)" -eq 7
+          test "$(db -c "set role service_role; select count(*) from public.cs_gallery_close_look_ballots where occurrence_key = '$vote_key'")" -eq 1

@@ -42,3 +42,74 @@ revoke all on function public.cs_gallery_voice_receipt_write_once()
 
 -- No audience policy, automatic lease expiry, deletion permission, or retry RPC.
 -- A reserved row without a receipt is a reconciliation hold, not permission to retry.
+
+-- Draft ballot store. The server must first authenticate an admitted guest,
+-- verify the authoritative booking and derive guest_ref from that session.
+-- These are opaque account IDs, never display names or caller-provided IDs.
+create table public.cs_gallery_close_look_ballots (
+  occurrence_key text not null references public.cs_gallery_voice_dispatches(occurrence_key),
+  guest_ref uuid not null,
+  round text not null check (round in ('first', 'second')),
+  choice text not null check (choice in ('saxophone', 'sunset', 'something-else')),
+  accepted_at_ms bigint not null check (accepted_at_ms > 0),
+  primary key (occurrence_key, guest_ref, round)
+);
+alter table public.cs_gallery_close_look_ballots enable row level security;
+revoke all on table public.cs_gallery_close_look_ballots from public, anon, authenticated, service_role;
+grant select on table public.cs_gallery_close_look_ballots to service_role;
+
+-- The database owns the clock and round selection. A server writer cannot
+-- manufacture an earlier acceptance time, replace a ballot or reopen voting.
+-- A provider submission receipt is necessary, but does not prove room audio.
+create function public.cs_record_gallery_close_look_ballot(
+  p_occurrence_key text,
+  p_guest_ref uuid,
+  p_choice text
+)
+returns text
+language plpgsql
+security definer
+set search_path = pg_catalog
+as $ballot$
+declare
+  accepted_ms bigint;
+  elapsed_ms bigint;
+  vote_round text;
+  prior_choice text;
+begin
+  if p_occurrence_key is null or p_occurrence_key !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9]{1,16}$'
+     or p_guest_ref is null or p_choice is null or p_choice not in ('saxophone', 'sunset', 'something-else') then
+    return 'invalid';
+  end if;
+  if not exists (select 1 from public.cs_gallery_voice_dispatches
+                 where occurrence_key = p_occurrence_key and provider_receipt_id is not null) then
+    return 'unavailable';
+  end if;
+
+  accepted_ms := floor(extract(epoch from clock_timestamp()) * 1000)::bigint;
+  elapsed_ms := accepted_ms - substring(p_occurrence_key from 38)::bigint;
+  if elapsed_ms >= 0 and elapsed_ms < 120000 then
+    vote_round := 'first';
+  elsif elapsed_ms >= 360000 and elapsed_ms < 600000 then
+    vote_round := 'second';
+  else
+    return 'closed';
+  end if;
+
+  insert into public.cs_gallery_close_look_ballots
+    (occurrence_key, guest_ref, round, choice, accepted_at_ms)
+    values (p_occurrence_key, p_guest_ref, vote_round, p_choice, accepted_ms)
+    on conflict (occurrence_key, guest_ref, round) do nothing;
+  if found then return 'accepted'; end if;
+
+  select choice into prior_choice from public.cs_gallery_close_look_ballots
+    where occurrence_key = p_occurrence_key and guest_ref = p_guest_ref and round = vote_round;
+  if not found then return 'unavailable'; end if;
+  if prior_choice = p_choice then return 'already-recorded'; end if;
+  return 'conflict';
+end;
+$ballot$;
+
+revoke all on function public.cs_record_gallery_close_look_ballot(text, uuid, text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.cs_record_gallery_close_look_ballot(text, uuid, text) to service_role;

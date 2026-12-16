@@ -4,6 +4,7 @@ on:
     paths:
       - 'lib/events/gallery-close-look*.ts'
       - 'tests/gallery-close-look*.mjs'
+      - 'tests/gallery-close-look*.sql'
       - 'docs/security/gallery-voice-dispatch-ledger.draft.sql'
       - '.github/workflows/gallery-dispatch-ledger-qa.yml'
 permissions:
@@ -278,3 +279,24 @@ jobs:
           test "$(awk '$0 == "claimed" {count++} END {print count+0}' "$run_dir"/question-*)" -eq 2
           test "$(awk '$0 == "limit" {count++} END {print count+0}' "$run_dir"/question-*)" -eq 6
           test "$(db -c "select count(*) from public.cs_gallery_close_look_question_claims where occurrence_key = '$question_key'")" -eq 2
+
+          # Exact speech claim and consume across separate worker connections.
+          db < tests/gallery-close-look-speech.fixture.sql
+          speech_key=$(db -c "select '339fc640-80d0-472a-9d92-ea2d1bcd8f89-' || (floor(extract(epoch from clock_timestamp()) * 1000)::bigint - 10000)")
+          db -c "set role service_role; insert into public.cs_gallery_voice_dispatches (occurrence_key) values ('$speech_key'); update public.cs_gallery_voice_dispatches set provider_receipt_id = 'fixture-speech-race' where occurrence_key = '$speech_key'"
+          pids=()
+          for attempt in {1..8}; do
+            db -c "set role service_role; select public.cs_claim_gallery_close_look_speech('$speech_key','fixture-speech-race','first-look',repeat('a',64),null,null)" > "$run_dir/speech-claim-$attempt" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          test "$(awk '/claimRef/ {count++} END {print count+0}' "$run_dir"/speech-claim-*)" -eq 1
+          speech_ref=$(db -c "select claim_ref from public.cs_gallery_close_look_speech_claims where occurrence_key='$speech_key'")
+          pids=()
+          for attempt in {1..8}; do
+            db -c "set role service_role; select public.cs_consume_gallery_close_look_speech('$speech_key','fixture-speech-race','first-look','$speech_ref',repeat('a',64),null,null)" > "$run_dir/speech-consume-$attempt" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          test "$(awk '$0 == "t" {count++} END {print count+0}' "$run_dir"/speech-consume-*)" -eq 1
+          test "$(awk '$0 == "f" {count++} END {print count+0}' "$run_dir"/speech-consume-*)" -eq 7

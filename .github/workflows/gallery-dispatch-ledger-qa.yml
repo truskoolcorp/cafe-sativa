@@ -222,3 +222,59 @@ jobs:
           for pid in "${pids[@]}"; do wait "$pid"; done
           test "$(sort -u "$run_dir"/seal-* | wc -l)" -eq 1
           test "$(db -c "select count(*) from public.cs_gallery_close_look_ballot_seals where occurrence_key = '$seal_key'")" -eq 1
+
+          # At most two vetted question reservations per occurrence, even
+          # when distinct worker connections race or reconnect.
+          db <<'SQL'
+          do $question_privileges$
+          begin
+            assert (select relrowsecurity from pg_class where oid = 'public.cs_gallery_close_look_question_claims'::regclass);
+            assert not has_table_privilege('anon', 'public.cs_gallery_close_look_question_claims', 'SELECT,INSERT,UPDATE,DELETE');
+            assert not has_table_privilege('authenticated', 'public.cs_gallery_close_look_question_claims', 'SELECT,INSERT,UPDATE,DELETE');
+            assert not has_table_privilege('service_role', 'public.cs_gallery_close_look_question_claims', 'SELECT,INSERT,UPDATE,DELETE');
+            assert not has_function_privilege('anon', 'public.cs_claim_gallery_close_look_question(text,uuid,text)', 'EXECUTE');
+            assert not has_function_privilege('authenticated', 'public.cs_claim_gallery_close_look_question(text,uuid,text)', 'EXECUTE');
+            assert has_function_privilege('service_role', 'public.cs_claim_gallery_close_look_question(text,uuid,text)', 'EXECUTE');
+          end;
+          $question_privileges$;
+          set role service_role;
+          do $questions$
+          declare
+            prefix constant text := '339fc640-80d0-472a-9d92-ea2d1bcd8f92-';
+            q1 constant uuid := '339fc640-80d0-472a-9d92-ea2d1bcd8f95';
+            q2 constant uuid := '339fc640-80d0-472a-9d92-ea2d1bcd8f96';
+            q3 constant uuid := '339fc640-80d0-472a-9d92-ea2d1bcd8f97';
+            now_ms bigint := floor(extract(epoch from clock_timestamp()) * 1000)::bigint;
+            open_key text := prefix || (now_ms - 660000);
+            late_key text := prefix || (now_ms - 850000);
+            early_key text := prefix || (now_ms - 500000);
+            pending_key text := prefix || (now_ms - 661000);
+            digest text := repeat('a',64);
+          begin
+            insert into public.cs_gallery_voice_dispatches (occurrence_key) values (open_key), (late_key), (early_key), (pending_key);
+            update public.cs_gallery_voice_dispatches set provider_receipt_id = 'fixture-question'
+              where occurrence_key in (open_key, late_key, early_key);
+            assert public.cs_claim_gallery_close_look_question(open_key, q1, 'invalid') = 'invalid';
+            assert public.cs_claim_gallery_close_look_question(early_key, q1, digest) = 'closed';
+            assert public.cs_claim_gallery_close_look_question(late_key, q1, digest) = 'closed';
+            assert public.cs_claim_gallery_close_look_question(pending_key, q1, digest) = 'unavailable';
+            assert public.cs_claim_gallery_close_look_question(open_key, q1, digest) = 'claimed';
+            assert public.cs_claim_gallery_close_look_question(open_key, q1, digest) = 'already-claimed';
+            assert public.cs_claim_gallery_close_look_question(open_key, q1, repeat('b',64)) = 'conflict';
+            assert public.cs_claim_gallery_close_look_question(open_key, q2, digest) = 'claimed';
+            assert public.cs_claim_gallery_close_look_question(open_key, q3, digest) = 'limit';
+          end;
+          $questions$;
+          SQL
+
+          question_key=$(db -c "select '339fc640-80d0-472a-9d92-ea2d1bcd8f91-' || (floor(extract(epoch from clock_timestamp()) * 1000)::bigint - 660000)")
+          db -c "set role service_role; insert into public.cs_gallery_voice_dispatches (occurrence_key) values ('$question_key'); update public.cs_gallery_voice_dispatches set provider_receipt_id = 'fixture-question-race' where occurrence_key = '$question_key'"
+          pids=()
+          for attempt in {1..8}; do
+            db -c "set role service_role; select public.cs_claim_gallery_close_look_question('$question_key', '339fc640-80d0-472a-9d92-ea2d1bcd8f0$attempt', repeat('a',64))" > "$run_dir/question-$attempt" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          test "$(awk '$0 == "claimed" {count++} END {print count+0}' "$run_dir"/question-*)" -eq 2
+          test "$(awk '$0 == "limit" {count++} END {print count+0}' "$run_dir"/question-*)" -eq 6
+          test "$(db -c "select count(*) from public.cs_gallery_close_look_question_claims where occurrence_key = '$question_key'")" -eq 2

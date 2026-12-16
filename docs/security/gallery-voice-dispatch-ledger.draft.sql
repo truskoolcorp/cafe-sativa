@@ -185,3 +185,64 @@ $seal$;
 revoke all on function public.cs_seal_gallery_close_look_ballots(text)
   from public, anon, authenticated, service_role;
 grant execute on function public.cs_seal_gallery_close_look_ballots(text) to service_role;
+
+-- Reviewed audience question claims. Only a trusted server reader may present
+-- a room-scoped moderation decision to this service-role-only RPC. Keep
+-- question text, author identity and private handoff details out of the ledger.
+create table public.cs_gallery_close_look_question_claims (
+  occurrence_key text not null references public.cs_gallery_voice_dispatches(occurrence_key),
+  question_ref uuid not null,
+  reviewed_text_sha256 text not null check (reviewed_text_sha256 ~ '^[0-9a-f]{64}$'),
+  claimed_at_ms bigint not null check (claimed_at_ms > 0),
+  primary key (occurrence_key, question_ref)
+);
+alter table public.cs_gallery_close_look_question_claims enable row level security;
+revoke all on table public.cs_gallery_close_look_question_claims from public, anon, authenticated, service_role;
+
+-- At most two claims in the questions phase, including ambiguous submissions
+-- and failures. A claimant must never retry speech after an ambiguous result.
+create function public.cs_claim_gallery_close_look_question(
+  p_occurrence_key text,
+  p_question_ref uuid,
+  p_reviewed_text_sha256 text
+)
+returns text
+language plpgsql
+security definer
+set search_path = pg_catalog
+as $question$
+declare
+  current_ms bigint;
+  elapsed_ms bigint;
+  prior_hash text;
+begin
+  if p_occurrence_key is null or p_occurrence_key !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9]{1,16}$'
+     or p_question_ref is null or p_reviewed_text_sha256 is null
+     or p_reviewed_text_sha256 !~ '^[0-9a-f]{64}$' then return 'invalid'; end if;
+  perform 1 from public.cs_gallery_voice_dispatches
+    where occurrence_key = p_occurrence_key and provider_receipt_id is not null for update;
+  if not found then return 'unavailable'; end if;
+  current_ms := floor(extract(epoch from clock_timestamp()) * 1000)::bigint;
+  elapsed_ms := current_ms - substring(p_occurrence_key from 38)::bigint;
+  if elapsed_ms < 600000 or elapsed_ms >= 840000 then return 'closed'; end if;
+
+  select reviewed_text_sha256 into prior_hash
+    from public.cs_gallery_close_look_question_claims
+    where occurrence_key = p_occurrence_key and question_ref = p_question_ref;
+  if found then
+    if prior_hash = p_reviewed_text_sha256 then return 'already-claimed'; end if;
+    return 'conflict';
+  end if;
+  if (select count(*) from public.cs_gallery_close_look_question_claims
+      where occurrence_key = p_occurrence_key) >= 2 then return 'limit'; end if;
+
+  insert into public.cs_gallery_close_look_question_claims
+    (occurrence_key, question_ref, reviewed_text_sha256, claimed_at_ms)
+    values (p_occurrence_key, p_question_ref, p_reviewed_text_sha256, current_ms);
+  return 'claimed';
+end;
+$question$;
+
+revoke all on function public.cs_claim_gallery_close_look_question(text, uuid, text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.cs_claim_gallery_close_look_question(text, uuid, text) to service_role;

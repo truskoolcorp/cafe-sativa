@@ -433,3 +433,77 @@ end;
 $publish$;
 revoke all on function public.cs_consume_gallery_worker_startup(text,text,text,uuid,text) from public,anon,authenticated,service_role;
 grant execute on function public.cs_consume_gallery_worker_startup(text,text,text,uuid,text) to service_role;
+
+
+-- Seal the actual track once, after the single publish permit. Never recover
+-- or overwrite an uncertain startup, and never expose raw provider SIDs.
+alter table public.cs_gallery_worker_startups
+  add column track_sid_sha256 text,
+  add column track_confirmed_at_ms bigint,
+  add constraint cs_gallery_worker_track_confirmation check (
+    (track_sid_sha256 is null and track_confirmed_at_ms is null) or
+    (track_sid_sha256 is not null and track_sid_sha256 ~ '^[0-9a-f]{64}$' and
+     track_confirmed_at_ms is not null and published_permit_at_ms is not null and
+     track_confirmed_at_ms>=published_permit_at_ms and track_confirmed_at_ms<expires_at_ms));
+
+create function public.cs_confirm_gallery_worker_track(p_occurrence_key text,p_receipt_id text,p_binding_sha256 text,
+  p_startup_ref uuid,p_participant_sid_sha256 text,p_track_sid_sha256 text)
+returns boolean language plpgsql security definer set search_path=pg_catalog as $confirm$
+declare now_ms bigint;
+begin
+  if p_track_sid_sha256 is null or p_track_sid_sha256 !~ '^[0-9a-f]{64}$' then return false; end if;
+  perform 1 from public.cs_gallery_voice_dispatches where occurrence_key=p_occurrence_key and provider_receipt_id=p_receipt_id for update;
+  if not found then return false; end if;
+  now_ms:=floor(extract(epoch from clock_timestamp())*1000)::bigint;
+  update public.cs_gallery_worker_startups set track_sid_sha256=p_track_sid_sha256,track_confirmed_at_ms=now_ms
+    where occurrence_key=p_occurrence_key and provider_receipt_id=p_receipt_id and binding_sha256=p_binding_sha256
+      and startup_ref=p_startup_ref and participant_sid_sha256=p_participant_sid_sha256 and published_permit_at_ms is not null
+      and track_confirmed_at_ms is null and published_permit_at_ms<=now_ms and now_ms<expires_at_ms;
+  return found;
+end;
+$confirm$;
+revoke all on function public.cs_confirm_gallery_worker_track(text,text,text,uuid,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.cs_confirm_gallery_worker_track(text,text,text,uuid,text,text) to service_role;
+
+-- Internal predicate. The wrapper locks the same immutable occurrence row
+-- as startup and speech; no client role may call an unbound speech primitive.
+create function public.cs_gallery_worker_has_track(p_occurrence_key text,p_receipt_id text,p_binding_sha256 text,
+  p_startup_ref uuid,p_participant_sid_sha256 text,p_track_sid_sha256 text)
+returns boolean language sql stable set search_path=pg_catalog as $bound$
+  select exists(select 1 from public.cs_gallery_worker_startups where occurrence_key=p_occurrence_key
+    and provider_receipt_id=p_receipt_id and binding_sha256=p_binding_sha256 and startup_ref=p_startup_ref
+    and participant_sid_sha256=p_participant_sid_sha256 and track_sid_sha256=p_track_sid_sha256
+    and published_permit_at_ms is not null and track_confirmed_at_ms is not null);
+$bound$;
+revoke all on function public.cs_gallery_worker_has_track(text,text,text,uuid,text,text) from public,anon,authenticated,service_role;
+
+create function public.cs_claim_gallery_worker_speech(p_occurrence_key text,p_receipt_id text,p_cue text,p_speech_sha256 text,
+  p_question_ref uuid,p_question_sha256 text,p_startup_ref uuid,p_binding_sha256 text,p_participant_sid_sha256 text,p_track_sid_sha256 text)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $reserve$
+begin
+  perform 1 from public.cs_gallery_voice_dispatches where occurrence_key=p_occurrence_key and provider_receipt_id=p_receipt_id for update;
+  if not found then return null; end if;
+  if not public.cs_gallery_worker_has_track(p_occurrence_key,p_receipt_id,p_binding_sha256,p_startup_ref,p_participant_sid_sha256,p_track_sid_sha256) then return null; end if;
+  return public.cs_claim_gallery_close_look_speech(p_occurrence_key,p_receipt_id,p_cue,p_speech_sha256,p_question_ref,p_question_sha256);
+end;
+$reserve$;
+revoke all on function public.cs_claim_gallery_worker_speech(text,text,text,text,uuid,text,uuid,text,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.cs_claim_gallery_worker_speech(text,text,text,text,uuid,text,uuid,text,text,text) to service_role;
+
+create function public.cs_consume_gallery_worker_speech(p_occurrence_key text,p_receipt_id text,p_cue text,p_claim_ref uuid,p_speech_sha256 text,
+  p_question_ref uuid,p_question_sha256 text,p_startup_ref uuid,p_binding_sha256 text,p_participant_sid_sha256 text,p_track_sid_sha256 text)
+returns boolean language plpgsql security definer set search_path=pg_catalog as $consume_bound$
+begin
+  perform 1 from public.cs_gallery_voice_dispatches where occurrence_key=p_occurrence_key and provider_receipt_id=p_receipt_id for update;
+  if not found then return false; end if;
+  if not public.cs_gallery_worker_has_track(p_occurrence_key,p_receipt_id,p_binding_sha256,p_startup_ref,p_participant_sid_sha256,p_track_sid_sha256) then return false; end if;
+  return public.cs_consume_gallery_close_look_speech(p_occurrence_key,p_receipt_id,p_cue,p_claim_ref,p_speech_sha256,p_question_ref,p_question_sha256);
+end;
+$consume_bound$;
+revoke all on function public.cs_consume_gallery_worker_speech(text,text,text,uuid,text,uuid,text,uuid,text,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.cs_consume_gallery_worker_speech(text,text,text,uuid,text,uuid,text,uuid,text,text,text) to service_role;
+
+-- No bypass from the old protected service-role speech entrypoints. Preserve
+-- their underlying cue/phase/question algorithms as owner-only primitives.
+revoke all on function public.cs_claim_gallery_close_look_speech(text,text,text,text,uuid,text) from service_role;
+revoke all on function public.cs_consume_gallery_close_look_speech(text,text,text,uuid,text,uuid,text) from service_role;

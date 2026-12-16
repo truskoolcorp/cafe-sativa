@@ -12,6 +12,8 @@ CONFIG = BridgeConfig("https://gallery-fixture.vercel.app", "fixture-deployment"
     "abcdefghijklmnopqrst", KEY, "cs-gallery-close-look-"+KEY, "fixture-worker", "fixture-approval", "ab"*32)
 CLAIM = SimpleNamespace(occurrence_key=KEY,cue="first-look",claim_ref="claim-fixture",speech_sha256="d"*64,expires_at_ms=START+120000)
 PACKET = {"claim":{"occurrenceKey":KEY,"cue":"first-look"},"speech":"Fixture only"}
+STARTUP = "339fc640-80d0-472a-9d92-ea2d1bcd8f99"
+PROOF = {"jobId":"assigned","startupRef":STARTUP,"participantSid":"joined-sid","trackSid":"track-one"}
 
 
 class Audio:
@@ -20,9 +22,13 @@ class Audio:
         self.closed = False
         self.calls = 0
         self.consumes = 0
+        self.publication = SimpleNamespace(sid="track-one")
 
     def abort(self):
         self.closed = True
+
+    async def close(self):
+        self.closed=True
 
     async def speak_prepared(self, packet, *, consume, connect, key):
         self.calls += 1
@@ -34,6 +40,20 @@ class Audio:
 
 
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
+    async def attach_fixture(self, client, audio, confirmation=None):
+        client._request=AsyncMock(side_effect=[{"startupRef":STARTUP},{"publish":True},
+            {"confirmed":True} if confirmation is None else confirmation])
+        ctx=SimpleNamespace(job=SimpleNamespace(id="assigned"),room=SimpleNamespace(
+            local_participant=SimpleNamespace(sid=""),disconnect=AsyncMock()))
+        async def attach(ctx, occurrence_key, start_ms, now_ms, *, authorize_open):
+            self.assertTrue(await authorize_open(occurrence_key))
+            ctx.room.local_participant.sid="joined-sid"
+            self.assertTrue(await authorize_open(occurrence_key))
+            return audio
+        with patch.dict(sys.modules,{"shared_gallery_audio":SimpleNamespace(attach_authorized_job=attach)}):
+            result=await client.attach_job(ctx,START,lambda:START)
+        return result,ctx
+
     async def test_job_join_and_publish_each_require_a_single_exact_response(self):
         client = GallerySpeechBridgeClient(CONFIG)
         ref = "339fc640-80d0-472a-9d92-ea2d1bcd8f99"
@@ -57,36 +77,43 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_attachment_uses_assigned_job_and_post_connect_sid(self):
         client = GallerySpeechBridgeClient(CONFIG)
-        ref = "339fc640-80d0-472a-9d92-ea2d1bcd8f99"
-        client._request = AsyncMock(side_effect=[{"startupRef":ref},{"publish":True}])
-        ctx = SimpleNamespace(job=SimpleNamespace(id="assigned"),room=SimpleNamespace(local_participant=SimpleNamespace(sid="")))
         audio = Audio()
-
-        async def attach(ctx, occurrence_key, start_ms, now_ms, *, authorize_open):
-            self.assertTrue(await authorize_open(occurrence_key))
-            ctx.room.local_participant.sid="joined-sid"
-            self.assertTrue(await authorize_open(occurrence_key))
-            return audio
-
-        with patch.dict(sys.modules,{"shared_gallery_audio":SimpleNamespace(attach_authorized_job=attach)}):
-            self.assertIs(await client.attach_job(ctx,START,lambda:START),audio)
+        result,_=await self.attach_fixture(client,audio)
+        self.assertIs(result,audio)
         self.assertEqual(client._request.await_args_list[0].args[0],{"action":"join","jobId":"assigned"})
-        self.assertEqual(client._request.await_args_list[1].args[0],{"action":"publish","jobId":"assigned","startupRef":ref,"participantSid":"joined-sid"})
+        self.assertEqual(client._request.await_args_list[1].args[0],{"action":"publish","jobId":"assigned","startupRef":STARTUP,"participantSid":"joined-sid"})
+        self.assertEqual(client._request.await_args_list[2].args[0],{"action":"confirm","worker":PROOF})
+
+    async def test_missing_or_denied_track_seal_cannot_reserve_or_speak(self):
+        client,audio=GallerySpeechBridgeClient(CONFIG),Audio()
+        client._request=AsyncMock()
+        self.assertIsNone(await client.reserve("first-look"))
+        self.assertEqual(await client.speak_cue(audio,"first-look",connect=None,key="fixture"),"held")
+        self.assertEqual(client._request.await_count,0)
+        result,ctx=await self.attach_fixture(client,audio,{"confirmed":False})
+        self.assertIsNone(result)
+        self.assertTrue(audio.closed)
+        ctx.room.disconnect.assert_awaited_once()
+        self.assertIsNone(await client.reserve("first-look"))
+        self.assertEqual(client._request.await_count,3)
 
     async def test_reserve_then_consumes_exact_claim_before_synthesis_boundary(self):
         client, audio = GallerySpeechBridgeClient(CONFIG), Audio()
+        await self.attach_fixture(client,audio)
         client._request = AsyncMock(side_effect=[PACKET,{"consumed":True}])
         self.assertEqual(await client.speak_cue(audio,"first-look",connect=None,key="fixture"),"local-playout")
         self.assertEqual(audio.consumes,1)
         self.assertEqual(client._request.await_count,2)
-        self.assertEqual(client._request.await_args_list[0].args[0],{"action":"reserve","cue":"first-look"})
+        self.assertEqual(client._request.await_args_list[0].args[0],{"action":"reserve","cue":"first-look","worker":PROOF})
         self.assertEqual(client._request.await_args_list[1].args[0]["claim"]["claimRef"],CLAIM.claim_ref)
+        self.assertEqual(client._request.await_args_list[1].args[0]["worker"],PROOF)
         self.assertEqual(await client.speak_cue(audio,"first-look",connect=None,key="fixture"),"held")
         self.assertFalse(await client.consume(CLAIM,PACKET["speech"]))
         self.assertEqual(client._request.await_count,2)
 
     async def test_ambiguous_reserve_stops_without_consume_or_retry(self):
         client, audio = GallerySpeechBridgeClient(CONFIG), Audio()
+        await self.attach_fixture(client,audio)
         client._request = AsyncMock(return_value=None)
         self.assertEqual(await client.speak_cue(audio,"first-look",connect=None,key="fixture"),"held")
         self.assertTrue(audio.closed)
@@ -97,6 +124,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
     async def test_non_boolean_or_ambiguous_consume_stops_speaking_lane(self):
         for bad in (None,{"consumed":"true"},{"consumed":True,"extra":True}):
             client, audio = GallerySpeechBridgeClient(CONFIG), Audio()
+            await self.attach_fixture(client,audio)
             client._request = AsyncMock(side_effect=[PACKET,bad])
             self.assertEqual(await client.speak_cue(audio,"first-look",connect=None,key="fixture"),"held")
             self.assertTrue(audio.closed)
@@ -105,6 +133,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_competing_cues_and_cancellation_do_not_restart_lane(self):
         client, audio = GallerySpeechBridgeClient(CONFIG), Audio()
+        await self.attach_fixture(client,audio)
         entered=asyncio.Event()
         async def pending(_):
             entered.set()

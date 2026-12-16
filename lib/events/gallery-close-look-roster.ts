@@ -23,7 +23,7 @@ type Admission = Readonly<{
 type Capacity = GalleryOpeningReadiness['capacity']
 // Supplied only by the protected worker-startup adapter after independent
 // dispatch/job readback. A client-supplied tag or identity cannot exclude a participant.
-export type GalleryJoiningWorker = Readonly<{ identity: string; sid: string }>
+export type GalleryJoiningWorker = Readonly<{ identity: string; sid: string; trackSid?: string }>
 type Dependencies = Readonly<{
   // Construct with the separately authorized, exact isolated LiveKit project.
   // Only listParticipants is used: never create a room, mint a token or dispatch.
@@ -48,7 +48,8 @@ export async function readProtectedGalleryRoomReadiness(
   try {
     const a = { ...approval }
     const joinedWorker = worker && {...worker}
-    if (joinedWorker && (!ref(joinedWorker.identity) || !ref(joinedWorker.sid))) return null
+    if (joinedWorker && (!ref(joinedWorker.identity) || !ref(joinedWorker.sid) ||
+        (joinedWorker.trackSid !== undefined && !ref(joinedWorker.trackSid)))) return null
     const run = galleryVoiceOccurrence(booking)
     if (!run || run.room !== a.providerRoomId || booking.eventId !== a.eventId ||
         run.startsAtMs !== a.startsAtMs || !ref(a.approvalRef)) return null
@@ -69,7 +70,17 @@ export async function readProtectedGalleryRoomReadiness(
           // It must not already publish tracks, subscribe or send room data.
           if (seenWorker || p.sid !== joinedWorker.sid || p.permission?.canPublish !== true ||
               p.permission.canSubscribe !== false || p.permission.canPublishData !== false ||
-              !Array.isArray(p.tracks) || p.tracks.length !== 0) return null
+              !Array.isArray(p.tracks)) return null
+          if (joinedWorker.trackSid === undefined) {
+            if (p.tracks.length !== 0) return null
+          } else {
+            // Provider-owned TrackInfo, not a worker-supplied label. Only the
+            // exact unmuted shared microphone audio track can authorize speech.
+            // See https://docs.livekit.io/reference/other/roomservice-api/#trackinfo
+            const t = p.tracks[0]
+            if (p.tracks.length !== 1 || !t || t.sid !== joinedWorker.trackSid || t.type !== 0 ||
+                t.source !== 2 || t.name !== 'cafe-sativa-zaria-gallery-event' || t.muted !== false) return null
+          }
           seenWorker = true; sids.add(p.sid); continue
         }
         if (p.permission?.canSubscribe !== true) return null

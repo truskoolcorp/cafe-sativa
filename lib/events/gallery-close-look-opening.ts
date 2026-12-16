@@ -59,15 +59,14 @@ const APPROVAL_KEYS = [
   'artworkSlug', 'displayPath', 'displaySha256', 'approvedVoiceId',
 ] as const
 
-export function readyToOpen(approval: Approval, occurrence: Occurrence, evidence: GalleryOpeningReadiness | null, now: number) {
+export function readyDuringGalleryEvent(approval: Approval, occurrence: Occurrence, evidence: GalleryOpeningReadiness | null, now: number) {
   if (!evidence || !instant(now) || !instant(evidence.observedAtMs) ||
       evidence.observedAtMs > now || now - evidence.observedAtMs > 30_000 ||
       evidence.observedAtMs < approval.doorsAtMs ||
       evidence.approvalRef !== approval.approvalRef || evidence.occurrenceKey !== occurrence.key ||
       evidence.roomId !== occurrence.room || evidence.databaseRef !== approval.databaseRef ||
       evidence.deploymentId !== approval.deploymentId || evidence.siteCommit !== approval.siteCommit ||
-      evidence.workerVersion !== approval.workerVersion ||
-      closeLookState(occurrence.startsAtMs, now).phase !== 'first-look') return false
+      evidence.workerVersion !== approval.workerVersion || now < occurrence.startsAtMs || now >= approval.closesAtMs) return false
 
   const capacity = evidence.capacity
   if (!capacity || !reference(capacity.reservationRef) || capacity.occurrenceKey !== occurrence.key ||
@@ -88,6 +87,10 @@ export function readyToOpen(approval: Approval, occurrence: Occurrence, evidence
     p.accountRef !== moderator.accountRef && p.sessionRef !== moderator.sessionRef)
   return guests.some(first => guests.some(second =>
     first.accountRef !== second.accountRef && first.sessionRef !== second.sessionRef))
+}
+
+export function readyToOpen(approval: Approval, occurrence: Occurrence, evidence: GalleryOpeningReadiness | null, now: number) {
+  return closeLookState(occurrence.startsAtMs, now).phase === 'first-look' && readyDuringGalleryEvent(approval,occurrence,evidence,now)
 }
 
 // Compose the existing read-only booking, opening-window and durable

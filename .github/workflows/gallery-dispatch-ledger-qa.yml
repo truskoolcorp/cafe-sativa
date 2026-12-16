@@ -4,6 +4,8 @@ on:
     paths:
       - 'lib/events/gallery-close-look*.ts'
       - 'tests/gallery-close-look*.mjs'
+      - 'services/zaria-voice-agent/gallery_bridge_client.py'
+      - 'services/zaria-voice-agent/test_gallery_bridge_client.py'
       - 'tests/gallery-close-look*.sql'
       - 'docs/security/gallery-voice-dispatch-ledger.draft.sql'
       - '.github/workflows/gallery-dispatch-ledger-qa.yml'

@@ -70,3 +70,26 @@ Pin doors, show start, and close to the protected booking's exact UTC instants. 
 5. Keep a production receipt for the exact booking (public URL, date, join and access results, moderator confirmation). An approved date is not a chat receipt, and a Metricool item is not an event. Use the existing exact approval gate for any later promo.
 
 The next Stage premiere remains a separate booking. It needs a cleared exact prerecorded cut, a working attendee playback route, and verified moderation before it gets a public date. Do not reopen or reuse the ended December 1 slot.
+
+
+### Protected worker startup (draft implementation)
+
+The authenticated coordinator bridge supports two separate startup operations. The
+first checks the exact isolated provider dispatch, assigned room job, current
+operator approval, canonical display and voice, independently authenticated
+audience/moderator roster, and included capacity. Only one durable join claim is
+issued for the occurrence. After the assigned worker connects without subscribing,
+the second operation checks the same provider job and the worker's actual joined
+participant SID, empty track list and publish-only permissions, plus a fresh
+roster. Exactly one publish permit is consumed before creating the shared host
+audio track. Worker retries, ambiguous responses, changed job assignments or
+capacity, expired opening windows and revoked approvals fail closed.
+
+These are permissions, not audible-playback receipts. No route, deployment,
+worker registration, grant, booking, database migration or public switch is
+authorized by this draft. Before a protected hosted rehearsal, wire the
+isolated server readers and named non-production provider deployment, bind every
+speech reserve/consume to the successful startup and current job/participant,
+verify actual SDK readback and the two-stage job callback, and collect distinct
+signed-in guest and moderator receipts. No credentials from production, no
+fallback provider, no additional spend.

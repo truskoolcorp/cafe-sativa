@@ -29,7 +29,8 @@ async function verified(response,requestSignature,c=config){
     {c:pyConfig(c),sig:requestSignature,body:Buffer.from(b).toString('base64'),mac:response.headers.get('x-cs-gallery-response')})
 }
 function fixture(){
-  let now=START+10, reads=0, rpcCalls=0, reserved=false, consumed=false, currentReceipt='receipt-one', revoked=false
+  let now=START+10, reads=0, rpcCalls=0, reserved=false, consumed=false, currentReceipt='receipt-one', revoked=false,
+    startupBinding=null, startupConsumed=false, joined=false, job='job-one', workerSid='worker-sid', capacityRef='capacity-one', tracks=[]
   const approval={approvalRef:config.approvalRef,databaseRef:config.approvedDatabaseRef,deploymentId:config.deploymentId,
     siteCommit:config.siteCommit,workerVersion:config.workerVersion,eventId:ID,slug:'fixture',venueRoomId:'gallery',
     providerRoomId:ROOM,doorsAtMs:START-900000,startsAtMs:START,closesAtMs:START+900000,artworkSlug:'brass',
@@ -42,11 +43,30 @@ function fixture(){
     readAuthorization:async(cue)=>({booking:{eventId:ID,startsAtMs:START,approved:true},cue,approvalRef:config.approvalRef,
       roomId:ROOM,workerVersion:config.workerVersion,receiptId:'receipt-one',approvedSpeech:speech}),
     db:{from(table){reads++;return{select(){return{eq(){return{async maybeSingle(){return{data:table==='events'?row:{provider_receipt_id:currentReceipt},error:null}}}}}}}},
-      async rpc(name,args){rpcCalls++;if(name==='cs_claim_gallery_close_look_speech'){
+      async rpc(name,args){rpcCalls++;
+        if(name==='cs_claim_gallery_worker_startup') {
+          if(startupBinding!==null)return{data:null,error:null};startupBinding=args.p_binding_sha256;return{data:CLAIM,error:null}
+        }
+        if(name==='cs_consume_gallery_worker_startup') {
+          if(startupConsumed||startupBinding!==args.p_binding_sha256||args.p_startup_ref!==CLAIM)return{data:false,error:null};startupConsumed=true;return{data:true,error:null}
+        }
+        if(name==='cs_claim_gallery_close_look_speech'){
         if(reserved)return{data:null,error:null};reserved=true;
         return{data:{occurrenceKey:KEY,cue:args.p_cue,claimRef:CLAIM,speechSha256:args.p_speech_sha256,expiresAtMs:START+120000},error:null}}
         if(consumed)return{data:false,error:null};consumed=true;return{data:true,error:null}}}}
-  return {deps,get reads(){return reads},get rpcCalls(){return rpcCalls},setTime(v){now=v},revoke(){revoked=true},changeReceipt(){currentReceipt='other'},row}
+  const audience=['moderator','guest1','guest2'].map(identity=>({identity,sid:'sid-'+identity,state:2,permission:{canSubscribe:true}}))
+  deps.startup={agentName:'zaria-gallery-qa',agentDeployment:'isolated',
+    dispatchService:{async listDispatch(room){assert.equal(room,ROOM);return [{id:'receipt-one',room:ROOM,agentName:'zaria-gallery-qa',deployment:'isolated',
+      state:{deletedAt:0n,jobs:[{id:job,dispatchId:'receipt-one',agentName:'zaria-gallery-qa',type:0,room:{name:ROOM,sid:'room-sid'},enableRecording:false,
+        state:{status:1,workerId:'worker-one',participantIdentity:'host',startedAt:1n,endedAt:0n}}]}}]}},
+    roomService:{async listParticipants(room){assert.equal(room,ROOM);return joined?[...audience,{identity:'host',sid:workerSid,state:2,
+      permission:{canPublish:true,canSubscribe:false,canPublishData:false},tracks}]:audience}},
+    async readAdmissions(){return audience.map(p=>({approvalRef:config.approvalRef,occurrenceKey:KEY,roomId:ROOM,providerIdentity:p.identity,providerSid:p.sid,
+      accountRef:'account-'+p.identity,sessionRef:'session-'+p.identity,role:p.identity==='moderator'?'moderator':'guest',authenticated:true,
+      verifiedAtMs:now,authorizedFromMs:approval.doorsAtMs,authorizedUntilMs:approval.closesAtMs+1}))},
+    async readCapacity(){return{reservationRef:capacityRef,occurrenceKey:KEY,workerVersion:config.workerVersion,reservedUntilMs:approval.closesAtMs+1,withinExistingAllowance:true,noAdditionalSpend:true}}}
+  return {deps,get reads(){return reads},get rpcCalls(){return rpcCalls},setTime(v){now=v},revoke(){revoked=true},changeReceipt(){currentReceipt='other'},row,
+    join(){joined=true},changeJob(){job='job-two'},changeSid(){workerSid='wrong-sid'},changeCapacity(){capacityRef='capacity-two'},publishTrack(){tracks=[{}]}}
 }
 
 test('Python worker signature drives real server reserve and bound consume once',async()=>{
@@ -103,4 +123,31 @@ test('response authentication binds the exact request, and revoked approval prev
 test('Python client pairs the protected consume with the speaking boundary and holds ambiguity',()=>{
   const run=spawnSync('python3',['-m','unittest','test_gallery_bridge_client'],{cwd:clientDirectory,encoding:'utf8',timeout:10000})
   assert.equal(run.status,0,run.stderr)
+})
+
+test('signed provider-bound startup gates join and publish independently and only once',async()=>{
+  const f=fixture(), join=signed({action:'join',jobId:'job-one'}), response=await handleGallerySpeechBridge(request(join),config,f.deps)
+  assert.equal(response.status,200)
+  assert.deepEqual(await verified(response,join.headers['x-cs-gallery-signature']),{startupRef:CLAIM})
+  assert.equal((await handleGallerySpeechBridge(request(join),config,f.deps)).status,404)
+  const publish=signed({action:'publish',jobId:'job-one',startupRef:CLAIM,participantSid:'worker-sid'})
+  assert.equal((await handleGallerySpeechBridge(request(publish),config,f.deps)).status,404)
+  f.join()
+  const permitted=await handleGallerySpeechBridge(request(publish),config,f.deps)
+  assert.equal(permitted.status,200)
+  assert.deepEqual(await verified(permitted,publish.headers['x-cs-gallery-signature']),{publish:true})
+  assert.equal((await handleGallerySpeechBridge(request(publish),config,f.deps)).status,404)
+})
+test('startup rejects altered assigned job, receipt, participant, capacity, approval, tracks or time',async()=>{
+  for(const alter of [f=>f.changeJob(),f=>f.changeReceipt(),f=>f.changeSid(),f=>f.changeCapacity(),f=>f.revoke(),
+    f=>f.publishTrack(),f=>f.setTime(START+120000)]){
+    const f=fixture(), join=signed({action:'join',jobId:'job-one'})
+    assert.equal((await handleGallerySpeechBridge(request(join),config,f.deps)).status,200)
+    f.join();alter(f)
+    const pub=signed({action:'publish',jobId:'job-one',startupRef:CLAIM,participantSid:'worker-sid'})
+    assert.equal((await handleGallerySpeechBridge(request(pub),config,f.deps)).status,404)
+  }
+  const f=fixture();f.deps.startup.agentDeployment='production'
+  assert.equal((await handleGallerySpeechBridge(request(signed({action:'join',jobId:'job-one'})),config,f.deps)).status,404)
+  assert.equal(f.rpcCalls,0)
 })

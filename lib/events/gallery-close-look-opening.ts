@@ -59,7 +59,7 @@ const APPROVAL_KEYS = [
   'artworkSlug', 'displayPath', 'displaySha256', 'approvedVoiceId',
 ] as const
 
-function readyToOpen(approval: Approval, occurrence: Occurrence, evidence: GalleryOpeningReadiness | null, now: number) {
+export function readyToOpen(approval: Approval, occurrence: Occurrence, evidence: GalleryOpeningReadiness | null, now: number) {
   if (!evidence || !instant(now) || !instant(evidence.observedAtMs) ||
       evidence.observedAtMs > now || now - evidence.observedAtMs > 30_000 ||
       evidence.observedAtMs < approval.doorsAtMs ||
@@ -144,3 +144,4 @@ export async function runProtectedGalleryOpening(scope: Scope, deps: Dependencie
     return 'held' as const
   }
 }
+

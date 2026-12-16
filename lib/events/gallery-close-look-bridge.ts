@@ -2,6 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { reserveGallerySpeech, consumeGallerySpeech } from './gallery-close-look-speech.ts'
 import { galleryVoiceOccurrence } from './gallery-close-look-dispatch.ts'
 import { resolveProtectedGalleryCloseLookBooking } from './gallery-close-look-protected-booking.ts'
+import { authorizeGalleryWorkerStartup } from './gallery-close-look-worker-startup.ts'
 
 // Internal adapter only; deliberately not registered as a Next.js route.
 // An isolated preview deployment must provision a distinct 32-byte random
@@ -20,7 +21,13 @@ type Claim = Parameters<typeof consumeGallerySpeech>[1]
 export type GalleryBridgeConfig = ProtectedScope & Readonly<{
   origin: string; occurrenceKey: string; roomId: string; approvalRef: string; keyHex: string
 }>
-type Deps = SpeechDeps & BookingDeps & Readonly<{ readApproval: () => Promise<Approval | null> }>
+type StartupDeps = Parameters<typeof authorizeGalleryWorkerStartup>[2]
+type Deps = SpeechDeps & BookingDeps & Readonly<{
+  readApproval: () => Promise<Approval | null>
+  // Configured by the protected deployment, not by worker requests.
+  startup?: Pick<StartupDeps,'dispatchService'|'roomService'|'readAdmissions'|'readCapacity'> &
+    Pick<Parameters<typeof authorizeGalleryWorkerStartup>[0],'agentName'|'agentDeployment'>
+}>
 const ref = (v: unknown): v is string => typeof v === 'string' && /^[\x21-\x7e]{1,256}$/.test(v)
 const sha = (v: Uint8Array | string) => createHash('sha256').update(v).digest('hex')
 const cues = ['first-look','guided-look','second-look','tally','question-1','question-2','question-fallback','close']
@@ -103,7 +110,16 @@ export async function handleGallerySpeechBridge(request: Request, config: Galler
       return {...read,booking}
     }}
     let response: unknown
-    if (exact(payload,['action','cue']) && payload.action === 'reserve' && isCue(payload.cue)) {
+    if (deps.startup && exact(payload,['action','jobId']) && payload.action === 'join' && ref(payload.jobId)) {
+      response = await authorizeGalleryWorkerStartup({...c,agentName:deps.startup.agentName,agentDeployment:deps.startup.agentDeployment},
+        {action:'join',jobId:payload.jobId},{...deps,...deps.startup})
+      if (!response) return held()
+    } else if (deps.startup && exact(payload,['action','jobId','startupRef','participantSid']) && payload.action === 'publish' &&
+      ref(payload.jobId) && ref(payload.startupRef) && ref(payload.participantSid)) {
+      response = await authorizeGalleryWorkerStartup({...c,agentName:deps.startup.agentName,agentDeployment:deps.startup.agentDeployment},
+        {action:'publish',jobId:payload.jobId,startupRef:payload.startupRef,participantSid:payload.participantSid},{...deps,...deps.startup})
+      if (!response) return held()
+    } else if (exact(payload,['action','cue']) && payload.action === 'reserve' && isCue(payload.cue)) {
       response = await reserveGallerySpeech(scope,payload.cue,protectedDeps)
       if (!response) return held()
     } else if (exact(payload,['action','claim','speech']) && payload.action === 'consume' &&

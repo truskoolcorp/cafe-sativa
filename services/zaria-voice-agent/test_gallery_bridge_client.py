@@ -1,7 +1,8 @@
 import asyncio
+import sys
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from gallery_bridge_client import BridgeConfig, GallerySpeechBridgeClient
 
@@ -33,6 +34,45 @@ class Audio:
 
 
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_job_join_and_publish_each_require_a_single_exact_response(self):
+        client = GallerySpeechBridgeClient(CONFIG)
+        ref = "339fc640-80d0-472a-9d92-ea2d1bcd8f99"
+        client._request = AsyncMock(side_effect=[{"startupRef":ref},{"publish":True}])
+        self.assertFalse(await client.authorize_job_publish("job-one","sid-one"))
+        self.assertTrue(await client.authorize_job_join("job-one"))
+        self.assertFalse(await client.authorize_job_join("job-one"))
+        self.assertFalse(await client.authorize_job_publish("job-two","sid-one"))
+        self.assertTrue(await client.authorize_job_publish("job-one","sid-one"))
+        self.assertFalse(await client.authorize_job_publish("job-one","sid-one"))
+        self.assertEqual(client._request.await_count,2)
+        self.assertEqual(client._request.await_args_list[1].args[0],{"action":"publish","jobId":"job-one","startupRef":ref,"participantSid":"sid-one"})
+
+    async def test_startup_uncertainty_never_retries(self):
+        client = GallerySpeechBridgeClient(CONFIG)
+        client._request = AsyncMock(return_value=None)
+        self.assertFalse(await client.authorize_job_join("job-one"))
+        self.assertFalse(await client.authorize_job_join("job-one"))
+        self.assertFalse(await client.authorize_job_publish("job-one","sid-one"))
+        self.assertEqual(client._request.await_count,1)
+
+    async def test_attachment_uses_assigned_job_and_post_connect_sid(self):
+        client = GallerySpeechBridgeClient(CONFIG)
+        ref = "339fc640-80d0-472a-9d92-ea2d1bcd8f99"
+        client._request = AsyncMock(side_effect=[{"startupRef":ref},{"publish":True}])
+        ctx = SimpleNamespace(job=SimpleNamespace(id="assigned"),room=SimpleNamespace(local_participant=SimpleNamespace(sid="")))
+        audio = Audio()
+
+        async def attach(ctx, occurrence_key, start_ms, now_ms, *, authorize_open):
+            self.assertTrue(await authorize_open(occurrence_key))
+            ctx.room.local_participant.sid="joined-sid"
+            self.assertTrue(await authorize_open(occurrence_key))
+            return audio
+
+        with patch.dict(sys.modules,{"shared_gallery_audio":SimpleNamespace(attach_authorized_job=attach)}):
+            self.assertIs(await client.attach_job(ctx,START,lambda:START),audio)
+        self.assertEqual(client._request.await_args_list[0].args[0],{"action":"join","jobId":"assigned"})
+        self.assertEqual(client._request.await_args_list[1].args[0],{"action":"publish","jobId":"assigned","startupRef":ref,"participantSid":"joined-sid"})
+
     async def test_reserve_then_consumes_exact_claim_before_synthesis_boundary(self):
         client, audio = GallerySpeechBridgeClient(CONFIG), Audio()
         client._request = AsyncMock(side_effect=[PACKET,{"consumed":True}])

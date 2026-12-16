@@ -15,6 +15,8 @@ import time
 PATH = "/api/internal/gallery/voice-speech"
 MAX_BODY = 8192
 HEX = re.compile(r"[0-9a-f]{64}")
+UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+REF = re.compile(r"[\x21-\x7e]{1,256}")
 CUES = {"first-look", "guided-look", "second-look", "tally", "question-1", "question-2", "question-fallback", "close"}
 
 
@@ -89,6 +91,11 @@ class GallerySpeechBridgeClient:
         self._consume_attempted = set()
         self._held = False
         self._active = False
+        self._join_attempted = False
+        self._publish_attempted = False
+        self._startup_ref = None
+        self._job_id = None
+        self._publish_permitted = False
 
     async def _request(self, payload):
         # Dedicated bounded session, no redirects, ambient proxy, cookies,
@@ -116,8 +123,73 @@ class GallerySpeechBridgeClient:
         except (aiohttp.ClientError, TimeoutError, ValueError, UnicodeError):
             return None
 
+    async def authorize_job_join(self, job_id):
+        """Single-use permit immediately before the assigned job connects."""
+        if (self._held or self._join_attempted or not isinstance(job_id, str)
+                or not REF.fullmatch(job_id)):
+            return False
+        self._join_attempted = True
+        try:
+            result = await self._request({"action":"join","jobId":job_id})
+            if (type(result) is not dict or set(result) != {"startupRef"}
+                    or not isinstance(result["startupRef"], str) or not UUID.fullmatch(result["startupRef"])):
+                self._held = True
+                return False
+            self._job_id, self._startup_ref = job_id, result["startupRef"]
+            return True
+        except BaseException:
+            self._held = True
+            raise
+
+    async def authorize_job_publish(self, job_id, participant_sid):
+        """Single-use permit after the assigned participant joins, before publishing."""
+        if (self._held or self._publish_attempted or not self._startup_ref or job_id != self._job_id
+                or not isinstance(participant_sid, str) or not REF.fullmatch(participant_sid)):
+            return False
+        self._publish_attempted = True
+        try:
+            result = await self._request({"action":"publish","jobId":job_id,"startupRef":self._startup_ref,
+                                          "participantSid":participant_sid})
+            accepted = type(result) is dict and set(result) == {"publish"} and result["publish"] is True
+            if not accepted:
+                self._held = True
+            self._publish_permitted = accepted
+            return accepted
+        except BaseException:
+            self._held = True
+            raise
+
+    async def attach_job(self, ctx, start_ms, now_ms):
+        """Bind the existing two-gate job adapter, without registering a worker.
+
+        Job ID and post-connect SID come from the assigned SDK context. The
+        coordinator independently verifies both against provider readback.
+        """
+        from shared_gallery_audio import attach_authorized_job
+        job_id = ctx.job.id
+
+        async def authorize_open(occurrence_key):
+            if occurrence_key != self._config.occurrence_key:
+                return False
+            if not self._join_attempted:
+                return await self.authorize_job_join(job_id)
+            return await self.authorize_job_publish(job_id,ctx.room.local_participant.sid)
+
+        try:
+            attached = await attach_authorized_job(ctx,self._config.occurrence_key,start_ms,now_ms,
+                                                  authorize_open=authorize_open)
+            if not self._publish_permitted:
+                self._held = True
+                attached.abort()
+                await attached.close()
+                return None
+            return attached
+        except BaseException:
+            self._held = True
+            raise
+
     async def reserve(self, cue):
-        if self._held or not isinstance(cue, str) or cue not in CUES or cue in self._attempted:
+        if self._held or (self._join_attempted and not self._publish_permitted) or not isinstance(cue, str) or cue not in CUES or cue in self._attempted:
             return None
         self._attempted.add(cue)
         result = await self._request({"action":"reserve","cue":cue})

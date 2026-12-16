@@ -372,3 +372,64 @@ $consume$;
 revoke all on function public.cs_consume_gallery_close_look_speech(text,text,text,uuid,text,uuid,text)
  from public, anon, authenticated, service_role;
 grant execute on function public.cs_consume_gallery_close_look_speech(text,text,text,uuid,text,uuid,text) to service_role;
+
+
+-- Protected startup claim: one join permit and one track publish permit for
+-- the exact provider job, isolated worker and reserved capacity per occurrence.
+-- This remains a disposable draft, never a production migration.
+create table public.cs_gallery_worker_startups (
+  occurrence_key text primary key references public.cs_gallery_voice_dispatches(occurrence_key),
+  provider_receipt_id text not null check (length(provider_receipt_id) between 1 and 256),
+  binding_sha256 text not null check (binding_sha256 ~ '^[0-9a-f]{64}$'),
+  startup_ref uuid not null unique default gen_random_uuid(),
+  claimed_at_ms bigint not null,
+  expires_at_ms bigint not null,
+  published_permit_at_ms bigint,
+  participant_sid_sha256 text,
+  check (expires_at_ms>claimed_at_ms),
+  check ((published_permit_at_ms is null and participant_sid_sha256 is null) or
+      (published_permit_at_ms is not null and participant_sid_sha256 is not null and
+       participant_sid_sha256 ~ '^[0-9a-f]{64}$' and
+       published_permit_at_ms>=claimed_at_ms and published_permit_at_ms<expires_at_ms))
+);
+alter table public.cs_gallery_worker_startups enable row level security;
+revoke all on table public.cs_gallery_worker_startups from public, anon, authenticated, service_role;
+
+create function public.cs_claim_gallery_worker_startup(p_occurrence_key text,p_receipt_id text,p_binding_sha256 text)
+returns uuid language plpgsql security definer set search_path=pg_catalog as $start$
+declare now_ms bigint; start_ms bigint; new_ref uuid;
+begin
+  if p_occurrence_key is null or p_occurrence_key !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9]{1,16}$'
+    or p_receipt_id is null or length(p_receipt_id) not between 1 and 256 or btrim(p_receipt_id)<>p_receipt_id
+    or p_binding_sha256 is null or p_binding_sha256 !~ '^[0-9a-f]{64}$' then return null; end if;
+  perform 1 from public.cs_gallery_voice_dispatches where occurrence_key=p_occurrence_key and provider_receipt_id=p_receipt_id for update;
+  if not found then return null; end if;
+  now_ms:=floor(extract(epoch from clock_timestamp())*1000)::bigint;
+  start_ms:=substring(p_occurrence_key from 38)::bigint;
+  if now_ms<start_ms or now_ms>=start_ms+120000 then return null; end if;
+  insert into public.cs_gallery_worker_startups(occurrence_key,provider_receipt_id,binding_sha256,claimed_at_ms,expires_at_ms)
+    values(p_occurrence_key,p_receipt_id,p_binding_sha256,now_ms,start_ms+120000)
+    on conflict(occurrence_key) do nothing returning startup_ref into new_ref;
+  return new_ref;
+end;
+$start$;
+revoke all on function public.cs_claim_gallery_worker_startup(text,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.cs_claim_gallery_worker_startup(text,text,text) to service_role;
+
+create function public.cs_consume_gallery_worker_startup(p_occurrence_key text,p_receipt_id text,p_binding_sha256 text,
+  p_startup_ref uuid,p_participant_sid_sha256 text)
+returns boolean language plpgsql security definer set search_path=pg_catalog as $publish$
+declare now_ms bigint;
+begin
+  if p_startup_ref is null or p_participant_sid_sha256 is null or p_participant_sid_sha256 !~ '^[0-9a-f]{64}$' then return false; end if;
+  perform 1 from public.cs_gallery_voice_dispatches where occurrence_key=p_occurrence_key and provider_receipt_id=p_receipt_id for update;
+  if not found then return false; end if;
+  now_ms:=floor(extract(epoch from clock_timestamp())*1000)::bigint;
+  update public.cs_gallery_worker_startups set published_permit_at_ms=now_ms,participant_sid_sha256=p_participant_sid_sha256
+   where occurrence_key=p_occurrence_key and provider_receipt_id=p_receipt_id and binding_sha256=p_binding_sha256
+     and startup_ref=p_startup_ref and published_permit_at_ms is null and claimed_at_ms<=now_ms and now_ms<expires_at_ms;
+  return found;
+end;
+$publish$;
+revoke all on function public.cs_consume_gallery_worker_startup(text,text,text,uuid,text) from public,anon,authenticated,service_role;
+grant execute on function public.cs_consume_gallery_worker_startup(text,text,text,uuid,text) to service_role;

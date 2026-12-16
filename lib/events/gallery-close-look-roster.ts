@@ -21,6 +21,9 @@ type Admission = Readonly<{
   authorizedUntilMs: number
 }>
 type Capacity = GalleryOpeningReadiness['capacity']
+// Supplied only by the protected worker-startup adapter after independent
+// dispatch/job readback. A client-supplied tag or identity cannot exclude a participant.
+export type GalleryJoiningWorker = Readonly<{ identity: string; sid: string }>
 type Dependencies = Readonly<{
   // Construct with the separately authorized, exact isolated LiveKit project.
   // Only listParticipants is used: never create a room, mint a token or dispatch.
@@ -40,10 +43,12 @@ const MAX_READ_MS = 30_000
 // https://docs.livekit.io/reference/other/roomservice-api/#participantinfo-state
 // Role and sign-in never come from participant metadata or attributes.
 export async function readProtectedGalleryRoomReadiness(
-  booking: GalleryVoiceBooking, approval: Approval, deps: Dependencies,
+  booking: GalleryVoiceBooking, approval: Approval, deps: Dependencies, worker?: GalleryJoiningWorker,
 ): Promise<GalleryOpeningReadiness | null> {
   try {
     const a = { ...approval }
+    const joinedWorker = worker && {...worker}
+    if (joinedWorker && (!ref(joinedWorker.identity) || !ref(joinedWorker.sid))) return null
     const run = galleryVoiceOccurrence(booking)
     if (!run || run.room !== a.providerRoomId || booking.eventId !== a.eventId ||
         run.startsAtMs !== a.startsAtMs || !ref(a.approvalRef)) return null
@@ -54,15 +59,24 @@ export async function readProtectedGalleryRoomReadiness(
       const rows = await deps.roomService.listParticipants(run.room)
       if (!Array.isArray(rows) || rows.length < 3 || rows.length > 500) return null
       const ids = new Map<string, string>(), sids = new Set<string>()
+      let seenWorker = false
       for (const p of rows) {
         // Unknown, connecting or unsubscribable participants do not authorize
         // a shared opening. Fail closed until a fresh complete roster exists.
-        if (!p || p.state !== 2 || p.permission?.canSubscribe !== true ||
-            !ref(p.identity) || !ref(p.sid) || ids.has(p.identity) || sids.has(p.sid)) return null
+        if (!p || p.state !== 2 || !ref(p.identity) || !ref(p.sid) || ids.has(p.identity) || sids.has(p.sid)) return null
+        if (joinedWorker && p.identity === joinedWorker.identity) {
+          // A provider-bound, newly joined host is not an audience member.
+          // It must not already publish tracks, subscribe or send room data.
+          if (seenWorker || p.sid !== joinedWorker.sid || p.permission?.canPublish !== true ||
+              p.permission.canSubscribe !== false || p.permission.canPublishData !== false ||
+              !Array.isArray(p.tracks) || p.tracks.length !== 0) return null
+          seenWorker = true; sids.add(p.sid); continue
+        }
+        if (p.permission?.canSubscribe !== true) return null
         ids.set(p.identity, p.sid)
         sids.add(p.sid)
       }
-      return ids
+      return joinedWorker && !seenWorker ? null : ids
     }
     const first = await roster()
     if (!first) return null
@@ -72,6 +86,7 @@ export async function readProtectedGalleryRoomReadiness(
     if (!Array.isArray(admissions) || !allowance || admissions.length > 500) return null
     // Snapshot all admission fields before another await or callback.
     const records = admissions.map(p => ({ ...p }))
+    if (joinedWorker && records.some(p => p.providerIdentity === joinedWorker.identity || p.providerSid === joinedWorker.sid)) return null
     const capacity = { ...allowance }
     const final = await roster()
     const observed = deps.now()
@@ -117,3 +132,4 @@ export async function readProtectedGalleryRoomReadiness(
     return null
   }
 }
+

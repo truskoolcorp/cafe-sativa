@@ -302,3 +302,24 @@ jobs:
           for pid in "${pids[@]}"; do wait "$pid"; done
           test "$(awk '$0 == "t" {count++} END {print count+0}' "$run_dir"/speech-consume-*)" -eq 1
           test "$(awk '$0 == "f" {count++} END {print count+0}' "$run_dir"/speech-consume-*)" -eq 7
+
+          # One startup and publish permission across competing worker connections.
+          db < tests/gallery-close-look-worker-startup.fixture.sql
+          startup_key=$(db -c "select '339fc640-80d0-472a-9d92-ea2d1bcd8f87-' || (floor(extract(epoch from clock_timestamp()) * 1000)::bigint - 10000)")
+          db -c "set role service_role; insert into public.cs_gallery_voice_dispatches (occurrence_key) values ('$startup_key'); update public.cs_gallery_voice_dispatches set provider_receipt_id = 'fixture-startup-race' where occurrence_key = '$startup_key'"
+          pids=()
+          for attempt in {1..8}; do
+            db -c "set role service_role; select public.cs_claim_gallery_worker_startup('$startup_key','fixture-startup-race',repeat('a',64))" > "$run_dir/startup-claim-$attempt" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          test "$(awk '/^[0-9a-f-]{36}$/ {count++} END {print count+0}' "$run_dir"/startup-claim-*)" -eq 1
+          startup_ref=$(db -c "select startup_ref from public.cs_gallery_worker_startups where occurrence_key='$startup_key'")
+          pids=()
+          for attempt in {1..8}; do
+            db -c "set role service_role; select public.cs_consume_gallery_worker_startup('$startup_key','fixture-startup-race',repeat('a',64),'$startup_ref',repeat('b',64))" > "$run_dir/startup-publish-$attempt" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          test "$(awk '$0 == "t" {count++} END {print count+0}' "$run_dir"/startup-publish-*)" -eq 1
+          test "$(awk '$0 == "f" {count++} END {print count+0}' "$run_dir"/startup-publish-*)" -eq 7

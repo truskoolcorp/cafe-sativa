@@ -1,8 +1,10 @@
 """Provider-free regression of shared cue safety; real RTC in separate fixture."""
 import asyncio
+import hashlib
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
-from shared_gallery_audio import SharedGalleryAudio, SpeechClaim, ROOM_PREFIX
+from shared_gallery_audio import SharedGalleryAudio, SpeechClaim, ROOM_PREFIX, decode_prepared_speech
 
 START=1797706800000
 KEY="339fc640-80d0-472a-9d92-ea2d1bcd8f99-"+str(START)
@@ -75,6 +77,75 @@ class TestSharedAudio(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.output.play_claim(fallback,authorize=self.yes,frames=self.frames),"local-playout")
         question=self.claim(cue="question-1",ref="other",expiry=START+840000)
         self.assertEqual(await self.output.play_claim(question,authorize=self.yes,frames=self.frames),"held")
+
+    def packet(self, speech="Notice the light on the brass."):
+        return {"claim": {"occurrenceKey":KEY,"cue":"first-look",
+                         "claimRef":"339fc640-80d0-472a-9d92-ea2d1bcd8f94",
+                         "speechSha256":hashlib.sha256(speech.encode("utf-8")).hexdigest(),
+                         "expiresAtMs":START+120000}, "speech":speech}
+
+    def test_exact_wire_format_and_digest(self):
+        packet=self.packet("Café — a second look.")
+        decoded=decode_prepared_speech(packet,KEY,START)
+        self.assertEqual(decoded[1],packet["speech"])
+        self.assertIsNone(decode_prepared_speech({**packet,"speech":"Changed"},KEY,START))
+        self.assertIsNone(decode_prepared_speech({**packet,"providerReceiptId":"not-authority"},KEY,START))
+        for change in [{"claimRef":"wrong"},{"expiresAtMs":START+900000},{"cue":[]},
+                       {"occurrenceKey":"wrong"},{"speechSha256":"A"*64}]:
+            self.assertIsNone(decode_prepared_speech(
+                {**packet,"claim":{**packet["claim"],**change}},KEY,START))
+        self.assertIsNone(decode_prepared_speech(self.packet("𐐀"*301),KEY,START))
+        self.assertIsNone(decode_prepared_speech(self.packet("a\n"),KEY,START))
+        self.assertIsNone(decode_prepared_speech(packet,KEY,START+1))
+
+    async def test_exact_prepared_speech_consumed_before_provider_and_held_across_restart(self):
+        packet=self.packet()
+        consumed=set()
+        sequence=[]
+        async def consume(claim,speech):
+            sequence.append("consume")
+            self.assertEqual(speech,packet["speech"])
+            self.assertEqual(claim.speech_sha256,packet["claim"]["speechSha256"])
+            if claim.claim_ref in consumed:
+                return False
+            consumed.add(claim.claim_ref)
+            return True
+        async def provider(connect,key,speech):
+            sequence.append("provider")
+            self.assertEqual(speech,packet["speech"])
+            yield bytes(960)
+        with patch("shared_gallery_audio.pcm_frames",provider):
+            result=await self.output.speak_prepared(packet,consume=consume,connect=None,key="fixture")
+            self.assertEqual(result,"local-playout")
+            self.assertEqual(sequence,["consume","provider"])
+            result=await self.output.speak_prepared(packet,consume=consume,connect=None,key="fixture")
+            self.assertEqual(result,"held")
+            # New worker process has no in-memory claim state. Server consume
+            # still refuses and prevents the canonical provider call.
+            restart=SharedGalleryAudio(self.output.room,KEY,START,lambda:self.clock,
+                                       source=FakeSource(),publication=SimpleNamespace(sid="restart"))
+            self.assertEqual(await restart.speak_prepared(packet,consume=consume,connect=None,key="fixture"),"held")
+            self.assertEqual(sequence,["consume","provider","consume"])
+
+    async def test_altered_expired_or_ambiguous_prepared_speech_never_dials(self):
+        calls=[]
+        async def uncertain(claim,speech):
+            calls.append("consume")
+            raise TimeoutError("fixture")
+        async def provider(*args):
+            calls.append("provider")
+            yield bytes(960)
+        with patch("shared_gallery_audio.pcm_frames",provider):
+            packet=self.packet()
+            self.assertEqual(await self.output.speak_prepared({**packet,"speech":"Edited"},consume=uncertain,
+                connect=None,key="fixture"),"held")
+            self.clock=START+120000
+            self.assertEqual(await self.output.speak_prepared(packet,consume=uncertain,connect=None,key="fixture"),"held")
+            self.assertEqual(calls,[])
+            self.clock=START
+            self.assertEqual(await self.output.speak_prepared(packet,consume=uncertain,connect=None,key="fixture"),"reconcile")
+            self.assertEqual(await self.output.speak_prepared(packet,consume=uncertain,connect=None,key="fixture"),"held")
+            self.assertEqual(calls,["consume"])
 
 if __name__=="__main__":
     unittest.main()

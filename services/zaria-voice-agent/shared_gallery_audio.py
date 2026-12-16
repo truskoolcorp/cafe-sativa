@@ -7,6 +7,8 @@ The existing private one-to-one agent and its deployment remain unchanged.
 import asyncio
 from contextlib import aclosing
 from dataclasses import dataclass
+import hashlib
+import hmac
 import re
 
 from core import Unavailable
@@ -15,6 +17,8 @@ from dialogue import pcm_frames, SAMPLE_RATE, FRAME_BYTES
 TRACK_NAME = "cafe-sativa-zaria-gallery-event"
 ROOM_PREFIX = "cs-gallery-close-look-"
 OCCURRENCE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9]{1,16}", re.ASCII)
+CLAIM_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.ASCII)
+SHA256 = re.compile(r"[0-9a-f]{64}", re.ASCII)
 WINDOWS = {
     "first-look": (0, 120), "guided-look": (120, 360), "second-look": (360, 600),
     "tally": (600, 840), "question-1": (600, 840), "question-2": (600, 840),
@@ -29,6 +33,51 @@ class SpeechClaim:
     cue: str
     claim_ref: str
     expires_at_ms: int
+    speech_sha256: str = ""  # synthetic transport tests never invoke synthesis
+
+
+def _matches_approved_speech(claim, speech):
+    if (not isinstance(claim, SpeechClaim) or not isinstance(claim.speech_sha256, str)
+            or not SHA256.fullmatch(claim.speech_sha256)
+            or not isinstance(claim.claim_ref, str) or not CLAIM_UUID.fullmatch(claim.claim_ref)
+            or not isinstance(speech, str) or speech.strip() != speech
+            or not speech or any(ord(ch) < 32 or ord(ch) == 127 for ch in speech)):
+        return False
+    try:
+        # The server counts JavaScript UTF-16 code units, not Python
+        # codepoints. Reject malformed surrogate strings without dialing.
+        if len(speech.encode("utf-16-le")) // 2 > 600:
+            return False
+        actual = hashlib.sha256(speech.encode("utf-8")).hexdigest()
+    except UnicodeError:
+        return False
+    return hmac.compare_digest(actual, claim.speech_sha256)
+
+
+def decode_prepared_speech(packet, occurrence_key, start_ms):
+    """Validate the exact server response from the protected #394 adapter.
+
+    This does not authenticate a packet. The worker must obtain it only
+    through the separately authenticated, occurrence-scoped server bridge.
+    A valid hash alone is not permission to speak.
+    """
+    if type(packet) is not dict or set(packet) != {"claim", "speech"}:
+        return None
+    wire = packet["claim"]
+    if type(wire) is not dict or set(wire) != {
+        "occurrenceKey", "cue", "claimRef", "speechSha256", "expiresAtMs"
+    }:
+        return None
+    cue = wire["cue"]
+    if (not isinstance(cue, str) or cue not in WINDOWS
+            or wire["occurrenceKey"] != occurrence_key
+            or not isinstance(occurrence_key, str) or not OCCURRENCE.fullmatch(occurrence_key)
+            or type(start_ms) is not int or str(start_ms) != occurrence_key.rsplit("-", 1)[1]
+            or type(wire["expiresAtMs"]) is not int
+            or wire["expiresAtMs"] != start_ms + WINDOWS[cue][1] * 1000):
+        return None
+    claim = SpeechClaim(occurrence_key, cue, wire["claimRef"], wire["expiresAtMs"], wire["speechSha256"])
+    return (claim, packet["speech"]) if _matches_approved_speech(claim, packet["speech"]) else None
 
 
 class SharedGalleryAudio:
@@ -151,12 +200,25 @@ class SharedGalleryAudio:
         finally:
             self._active = False
 
-    async def speak_exact(self, claim, *, authorize, connect, key, speech):
-        # Reuse the pinned Bree/eleven_v4 transport, not a second voice or
-        # private-conversation path. The protected bridge supplies approved
-        # speech; never pass private guest identity or unreviewed content.
-        if not isinstance(speech, str) or not 1 <= len(speech.strip()) <= 600 or not key:
+    async def speak_prepared(self, packet, *, consume, connect, key):
+        """Only paid-synthesis entrypoint: exact wire contract, consume, then dial.
+
+        consume(claim, speech) must call the authenticated protected server
+        bridge, which revalidates and atomically consumes the matching digest
+        and question binding. No truthy substitutes or recovery retry.
+        The generic play_claim method is only the transport primitive and
+        local synthetic test path; never give it an unguarded provider factory.
+        """
+        prepared = decode_prepared_speech(packet, self.occurrence_key, self.start_ms)
+        if prepared is None or not key:
             return "held"
+        claim, speech = prepared
+
+        async def authorize(current):
+            if current != claim or not _matches_approved_speech(current, speech):
+                return False
+            return await consume(current, speech) is True
+
         return await self.play_claim(claim, authorize=authorize,
                                      frames=lambda: pcm_frames(connect, key, speech))
 

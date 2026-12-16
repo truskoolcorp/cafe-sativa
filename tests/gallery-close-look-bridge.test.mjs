@@ -48,6 +48,10 @@ function fixture(){
       roomId:ROOM,workerVersion:config.workerVersion,receiptId:'receipt-one',approvedSpeech:speech}),
     db:{from(table){reads++;return{select(){return{eq(){return{async maybeSingle(){return{data:table==='events'?row:{provider_receipt_id:currentReceipt},error:null}}}}}}}},
       async rpc(name,args){rpcCalls++;
+        if(name==='cs_read_gallery_worker_question_plan') {
+          if(!confirmedTrack||startupBinding!==args.p_binding_sha256||args.p_startup_ref!==CLAIM||args.p_participant_sid_sha256!==digest(WORKER.participantSid)||args.p_track_sid_sha256!==confirmedTrack)return{data:null,error:null}
+          return {data:planResult,error:null}
+        }
         if(name==='cs_claim_gallery_worker_startup') {
           if(startupBinding!==null)return{data:null,error:null};startupBinding=args.p_binding_sha256;return{data:CLAIM,error:null}
         }
@@ -63,6 +67,7 @@ function fixture(){
         if(reserved)return{data:null,error:null};reserved=true;
         return{data:{occurrenceKey:KEY,cue:args.p_cue,claimRef:CLAIM,speechSha256:args.p_speech_sha256,expiresAtMs:START+(args.p_cue==='guided-look'?360000:120000)},error:null}}
         if(consumed)return{data:false,error:null};consumed=true;return{data:true,error:null}}}}
+  let planResult={compare:false,questionCount:0}
   const audience=['moderator','guest1','guest2'].map(identity=>({identity,sid:'sid-'+identity,state:2,permission:{canSubscribe:true}}))
   deps.startup={agentName:'zaria-gallery-qa',agentDeployment:'isolated',
     dispatchService:{async listDispatch(room){assert.equal(room,ROOM);return [{id:'receipt-one',room:ROOM,agentName:'zaria-gallery-qa',deployment:'isolated',
@@ -76,7 +81,7 @@ function fixture(){
     async readCapacity(){return{reservationRef:capacityRef,occurrenceKey:KEY,workerVersion:config.workerVersion,reservedUntilMs:approval.closesAtMs+1,withinExistingAllowance:true,noAdditionalSpend:true}}}
   return {deps,get reads(){return reads},get rpcCalls(){return rpcCalls},setTime(v){now=v},revoke(){revoked=true},changeReceipt(){currentReceipt='other'},row,
     join(){joined=true},changeJob(){job='job-two'},changeSid(){workerSid='wrong-sid'},changeCapacity(){capacityRef='capacity-two'},publishTrack(){tracks=[{}]},
-    setTracks(v){tracks=v},setMissingMod(){missingMod=true}}
+    setTracks(v){tracks=v},setMissingMod(){missingMod=true},setPlan(v){planResult=v}}
 }
 async function start(f,{confirm=true}={}) {
   assert.equal((await handleGallerySpeechBridge(request(signed({action:'join',jobId:WORKER.jobId})),config,f.deps)).status,200)
@@ -211,4 +216,41 @@ test('the same confirmed worker and track can consume a later valid cue after th
   const packet=await result.json()
   const consume=signed({action:'consume',...packet,worker:WORKER},config,START+130000)
   assert.equal((await handleGallerySpeechBridge(request(consume),config,f.deps)).status,200)
+})
+
+const reviewAt=START+600010
+const reviewed=(questions=[])=>({occurrenceKey:KEY,roomId:ROOM,approvalRef:config.approvalRef,receiptId:'receipt-one',
+  verifiedAtMs:reviewAt,complete:true,questions})
+const q1={ref:'339fc640-80d0-472a-9d92-ea2d1bcd8f91',reviewedTextSha256:'c'.repeat(64)}
+const q2={ref:'339fc640-80d0-472a-9d92-ea2d1bcd8f92',reviewedTextSha256:'d'.repeat(64)}
+test('signed question phase returns only ordered cue names, not audience text or counts',async()=>{
+  for(const [questions,compare,cues] of [[[],false,['question-fallback']],[[],true,['tally','question-fallback']],
+    [[q1],false,['question-1']],[[q1,q2],true,['tally','question-1','question-2']]]){
+    const f=fixture();await start(f);f.setTime(reviewAt);f.setPlan({compare,questionCount:questions.length})
+    f.deps.readQuestionReview=async()=>reviewed(questions)
+    const req=signed({action:'questions',worker:WORKER},config,reviewAt)
+    const result=await handleGallerySpeechBridge(request(req),config,f.deps)
+    assert.equal(result.status,200);assert.deepEqual(await verified(result,req.headers['x-cs-gallery-signature']),{cues})
+    assert.equal(f.rpcCalls,4)
+  }
+})
+test('question plan holds missing, incomplete, stale, mismatched, unsealed, duplicate or revoked decisions',async()=>{
+  for(const [read,result] of [[null,{compare:false,questionCount:0}],
+    [{...reviewed(),complete:false},{compare:false,questionCount:0}],
+    [{...reviewed(),verifiedAtMs:reviewAt-30001},{compare:false,questionCount:0}],
+    [{...reviewed(),receiptId:'other'},{compare:false,questionCount:0}],
+    [reviewed([q1,q1]),{compare:false,questionCount:2}],
+    [reviewed(),null],[reviewed([q1]),{compare:false,questionCount:0}],
+    [reviewed(),{compare:'false',questionCount:0}]]){
+    const f=fixture();await start(f);f.setTime(reviewAt);f.setPlan(result);f.deps.readQuestionReview=async()=>read
+    assert.equal((await handleGallerySpeechBridge(request(signed({action:'questions',worker:WORKER},config,reviewAt)),config,f.deps)).status,404)
+  }
+  const f=fixture();await start(f);f.setTime(reviewAt);f.deps.readQuestionReview=async()=>{f.revoke();return reviewed()}
+  assert.equal((await handleGallerySpeechBridge(request(signed({action:'questions',worker:WORKER},config,reviewAt)),config,f.deps)).status,404)
+})
+test('question plan cannot run early or without durable track confirmation',async()=>{
+  const f=fixture();await start(f,{confirm:false});f.deps.readQuestionReview=async()=>reviewed();
+  assert.equal((await handleGallerySpeechBridge(request(signed({action:'questions',worker:WORKER})),config,f.deps)).status,404)
+  f.setTime(reviewAt)
+  assert.equal((await handleGallerySpeechBridge(request(signed({action:'questions',worker:WORKER},config,reviewAt)),config,f.deps)).status,404)
 })

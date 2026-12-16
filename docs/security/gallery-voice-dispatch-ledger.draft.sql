@@ -23,7 +23,7 @@ create function public.cs_gallery_voice_receipt_write_once()
 returns trigger
 language plpgsql
 set search_path = pg_catalog
-as $
+as $receipt$
 begin
   if old.provider_receipt_id is not null and
     new.provider_receipt_id is distinct from old.provider_receipt_id then
@@ -32,7 +32,7 @@ begin
   end if;
   return new;
 end;
-$;
+$receipt$;
 
 create trigger cs_gallery_voice_receipt_write_once
 before update of provider_receipt_id on public.cs_gallery_voice_dispatches

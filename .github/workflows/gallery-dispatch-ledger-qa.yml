@@ -100,9 +100,9 @@ jobs:
             assert not has_table_privilege('anon', 'public.cs_gallery_close_look_ballots', 'SELECT,INSERT,UPDATE,DELETE');
             assert not has_table_privilege('authenticated', 'public.cs_gallery_close_look_ballots', 'SELECT,INSERT,UPDATE,DELETE');
             assert not has_table_privilege('service_role', 'public.cs_gallery_close_look_ballots', 'INSERT,UPDATE,DELETE');
-            assert not has_function_privilege('anon', 'public.cs_record_gallery_close_look_ballot(text,uuid,text)', 'EXECUTE');
-            assert not has_function_privilege('authenticated', 'public.cs_record_gallery_close_look_ballot(text,uuid,text)', 'EXECUTE');
-            assert has_function_privilege('service_role', 'public.cs_record_gallery_close_look_ballot(text,uuid,text)', 'EXECUTE');
+            assert not has_function_privilege('anon', 'public.cs_record_gallery_close_look_ballot(text,uuid,text,text)', 'EXECUTE');
+            assert not has_function_privilege('authenticated', 'public.cs_record_gallery_close_look_ballot(text,uuid,text,text)', 'EXECUTE');
+            assert has_function_privilege('service_role', 'public.cs_record_gallery_close_look_ballot(text,uuid,text,text)', 'EXECUTE');
           end;
           $privileges$;
 
@@ -125,16 +125,18 @@ jobs:
             update public.cs_gallery_voice_dispatches set provider_receipt_id = 'fixture-receipt'
               where occurrence_key in (first_key, second_key, gap_key, ended_key, future_key);
 
-            assert public.cs_record_gallery_close_look_ballot(first_key, guest_one, 'saxophone') = 'accepted';
-            assert public.cs_record_gallery_close_look_ballot(first_key, guest_one, 'saxophone') = 'already-recorded';
-            assert public.cs_record_gallery_close_look_ballot(first_key, guest_one, 'sunset') = 'conflict';
-            assert public.cs_record_gallery_close_look_ballot(first_key, guest_two, 'sunset') = 'accepted';
-            assert public.cs_record_gallery_close_look_ballot(second_key, guest_one, 'something-else') = 'accepted';
-            assert public.cs_record_gallery_close_look_ballot(gap_key, guest_one, 'sunset') = 'closed';
-            assert public.cs_record_gallery_close_look_ballot(ended_key, guest_one, 'sunset') = 'closed';
-            assert public.cs_record_gallery_close_look_ballot(future_key, guest_one, 'sunset') = 'closed';
-            assert public.cs_record_gallery_close_look_ballot(pending_key, guest_one, 'sunset') = 'unavailable';
-            assert public.cs_record_gallery_close_look_ballot(first_key, guest_two, 'invalid') = 'invalid';
+            assert public.cs_record_gallery_close_look_ballot(first_key, guest_one, 'first', 'saxophone') = 'accepted';
+            assert public.cs_record_gallery_close_look_ballot(first_key, guest_one, 'first', 'saxophone') = 'already-recorded';
+            assert public.cs_record_gallery_close_look_ballot(first_key, guest_one, 'first', 'sunset') = 'conflict';
+            assert public.cs_record_gallery_close_look_ballot(first_key, guest_two, 'first', 'sunset') = 'accepted';
+            assert public.cs_record_gallery_close_look_ballot(second_key, guest_two, 'first', 'saxophone') = 'closed';
+            assert public.cs_record_gallery_close_look_ballot(first_key, guest_two, 'other', 'saxophone') = 'invalid';
+            assert public.cs_record_gallery_close_look_ballot(second_key, guest_one, 'second', 'something-else') = 'accepted';
+            assert public.cs_record_gallery_close_look_ballot(gap_key, guest_one, 'first', 'sunset') = 'closed';
+            assert public.cs_record_gallery_close_look_ballot(ended_key, guest_one, 'first', 'sunset') = 'closed';
+            assert public.cs_record_gallery_close_look_ballot(future_key, guest_one, 'first', 'sunset') = 'closed';
+            assert public.cs_record_gallery_close_look_ballot(pending_key, guest_one, 'first', 'sunset') = 'unavailable';
+            assert public.cs_record_gallery_close_look_ballot(first_key, guest_two, 'first', 'invalid') = 'invalid';
             assert (select count(*) from public.cs_gallery_close_look_ballots where occurrence_key = first_key and round = 'first') = 2;
             assert (select count(*) from public.cs_gallery_close_look_ballots where occurrence_key = second_key and round = 'second') = 1;
             assert (select choice from public.cs_gallery_close_look_ballots where occurrence_key = first_key and guest_ref = guest_one) = 'saxophone';
@@ -148,7 +150,7 @@ jobs:
           db -c "set role service_role; insert into public.cs_gallery_voice_dispatches (occurrence_key) values ('$vote_key'); update public.cs_gallery_voice_dispatches set provider_receipt_id = 'fixture-race' where occurrence_key = '$vote_key'"
           pids=()
           for attempt in {1..8}; do
-            db -c "set role service_role; select public.cs_record_gallery_close_look_ballot('$vote_key', '339fc640-80d0-472a-9d92-ea2d1bcd8f95', 'saxophone')" > "$run_dir/vote-$attempt" &
+            db -c "set role service_role; select public.cs_record_gallery_close_look_ballot('$vote_key', '339fc640-80d0-472a-9d92-ea2d1bcd8f95', 'first', 'saxophone')" > "$run_dir/vote-$attempt" &
             pids+=("$!")
           done
           for pid in "${pids[@]}"; do wait "$pid"; done
@@ -200,7 +202,7 @@ jobs:
             assert first_read->'counts' = '{"first":{"saxophone":1,"sunset":0,"something-else":0},"second":{"saxophone":0,"sunset":1,"something-else":0}}'::jsonb;
             assert first_read = public.cs_seal_gallery_close_look_ballots(complete_key);
             assert position(guest::text in first_read::text) = 0;
-            assert public.cs_record_gallery_close_look_ballot(complete_key, guest, 'sunset') = 'closed';
+            assert public.cs_record_gallery_close_look_ballot(complete_key, guest, 'first', 'sunset') = 'closed';
             assert public.cs_seal_gallery_close_look_ballots(empty_key)->'counts' =
               '{"first":{"saxophone":0,"sunset":0,"something-else":0},"second":{"saxophone":0,"sunset":0,"something-else":0}}'::jsonb;
             reset role;

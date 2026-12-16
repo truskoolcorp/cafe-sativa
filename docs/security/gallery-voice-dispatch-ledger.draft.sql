@@ -74,6 +74,7 @@ revoke all on table public.cs_gallery_close_look_ballot_seals from public, anon,
 create function public.cs_record_gallery_close_look_ballot(
   p_occurrence_key text,
   p_guest_ref uuid,
+  p_expected_round text,
   p_choice text
 )
 returns text
@@ -88,7 +89,8 @@ declare
   prior_choice text;
 begin
   if p_occurrence_key is null or p_occurrence_key !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9]{1,16}$'
-     or p_guest_ref is null or p_choice is null or p_choice not in ('saxophone', 'sunset', 'something-else') then
+     or p_guest_ref is null or p_expected_round is null or p_expected_round not in ('first', 'second')
+     or p_choice is null or p_choice not in ('saxophone', 'sunset', 'something-else') then
     return 'invalid';
   end if;
   -- Serialize admission against the sealing transaction for this occurrence.
@@ -109,6 +111,9 @@ begin
     return 'closed';
   end if;
 
+  -- Never reinterpret a delayed first-round request as a second-round vote.
+  if vote_round <> p_expected_round then return 'closed'; end if;
+
   insert into public.cs_gallery_close_look_ballots
     (occurrence_key, guest_ref, round, choice, accepted_at_ms)
     values (p_occurrence_key, p_guest_ref, vote_round, p_choice, accepted_ms)
@@ -123,9 +128,9 @@ begin
 end;
 $ballot$;
 
-revoke all on function public.cs_record_gallery_close_look_ballot(text, uuid, text)
+revoke all on function public.cs_record_gallery_close_look_ballot(text, uuid, text, text)
   from public, anon, authenticated, service_role;
-grant execute on function public.cs_record_gallery_close_look_ballot(text, uuid, text) to service_role;
+grant execute on function public.cs_record_gallery_close_look_ballot(text, uuid, text, text) to service_role;
 
 -- Seal and return only aggregate totals. Both this and the ballot writer use
 -- the same occurrence row lock. A pre-close ballot transaction must finish

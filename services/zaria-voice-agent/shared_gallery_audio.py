@@ -94,13 +94,18 @@ class SharedGalleryAudio:
         self.closed = False
         self._active = False
         self._claims, self._cues = set(), set()
+        self._confirmed = None
 
     @staticmethod
     def _opening(room, key, start_ms, now_ms):
+        return SharedGalleryAudio._opening_name(room.name, key, start_ms, now_ms)
+
+    @staticmethod
+    def _opening_name(name, key, start_ms, now_ms):
         return (isinstance(key, str) and OCCURRENCE.fullmatch(key)
                 and isinstance(start_ms, int) and not isinstance(start_ms, bool)
                 and key.rsplit("-", 1)[1] == str(start_ms)
-                and room.name == ROOM_PREFIX + key
+                and name == ROOM_PREFIX + key
                 and start_ms <= now_ms() < start_ms + 120_000)
 
     @classmethod
@@ -129,8 +134,30 @@ class SharedGalleryAudio:
             await source.aclose()
             raise
 
+    def _transport_current(self):
+        """Fail closed on reconnect/republication even during synthesis."""
+        if self._confirmed is None or self.closed:
+            return False
+        try:
+            from livekit import rtc
+            return (self.room.name == ROOM_PREFIX + self.occurrence_key
+                    and self.room.connection_state == rtc.ConnectionState.CONN_CONNECTED
+                    and (self.room.local_participant.sid, self.publication.sid) == self._confirmed)
+        except Exception:
+            return False
+
+    def bind_confirmed_transport(self, participant_sid, track_sid):
+        """Called once after the independent server track-confirm response."""
+        if self._confirmed is not None or not all(isinstance(v,str) and v for v in (participant_sid,track_sid)):
+            return False
+        self._confirmed = (participant_sid, track_sid)
+        if not self._transport_current():
+            self.abort()
+            return False
+        return True
+
     def _deadline(self, claim):
-        if (self.closed or not isinstance(claim, SpeechClaim)
+        if (self.closed or (self._confirmed is not None and not self._transport_current()) or not isinstance(claim, SpeechClaim)
                 or claim.occurrence_key != self.occurrence_key
                 or not isinstance(claim.cue, str) or claim.cue not in WINDOWS
                 or not isinstance(claim.claim_ref, str)
@@ -210,6 +237,9 @@ class SharedGalleryAudio:
         local synthetic test path; never give it an unguarded provider factory.
         """
         prepared = decode_prepared_speech(packet, self.occurrence_key, self.start_ms)
+        if not self._transport_current():
+            self.abort()
+            return "held"
         if prepared is None or not key:
             return "held"
         claim, speech = prepared
@@ -244,12 +274,18 @@ async def attach_authorized_job(ctx, occurrence_key, start_ms, now_ms, *, author
     dispatch using the protected coordinator. Do not pass client metadata as
     authorization. No job is scheduled or worker registered by this module.
     """
-    if not SharedGalleryAudio._opening(ctx.room, occurrence_key, start_ms, now_ms):
+    # JobContext.room is a new, unconnected RTC Room: its name and local
+    # participant are not available yet. The assigned job carries the room;
+    # the actual connected Room is independently checked by attach().
+    # https://docs.livekit.io/agents/server/job/#connection-options
+    assigned_room = getattr(getattr(ctx.job, "room", None), "name", None)
+    if (not SharedGalleryAudio._opening_name(assigned_room, occurrence_key, start_ms, now_ms)
+            or ctx.room.name not in ("", assigned_room)):
         raise Unavailable("Shared Gallery job unavailable")
     async with asyncio.timeout(5):
         if await authorize_open(occurrence_key) is not True:
             raise Unavailable("Shared Gallery job denied")
-    if not SharedGalleryAudio._opening(ctx.room, occurrence_key, start_ms, now_ms):
+    if not SharedGalleryAudio._opening_name(assigned_room, occurrence_key, start_ms, now_ms):
         raise Unavailable("Shared Gallery job expired")
     from livekit.agents import AutoSubscribe
     try:

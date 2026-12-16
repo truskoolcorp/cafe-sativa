@@ -2,9 +2,11 @@
 import asyncio
 import hashlib
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, AsyncMock
 from types import SimpleNamespace
-from shared_gallery_audio import SharedGalleryAudio, SpeechClaim, ROOM_PREFIX, decode_prepared_speech
+from livekit import rtc
+from shared_gallery_audio import SharedGalleryAudio, SpeechClaim, ROOM_PREFIX, decode_prepared_speech, attach_authorized_job
+from core import Unavailable
 
 START=1797706800000
 KEY="339fc640-80d0-472a-9d92-ea2d1bcd8f99-"+str(START)
@@ -25,10 +27,12 @@ class TestSharedAudio(unittest.IsolatedAsyncioTestCase):
         self.clock=START
         self.s=FakeSource()
         async def unpublish(sid): self.unpublished=sid
-        room=SimpleNamespace(name=ROOM_PREFIX+KEY,local_participant=SimpleNamespace(unpublish_track=unpublish))
+        room=SimpleNamespace(name=ROOM_PREFIX+KEY,connection_state=rtc.ConnectionState.CONN_CONNECTED,
+                             local_participant=SimpleNamespace(unpublish_track=unpublish,sid="fixture-participant"))
         self.output=SharedGalleryAudio(room, KEY, START, lambda: self.clock, source=self.s,
                                       publication=SimpleNamespace(sid="fixture-pub"))
         self.dials=0
+        self.assertTrue(self.output.bind_confirmed_transport("fixture-participant","fixture-pub"))
     async def frames(self):
         self.dials+=1
         yield bytes(960)
@@ -124,6 +128,7 @@ class TestSharedAudio(unittest.IsolatedAsyncioTestCase):
             # still refuses and prevents the canonical provider call.
             restart=SharedGalleryAudio(self.output.room,KEY,START,lambda:self.clock,
                                        source=FakeSource(),publication=SimpleNamespace(sid="restart"))
+            self.assertTrue(restart.bind_confirmed_transport("fixture-participant","restart"))
             self.assertEqual(await restart.speak_prepared(packet,consume=consume,connect=None,key="fixture"),"held")
             self.assertEqual(sequence,["consume","provider","consume"])
 
@@ -146,6 +151,48 @@ class TestSharedAudio(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.output.speak_prepared(packet,consume=uncertain,connect=None,key="fixture"),"reconcile")
             self.assertEqual(await self.output.speak_prepared(packet,consume=uncertain,connect=None,key="fixture"),"held")
             self.assertEqual(calls,["consume"])
+
+    async def test_replaced_track_never_dials(self):
+        self.output.publication.sid="other"
+        self.assertEqual(await self.output.speak_prepared(self.packet(),consume=None,connect=None,key="fixture"),"held")
+        self.assertTrue(self.output.closed)
+        self.assertEqual(len(self.s.frames),0)
+
+    async def test_midstream_republish_stops_audio(self):
+        calls=[]
+        async def consume(claim,speech):
+            calls.append("consume")
+            return True
+        async def provider(*args):
+            calls.append("provider")
+            yield bytes(960)
+            self.output.publication.sid="replacement"
+            yield bytes(960)
+        with patch("shared_gallery_audio.pcm_frames",provider):
+            packet=self.packet()
+            self.assertEqual(await self.output.speak_prepared(packet,consume=consume,connect=None,key="fixture"),"reconcile")
+            self.assertEqual(calls,["consume","provider"])
+            self.assertEqual(len(self.s.frames),1)
+            self.assertTrue(self.output.closed)
+
+    async def test_assigned_room_preflight_and_connected_room_mismatch(self):
+        # SDK Room starts blank. A mismatched assigned room must fail before
+        # even asking the coordinator; a different connected room cannot publish.
+        room=SimpleNamespace(name="",disconnect=AsyncMock())
+        ctx=SimpleNamespace(room=room,job=SimpleNamespace(room=SimpleNamespace(name="other")),connect=AsyncMock())
+        gate=AsyncMock(return_value=True)
+        with self.assertRaises(Unavailable):
+            await attach_authorized_job(ctx,KEY,START,lambda:START,authorize_open=gate)
+        self.assertEqual(gate.await_count,0)
+        self.assertEqual(ctx.connect.await_count,0)
+        ctx.job.room.name=ROOM_PREFIX+KEY
+        async def wrong_room(**kwargs): room.name="wrong-connected-room"
+        ctx.connect.side_effect=wrong_room
+        with self.assertRaises(Unavailable):
+            await attach_authorized_job(ctx,KEY,START,lambda:START,authorize_open=gate)
+        self.assertEqual(gate.await_count,1)
+        ctx.connect.assert_awaited_once()
+        room.disconnect.assert_awaited_once()
 
 if __name__=="__main__":
     unittest.main()

@@ -23,7 +23,7 @@ jobs:
       - run: python -m pip install --disable-pip-version-check -r requirements.txt
       - name: Verify real SDK wiring and synthetic turn lifecycle
         run: |
-          python -m unittest -v test_pilot test_shared_gallery_audio
+          python -m unittest -v test_pilot test_shared_gallery_audio test_gallery_bridge_client
           python - <<'PY'
           import inspect
           import aiohttp

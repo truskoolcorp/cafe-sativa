@@ -25,8 +25,8 @@ type JobBinding = Readonly<{receiptId:string;jobId:string;workerId:string;identi
 const REF = /^[\x21-\x7e]{1,256}$/
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const ref = (v:unknown):v is string => typeof v==='string' && REF.test(v)
-const zero = (v:unknown) => v===0n || v===0
-const positiveInstant = (v:unknown) => (typeof v==='bigint' && v>0n) || (typeof v==='number' && Number.isSafeInteger(v) && v>0)
+const zero = (v:unknown) => v===BigInt(0) || v===0
+const positiveInstant = (v:unknown) => (typeof v==='bigint' && v>BigInt(0)) || (typeof v==='number' && Number.isSafeInteger(v) && v>0)
 const digest = (v:unknown) => createHash('sha256').update(JSON.stringify(v),'utf8').digest('hex')
 
 // Only list the exact room's provider dispatches, never create/repair/retry.

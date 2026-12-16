@@ -2,7 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { reserveGallerySpeech, consumeGallerySpeech } from './gallery-close-look-speech.ts'
 import { galleryVoiceOccurrence } from './gallery-close-look-dispatch.ts'
 import { resolveProtectedGalleryCloseLookBooking } from './gallery-close-look-protected-booking.ts'
-import { authorizeGalleryWorkerStartup } from './gallery-close-look-worker-startup.ts'
+import { authorizeGalleryWorkerStartup, readGalleryWorkerSpeechBinding, type GalleryWorkerSpeechProof } from './gallery-close-look-worker-startup.ts'
 
 // Internal adapter only; deliberately not registered as a Next.js route.
 // An isolated preview deployment must provision a distinct 32-byte random
@@ -22,8 +22,10 @@ export type GalleryBridgeConfig = ProtectedScope & Readonly<{
   origin: string; occurrenceKey: string; roomId: string; approvalRef: string; keyHex: string
 }>
 type StartupDeps = Parameters<typeof authorizeGalleryWorkerStartup>[2]
-type Deps = SpeechDeps & BookingDeps & Readonly<{
+type Reviewed = Omit<NonNullable<Awaited<ReturnType<SpeechDeps['readAuthorization']>>>,'worker'>
+type Deps = Omit<SpeechDeps,'readAuthorization'> & BookingDeps & Readonly<{
   readApproval: () => Promise<Approval | null>
+  readAuthorization: (cue:Cue) => Promise<Reviewed|null>
   // Configured by the protected deployment, not by worker requests.
   startup?: Pick<StartupDeps,'dispatchService'|'roomService'|'readAdmissions'|'readCapacity'> &
     Pick<Parameters<typeof authorizeGalleryWorkerStartup>[0],'agentName'|'agentDeployment'>
@@ -34,6 +36,8 @@ const cues = ['first-look','guided-look','second-look','tally','question-1','que
 const isCue = (v: unknown): v is Cue => typeof v === 'string' && cues.includes(v)
 const exact = (v: unknown, keys: string[]): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v,k))
+const proof = (v:unknown):v is GalleryWorkerSpeechProof => exact(v,['jobId','startupRef','participantSid','trackSid']) &&
+  ref(v.jobId) && ref(v.startupRef) && ref(v.participantSid) && ref(v.trackSid)
 const held = () => new Response(null, {status:404, headers:{'Cache-Control':'no-store'}})
 
 function validConfig(c: GalleryBridgeConfig) {
@@ -86,46 +90,43 @@ export async function handleGallerySpeechBridge(request: Request, config: Galler
     const expected = createHmac('sha256',Buffer.from(c.keyHex,'hex')).update(signedBytes(c,timestamp,nonce,body)).digest()
     if (!timingSafeEqual(expected,Buffer.from(signature,'hex'))) return held()
     const payload: unknown = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(body))
+    if (!deps.startup) return held()
+    const startup={...deps.startup}, workerScope={...c,agentName:startup.agentName,agentDeployment:startup.agentDeployment}
+    const workerDeps={...deps,...startup}
     const scope = {environment:'preview' as const,occurrenceKey:c.occurrenceKey,roomId:c.roomId,
       approvalRef:c.approvalRef,workerVersion:c.workerVersion}
     // Reuse the protected booking / display / voice checks on every operation.
     // Worker data supplies only the requested cue or preceding claim. It never
     // supplies the operator approval, provider receipt, roster or reviewed text.
-    const protectedDeps: SpeechDeps = {db:deps.db,now:deps.now,async readAuthorization(cue) {
-      const current = await deps.readApproval()
-      if (!current || current.approvalRef !== c.approvalRef) return null
-      const approval = {...current}
-      const booking = await resolveProtectedGalleryCloseLookBooking(c,approval,deps)
-      const occurrence = booking && galleryVoiceOccurrence(booking)
-      if (!booking || occurrence?.key !== c.occurrenceKey || occurrence.room !== c.roomId) return null
+    const protectedDeps = (p:GalleryWorkerSpeechProof):SpeechDeps => ({db:deps.db,now:deps.now,async readAuthorization(cue) {
       const reviewed = await deps.readAuthorization(cue)
-      if (!reviewed || reviewed.booking.eventId !== booking.eventId || reviewed.booking.startsAtMs !== booking.startsAtMs ||
-          reviewed.booking.approved !== true || !fresh()) return null
+      if (!reviewed || !fresh()) return null
       const read = {...reviewed,question:reviewed.question ? {...reviewed.question} : undefined}
-      const result = await deps.db.from('cs_gallery_voice_dispatches').select('provider_receipt_id')
-        .eq('occurrence_key',c.occurrenceKey).maybeSingle()
-      if (result.error || !result.data || result.data.provider_receipt_id !== read.receiptId || !fresh()) return null
-      const final = await deps.readApproval()
-      if (!final || !Object.keys(approval).every(k => final[k as keyof Approval] === approval[k as keyof Approval]) || !fresh()) return null
-      return {...read,booking}
-    }}
+      const bound=await readGalleryWorkerSpeechBinding(workerScope,p,workerDeps)
+      if (!bound || !bound.ready() || !fresh() || read.receiptId!==bound.receiptId ||
+          read.booking.eventId!==bound.booking.eventId || read.booking.startsAtMs!==bound.booking.startsAtMs ||
+          read.booking.approved!==true) return null
+      return {...read,booking:bound.booking,worker:bound.worker}
+    }})
     let response: unknown
-    if (deps.startup && exact(payload,['action','jobId']) && payload.action === 'join' && ref(payload.jobId)) {
-      response = await authorizeGalleryWorkerStartup({...c,agentName:deps.startup.agentName,agentDeployment:deps.startup.agentDeployment},
-        {action:'join',jobId:payload.jobId},{...deps,...deps.startup})
+    if (exact(payload,['action','jobId']) && payload.action === 'join' && ref(payload.jobId)) {
+      response = await authorizeGalleryWorkerStartup(workerScope,{action:'join',jobId:payload.jobId},workerDeps)
       if (!response) return held()
-    } else if (deps.startup && exact(payload,['action','jobId','startupRef','participantSid']) && payload.action === 'publish' &&
+    } else if (exact(payload,['action','jobId','startupRef','participantSid']) && payload.action === 'publish' &&
       ref(payload.jobId) && ref(payload.startupRef) && ref(payload.participantSid)) {
-      response = await authorizeGalleryWorkerStartup({...c,agentName:deps.startup.agentName,agentDeployment:deps.startup.agentDeployment},
-        {action:'publish',jobId:payload.jobId,startupRef:payload.startupRef,participantSid:payload.participantSid},{...deps,...deps.startup})
+      response = await authorizeGalleryWorkerStartup(workerScope,
+        {action:'publish',jobId:payload.jobId,startupRef:payload.startupRef,participantSid:payload.participantSid},workerDeps)
       if (!response) return held()
-    } else if (exact(payload,['action','cue']) && payload.action === 'reserve' && isCue(payload.cue)) {
-      response = await reserveGallerySpeech(scope,payload.cue,protectedDeps)
+    } else if (exact(payload,['action','worker']) && payload.action==='confirm' && proof(payload.worker)) {
+      response=await authorizeGalleryWorkerStartup(workerScope,{action:'confirm',...payload.worker},workerDeps)
       if (!response) return held()
-    } else if (exact(payload,['action','claim','speech']) && payload.action === 'consume' &&
+    } else if (exact(payload,['action','cue','worker']) && payload.action === 'reserve' && isCue(payload.cue) && proof(payload.worker)) {
+      response = await reserveGallerySpeech(scope,payload.cue,protectedDeps(payload.worker))
+      if (!response) return held()
+    } else if (exact(payload,['action','claim','speech','worker']) && payload.action === 'consume' && proof(payload.worker) &&
       exact(payload.claim,['occurrenceKey','cue','claimRef','speechSha256','expiresAtMs']) &&
       isCue(payload.claim.cue) && typeof payload.speech === 'string') {
-      if (!await consumeGallerySpeech(scope,payload.claim as Claim,payload.speech,protectedDeps)) return held()
+      if (!await consumeGallerySpeech(scope,payload.claim as Claim,payload.speech,protectedDeps(payload.worker))) return held()
       response = {consumed:true}
     } else return held()
     // No success after an expired/ambiguous response. DB holds remain intact.

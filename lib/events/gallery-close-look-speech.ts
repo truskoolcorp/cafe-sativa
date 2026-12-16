@@ -8,6 +8,7 @@ const WINDOWS = {
   'question-fallback': [600000,840000], close: [840000,900000],
 } as const
 type Cue = keyof typeof WINDOWS
+export type GalleryWorkerBinding = Readonly<{startupRef:string;bindingSha256:string;participantSidSha256:string;trackSidSha256:string}>
 type Authorization = Readonly<{
   booking: GalleryVoiceBooking
   approvalRef: string
@@ -16,6 +17,7 @@ type Authorization = Readonly<{
   receiptId: string
   cue: Cue
   approvedSpeech: string
+  worker: GalleryWorkerBinding
   question?: { ref: string; reviewedTextSha256: string }
 }>
 type Claim = Readonly<{
@@ -64,10 +66,15 @@ function readBinding(scope: Scope, cue: Cue, read: Authorization | null, now: nu
     if (!question || typeof question.ref !== 'string' || !UUID.test(question.ref) ||
         typeof question.reviewedTextSha256 !== 'string' || !SHA.test(question.reviewedTextSha256)) return null
   } else if (question !== undefined) return null
+  const worker=read.worker
+  if (!worker || !UUID.test(worker.startupRef) || !SHA.test(worker.bindingSha256) ||
+      !SHA.test(worker.participantSidSha256) || !SHA.test(worker.trackSidSha256)) return null
   return { occurrenceKey: occurrence.key, receiptId: read.receiptId, speech: read.approvedSpeech,
     speechSha256: digest(read.approvedSpeech), expiresAtMs, questionRef: question?.ref ?? null,
-    questionSha256: question?.reviewedTextSha256 ?? null }
+    questionSha256: question?.reviewedTextSha256 ?? null, worker:{...worker} }
 }
+const workerArgs=(worker:GalleryWorkerBinding)=>({p_startup_ref:worker.startupRef,p_binding_sha256:worker.bindingSha256,
+  p_participant_sid_sha256:worker.participantSidSha256,p_track_sid_sha256:worker.trackSidSha256})
 
 // Prepared output contains no audience identity, raw review text or provider
 // credentials. A failed or ambiguous reserve is held; do not call it again
@@ -78,8 +85,9 @@ export async function reserveGallerySpeech(scope: Scope, cue: Cue, deps: Depende
     if (pinned.environment !== 'preview' || !cueValid(cue)) return null
     const b = readBinding(pinned, cue, await deps.readAuthorization(cue), deps.now())
     if (!b) return null
-    const { data, error } = await deps.db.rpc('cs_claim_gallery_close_look_speech', {
+    const { data, error } = await deps.db.rpc('cs_claim_gallery_worker_speech', {
       p_occurrence_key: b.occurrenceKey, p_receipt_id: b.receiptId, p_cue: cue,
+      ...workerArgs(b.worker),
       p_speech_sha256: b.speechSha256, p_question_ref: b.questionRef, p_question_sha256: b.questionSha256,
     })
     if (error || !data || data.occurrenceKey !== b.occurrenceKey || data.cue !== cue ||
@@ -104,8 +112,9 @@ export async function consumeGallerySpeech(scope: Scope, claim: Claim, speech: s
         digest(speech) !== c.speechSha256) return false
     const b = readBinding(pinned, c.cue, await deps.readAuthorization(c.cue), deps.now())
     if (!b || b.speech !== speech || b.speechSha256 !== c.speechSha256 || b.expiresAtMs !== c.expiresAtMs) return false
-    const { data, error } = await deps.db.rpc('cs_consume_gallery_close_look_speech', {
+    const { data, error } = await deps.db.rpc('cs_consume_gallery_worker_speech', {
       p_occurrence_key: b.occurrenceKey, p_receipt_id: b.receiptId, p_cue: c.cue,
+      ...workerArgs(b.worker),
       p_claim_ref: c.claimRef, p_speech_sha256: b.speechSha256,
       p_question_ref: b.questionRef, p_question_sha256: b.questionSha256,
     })

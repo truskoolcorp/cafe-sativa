@@ -7,14 +7,14 @@ begin
   assert not has_table_privilege('service_role','public.cs_gallery_close_look_speech_claims','SELECT,INSERT,UPDATE,DELETE');
   assert not has_function_privilege('anon','public.cs_claim_gallery_close_look_speech(text,text,text,text,uuid,text)','EXECUTE');
   assert not has_function_privilege('authenticated','public.cs_claim_gallery_close_look_speech(text,text,text,text,uuid,text)','EXECUTE');
-  assert has_function_privilege('service_role','public.cs_claim_gallery_close_look_speech(text,text,text,text,uuid,text)','EXECUTE');
+  assert not has_function_privilege('service_role','public.cs_claim_gallery_close_look_speech(text,text,text,text,uuid,text)','EXECUTE');
   assert not has_function_privilege('anon','public.cs_consume_gallery_close_look_speech(text,text,text,uuid,text,uuid,text)','EXECUTE');
   assert not has_function_privilege('authenticated','public.cs_consume_gallery_close_look_speech(text,text,text,uuid,text,uuid,text)','EXECUTE');
-  assert has_function_privilege('service_role','public.cs_consume_gallery_close_look_speech(text,text,text,uuid,text,uuid,text)','EXECUTE');
+  assert not has_function_privilege('service_role','public.cs_consume_gallery_close_look_speech(text,text,text,uuid,text,uuid,text)','EXECUTE');
 end;
 $priv$;
 
-set role service_role;
+-- Owner-only primitive regression; service role uses the bound fixtures.
 do $fixture$
 declare
   prefix constant text := '339fc640-80d0-472a-9d92-ea2d1bcd8f88-';
@@ -71,7 +71,6 @@ begin
   assert public.cs_claim_gallery_close_look_speech(fallback_room,'fixture-speech','question-1',speech,q1,review) is null;
 end;
 $fixture$;
-reset role;
 -- Fixture owner seeds a historical abandoned claim to verify the time gate
 -- without sleeps or modifying a real booking.
 do $expiry$
@@ -83,8 +82,6 @@ begin
   insert into public.cs_gallery_voice_dispatches(occurrence_key,provider_receipt_id) values(expired_key,'fixture-expiry');
   insert into public.cs_gallery_close_look_speech_claims(occurrence_key,cue,provider_receipt_id,speech_sha256,claimed_at_ms,expires_at_ms)
     values(expired_key,'first-look','fixture-expiry',repeat('a',64),now_ms-120000,now_ms-10000) returning claim_ref into ref;
-  set local role service_role;
   assert not public.cs_consume_gallery_close_look_speech(expired_key,'fixture-expiry','first-look',ref,repeat('a',64),null,null);
-  reset role;
 end;
 $expiry$;

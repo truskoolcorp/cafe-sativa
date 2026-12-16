@@ -88,8 +88,13 @@ capacity, expired opening windows and revoked approvals fail closed.
 These are permissions, not audible-playback receipts. No route, deployment,
 worker registration, grant, booking, database migration or public switch is
 authorized by this draft. Before a protected hosted rehearsal, wire the
-isolated server readers and named non-production provider deployment, bind every
-speech reserve/consume to the successful startup and current job/participant,
-verify actual SDK readback and the two-stage job callback, and collect distinct
-signed-in guest and moderator receipts. No credentials from production, no
+isolated server readers and named non-production provider deployment, verify
+actual SDK readback and the job/track callback, and collect distinct signed-in
+guest and moderator receipts. No credentials from production, no
 fallback provider, no additional spend.
+
+### Confirmed track and per-cue authorization (draft)
+
+After publish permission, the worker confirms the server-assigned track SID. The coordinator reads the exact provider job and participant twice around fresh authenticated roster and capacity evidence; the only permitted track is the single unmuted shared microphone track with the canonical name and the exact SID. A durable, one-time confirmation records only hashed SIDs. Each signed reserve and consume carries the same startup, job, participant and track proof; the server independently repeats provider, approval, booking, display, voice, roster and capacity checks. Atomic service-role wrappers combine the immutable track binding with the existing server-clock cue/question and exact speech claim. The old unbound speech RPCs are owner-only; the worker's own client holds after any ambiguous result and closes a failed attachment. The later cue path remains available after the opening permit expires only while the same confirmed track and current authorization persist. No second track or startup can be substituted.
+
+This is isolated source and fixture coverage only, not an attendee playback or moderated-interaction receipt. Do not register a worker or public route, change recording, provision credentials, or book the session from this draft. The remaining hosted integration must use the authorized isolated deployment and separately verified signed-in guests and moderator.

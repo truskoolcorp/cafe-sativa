@@ -5,6 +5,7 @@ Never use the private voice grant, production secrets or protection bypasses.
 An uncertain reserve/consume is held, not retried.
 """
 from dataclasses import dataclass, field
+import asyncio
 import hashlib
 import hmac
 import json
@@ -96,6 +97,10 @@ class GallerySpeechBridgeClient:
         self._startup_ref = None
         self._job_id = None
         self._publish_permitted = False
+        self._participant_sid = None
+        self._confirm_attempted = False
+        self._worker_proof = None
+        self._attached = None
 
     async def _request(self, payload):
         # Dedicated bounded session, no redirects, ambient proxy, cookies,
@@ -154,7 +159,27 @@ class GallerySpeechBridgeClient:
             if not accepted:
                 self._held = True
             self._publish_permitted = accepted
+            if accepted:
+                self._participant_sid = participant_sid
             return accepted
+        except BaseException:
+            self._held = True
+            raise
+
+    async def _confirm_track(self, track_sid):
+        if (self._held or self._confirm_attempted or not self._publish_permitted
+                or not isinstance(track_sid,str) or not REF.fullmatch(track_sid)):
+            return False
+        self._confirm_attempted = True
+        proof = {"jobId":self._job_id,"startupRef":self._startup_ref,
+                 "participantSid":self._participant_sid,"trackSid":track_sid}
+        try:
+            result = await self._request({"action":"confirm","worker":proof})
+            if type(result) is not dict or set(result) != {"confirmed"} or result["confirmed"] is not True:
+                self._held = True
+                return False
+            self._worker_proof = proof
+            return True
         except BaseException:
             self._held = True
             raise
@@ -166,6 +191,8 @@ class GallerySpeechBridgeClient:
         coordinator independently verifies both against provider readback.
         """
         from shared_gallery_audio import attach_authorized_job
+        if self._held or self._join_attempted:
+            return None
         job_id = ctx.job.id
 
         async def authorize_open(occurrence_key):
@@ -175,24 +202,44 @@ class GallerySpeechBridgeClient:
                 return await self.authorize_job_join(job_id)
             return await self.authorize_job_publish(job_id,ctx.room.local_participant.sid)
 
+        attached = None
+        async def close_failed_attachment():
+            if attached is not None:
+                attached.abort()
+                try:
+                    await attached.close()
+                finally:
+                    async with asyncio.timeout(2):
+                        await ctx.room.disconnect()
+
         try:
             attached = await attach_authorized_job(ctx,self._config.occurrence_key,start_ms,now_ms,
                                                   authorize_open=authorize_open)
-            if not self._publish_permitted:
+            if not self._publish_permitted or not await self._confirm_track(attached.publication.sid):
                 self._held = True
-                attached.abort()
-                await attached.close()
+                await close_failed_attachment()
                 return None
+            self._attached = attached
             return attached
         except BaseException:
             self._held = True
+            if attached is not None:
+                try:
+                    if not attached.closed:
+                        await close_failed_attachment()
+                except Exception:
+                    pass
             raise
 
     async def reserve(self, cue):
-        if self._held or (self._join_attempted and not self._publish_permitted) or not isinstance(cue, str) or cue not in CUES or cue in self._attempted:
+        if self._held or self._worker_proof is None or not isinstance(cue, str) or cue not in CUES or cue in self._attempted:
             return None
         self._attempted.add(cue)
-        result = await self._request({"action":"reserve","cue":cue})
+        try:
+            result = await self._request({"action":"reserve","cue":cue,"worker":dict(self._worker_proof)})
+        except BaseException:
+            self._held = True
+            raise
         if (type(result) is not dict or set(result) != {"claim", "speech"}
                 or type(result["claim"]) is not dict or result["claim"].get("cue") != cue
                 or result["claim"].get("occurrenceKey") != self._config.occurrence_key):
@@ -203,13 +250,17 @@ class GallerySpeechBridgeClient:
         return result
 
     async def consume(self, claim, speech):
-        if (self._held or claim.occurrence_key != self._config.occurrence_key
+        if (self._held or self._worker_proof is None or claim.occurrence_key != self._config.occurrence_key
                 or claim.cue not in self._attempted or claim.cue in self._consume_attempted):
             return False
         self._consume_attempted.add(claim.cue)
-        result = await self._request({"action":"consume", "claim":{
-            "occurrenceKey": claim.occurrence_key, "cue": claim.cue, "claimRef": claim.claim_ref,
-            "speechSha256": claim.speech_sha256, "expiresAtMs": claim.expires_at_ms}, "speech":speech})
+        try:
+            result = await self._request({"action":"consume", "claim":{
+                "occurrenceKey": claim.occurrence_key, "cue": claim.cue, "claimRef": claim.claim_ref,
+                "speechSha256": claim.speech_sha256, "expiresAtMs": claim.expires_at_ms}, "speech":speech,"worker":dict(self._worker_proof)})
+        except BaseException:
+            self._held = True
+            raise
         accepted = type(result) is dict and set(result) == {"consumed"} and result["consumed"] is True
         if not accepted:
             self._held = True
@@ -222,7 +273,7 @@ class GallerySpeechBridgeClient:
         ambiguous reserve or failed consume ends the local speaking lane.
         The worker registration and protected opening gate are separate.
         """
-        if (self._held or self._active or audio.occurrence_key != self._config.occurrence_key
+        if (self._held or self._active or audio is not self._attached or self._worker_proof is None or audio.occurrence_key != self._config.occurrence_key
                 or audio.closed or not isinstance(cue,str) or cue not in CUES):
             return "held"
         if cue in self._attempted:

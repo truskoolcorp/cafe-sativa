@@ -11,14 +11,15 @@ const speech = 'Notice the light on the brass.'
 function fixture() {
   let now = START+10
   let auth = { booking:{ eventId:ID,startsAtMs:START,approved:true }, cue:'first-look', approvalRef:scope.approvalRef,
-    roomId:ROOM, workerVersion:scope.workerVersion, receiptId:'receipt-pinned', approvedSpeech:speech }
+    roomId:ROOM, workerVersion:scope.workerVersion, receiptId:'receipt-pinned', approvedSpeech:speech,
+    worker:{startupRef:REF,bindingSha256:'a'.repeat(64),participantSidSha256:'b'.repeat(64),trackSidSha256:'c'.repeat(64)} }
   let mode = 'normal', claimed = false, consumed = false, calls=[]
   return {calls, setTime(v){now=v}, setAuth(v){auth=v}, get auth(){return auth}, setMode(v){mode=v},
     deps:{now:()=>now, readAuthorization:async()=>auth,
       db:{async rpc(name,args){
         calls.push([name,args])
         if(mode==='error') throw Error('ambiguous')
-        if(name==='cs_claim_gallery_close_look_speech'){
+        if(name==='cs_claim_gallery_worker_speech'){
           if(claimed)return {data:null,error:null}
           claimed=true
           return {error:null,data:{occurrenceKey:KEY,cue:args.p_cue,claimRef:REF,speechSha256:args.p_speech_sha256,
@@ -35,6 +36,11 @@ test('reserve exact speech and consume once, without exposing provider receipt',
   assert(result); assert.equal(result.speech,speech); assert.equal(result.claim.claimRef,REF)
   assert.equal(Object.hasOwn(result,'receiptId'),false)
   assert.equal(await consumeGallerySpeech(scope,result.claim,result.speech,f.deps),true)
+  for (const [name,args] of f.calls) {
+    assert.match(name,/cs_(claim|consume)_gallery_worker_speech/)
+    assert.equal(args.p_startup_ref,REF)
+    assert.equal(args.p_track_sid_sha256,'c'.repeat(64))
+  }
   assert.equal(await consumeGallerySpeech(scope,result.claim,result.speech,f.deps),false)
   assert.equal(await reserveGallerySpeech(scope,'first-look',f.deps),null)
 })
@@ -60,6 +66,11 @@ test('unreviewed question and wrong phase cannot claim',async()=>{
   assert.equal(await reserveGallerySpeech(scope,'question-1',f.deps),null);assert.equal(f.calls.length,0)
   f.setAuth({...f.auth,question:{ref:REF,reviewedTextSha256:'invalid'}})
   assert.equal(await reserveGallerySpeech(scope,'question-1',f.deps),null);assert.equal(f.calls.length,0)
+})
+test('missing or malformed worker binding cannot reach speech RPC',async()=>{
+  for(const worker of [undefined,{startupRef:REF,bindingSha256:'a'.repeat(64),participantSidSha256:'b'.repeat(64),trackSidSha256:'bad'}]){
+    const f=fixture();f.setAuth({...f.auth,worker});assert.equal(await reserveGallerySpeech(scope,'first-look',f.deps),null);assert.equal(f.calls.length,0)
+  }
 })
 test('ambiguous database outcome or wrong expiration returns no claim',async()=>{
   for(const mode of ['error','wrong-expiry']){

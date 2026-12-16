@@ -155,3 +155,68 @@ jobs:
           test "$(awk '$0 == "accepted" {count++} END {print count+0}' "$run_dir"/vote-*)" -eq 1
           test "$(awk '$0 == "already-recorded" {count++} END {print count+0}' "$run_dir"/vote-*)" -eq 7
           test "$(db -c "set role service_role; select count(*) from public.cs_gallery_close_look_ballots where occurrence_key = '$vote_key'")" -eq 1
+
+          # Seal a populated, an empty and a pending occurrence in a disposable
+          # database. Only the fixture owner seeds earlier accepted timestamps;
+          # the application role has no direct write permission.
+          db <<'SQL'
+          do $seal_privileges$
+          begin
+            assert (select relrowsecurity from pg_class where oid = 'public.cs_gallery_close_look_ballot_seals'::regclass);
+            assert not has_table_privilege('anon', 'public.cs_gallery_close_look_ballot_seals', 'SELECT,INSERT,UPDATE,DELETE');
+            assert not has_table_privilege('authenticated', 'public.cs_gallery_close_look_ballot_seals', 'SELECT,INSERT,UPDATE,DELETE');
+            assert not has_table_privilege('service_role', 'public.cs_gallery_close_look_ballot_seals', 'SELECT,INSERT,UPDATE,DELETE');
+            assert not has_function_privilege('anon', 'public.cs_seal_gallery_close_look_ballots(text)', 'EXECUTE');
+            assert not has_function_privilege('authenticated', 'public.cs_seal_gallery_close_look_ballots(text)', 'EXECUTE');
+            assert has_function_privilege('service_role', 'public.cs_seal_gallery_close_look_ballots(text)', 'EXECUTE');
+          end;
+          $seal_privileges$;
+          do $seal_fixture$
+          declare
+            prefix constant text := '339fc640-80d0-472a-9d92-ea2d1bcd8f94-';
+            guest constant uuid := '339fc640-80d0-472a-9d92-ea2d1bcd8f95';
+            now_ms bigint := floor(extract(epoch from clock_timestamp()) * 1000)::bigint;
+            started_ms bigint := now_ms - 660000;
+            complete_key text := prefix || started_ms;
+            empty_key text := prefix || (started_ms - 1000);
+            pending_key text := prefix || (started_ms - 2000);
+            premature_key text := prefix || (now_ms - 420000);
+            ended_key text := prefix || (now_ms - 910000);
+            first_read jsonb;
+          begin
+            insert into public.cs_gallery_voice_dispatches (occurrence_key, provider_receipt_id)
+              values (complete_key, 'fixture'), (empty_key, 'fixture'), (pending_key, null),
+                (premature_key, 'fixture'), (ended_key, 'fixture');
+            insert into public.cs_gallery_close_look_ballots (occurrence_key, guest_ref, round, choice, accepted_at_ms)
+              values (complete_key, guest, 'first', 'saxophone', started_ms + 1000),
+                (complete_key, guest, 'second', 'sunset', started_ms + 361000);
+            set local role service_role;
+            assert public.cs_seal_gallery_close_look_ballots(premature_key) is null;
+            assert public.cs_seal_gallery_close_look_ballots(pending_key) is null;
+            assert public.cs_seal_gallery_close_look_ballots(ended_key) is null;
+            first_read := public.cs_seal_gallery_close_look_ballots(complete_key);
+            assert first_read->>'occurrenceKey' = complete_key;
+            assert (first_read->>'sealedAtMs')::bigint >= started_ms + 600000;
+            assert first_read->'counts' = '{"first":{"saxophone":1,"sunset":0,"something-else":0},"second":{"saxophone":0,"sunset":1,"something-else":0}}'::jsonb;
+            assert first_read = public.cs_seal_gallery_close_look_ballots(complete_key);
+            assert position(guest::text in first_read::text) = 0;
+            assert public.cs_record_gallery_close_look_ballot(complete_key, guest, 'sunset') = 'closed';
+            assert public.cs_seal_gallery_close_look_ballots(empty_key)->'counts' =
+              '{"first":{"saxophone":0,"sunset":0,"something-else":0},"second":{"saxophone":0,"sunset":0,"something-else":0}}'::jsonb;
+            reset role;
+          end;
+          $seal_fixture$;
+          SQL
+
+          # Simultaneous seal reads on separate connections return the same
+          # immutable receipt, not conflicting snapshots.
+          seal_key=$(db -c "select '339fc640-80d0-472a-9d92-ea2d1bcd8f93-' || (floor(extract(epoch from clock_timestamp()) * 1000)::bigint - 660000)")
+          db -c "set role service_role; insert into public.cs_gallery_voice_dispatches (occurrence_key) values ('$seal_key'); update public.cs_gallery_voice_dispatches set provider_receipt_id = 'fixture-seal-race' where occurrence_key = '$seal_key'"
+          pids=()
+          for attempt in {1..8}; do
+            db -c "set role service_role; select public.cs_seal_gallery_close_look_ballots('$seal_key')" > "$run_dir/seal-$attempt" &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          test "$(sort -u "$run_dir"/seal-* | wc -l)" -eq 1
+          test "$(db -c "select count(*) from public.cs_gallery_close_look_ballot_seals where occurrence_key = '$seal_key'")" -eq 1

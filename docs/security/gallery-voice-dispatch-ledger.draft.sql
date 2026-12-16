@@ -58,6 +58,16 @@ alter table public.cs_gallery_close_look_ballots enable row level security;
 revoke all on table public.cs_gallery_close_look_ballots from public, anon, authenticated, service_role;
 grant select on table public.cs_gallery_close_look_ballots to service_role;
 
+-- A single immutable aggregate snapshot, sealed after the second round.
+-- No audience or service_role table writes: only the scoped definer may seal.
+create table public.cs_gallery_close_look_ballot_seals (
+  occurrence_key text primary key references public.cs_gallery_voice_dispatches(occurrence_key),
+  sealed_at_ms bigint not null check (sealed_at_ms > 0),
+  counts jsonb not null
+);
+alter table public.cs_gallery_close_look_ballot_seals enable row level security;
+revoke all on table public.cs_gallery_close_look_ballot_seals from public, anon, authenticated, service_role;
+
 -- The database owns the clock and round selection. A server writer cannot
 -- manufacture an earlier acceptance time, replace a ballot or reopen voting.
 -- A provider submission receipt is necessary, but does not prove room audio.
@@ -81,10 +91,13 @@ begin
      or p_guest_ref is null or p_choice is null or p_choice not in ('saxophone', 'sunset', 'something-else') then
     return 'invalid';
   end if;
-  if not exists (select 1 from public.cs_gallery_voice_dispatches
-                 where occurrence_key = p_occurrence_key and provider_receipt_id is not null) then
-    return 'unavailable';
-  end if;
+  -- Serialize admission against the sealing transaction for this occurrence.
+  -- Recheck the database clock after the lock, not before a possible wait.
+  perform 1 from public.cs_gallery_voice_dispatches
+    where occurrence_key = p_occurrence_key and provider_receipt_id is not null for update;
+  if not found then return 'unavailable'; end if;
+  if exists (select 1 from public.cs_gallery_close_look_ballot_seals
+             where occurrence_key = p_occurrence_key) then return 'closed'; end if;
 
   accepted_ms := floor(extract(epoch from clock_timestamp()) * 1000)::bigint;
   elapsed_ms := accepted_ms - substring(p_occurrence_key from 38)::bigint;
@@ -113,3 +126,57 @@ $ballot$;
 revoke all on function public.cs_record_gallery_close_look_ballot(text, uuid, text)
   from public, anon, authenticated, service_role;
 grant execute on function public.cs_record_gallery_close_look_ballot(text, uuid, text) to service_role;
+
+-- Seal and return only aggregate totals. Both this and the ballot writer use
+-- the same occurrence row lock. A pre-close ballot transaction must finish
+-- before sealing; a writer that waits behind the seal cannot reopen voting.
+-- The sealed record survives worker restarts without exposing guest IDs.
+create function public.cs_seal_gallery_close_look_ballots(p_occurrence_key text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog
+as $seal$
+declare
+  current_ms bigint;
+  elapsed_ms bigint;
+  sealed_ms bigint;
+  aggregate_counts jsonb;
+begin
+  if p_occurrence_key is null or p_occurrence_key !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9]{1,16}$' then
+    return null;
+  end if;
+  perform 1 from public.cs_gallery_voice_dispatches
+    where occurrence_key = p_occurrence_key and provider_receipt_id is not null for update;
+  if not found then return null; end if;
+  current_ms := floor(extract(epoch from clock_timestamp()) * 1000)::bigint;
+  elapsed_ms := current_ms - substring(p_occurrence_key from 38)::bigint;
+  if elapsed_ms < 600000 or elapsed_ms >= 900000 then return null; end if;
+
+  select sealed_at_ms, counts into sealed_ms, aggregate_counts
+    from public.cs_gallery_close_look_ballot_seals where occurrence_key = p_occurrence_key;
+  if not found then
+    -- A complete, empty round has zero counts; a missing/failed read is null.
+    select jsonb_build_object(
+      'first', jsonb_build_object(
+        'saxophone', count(*) filter (where round = 'first' and choice = 'saxophone'),
+        'sunset', count(*) filter (where round = 'first' and choice = 'sunset'),
+        'something-else', count(*) filter (where round = 'first' and choice = 'something-else')),
+      'second', jsonb_build_object(
+        'saxophone', count(*) filter (where round = 'second' and choice = 'saxophone'),
+        'sunset', count(*) filter (where round = 'second' and choice = 'sunset'),
+        'something-else', count(*) filter (where round = 'second' and choice = 'something-else')))
+      into aggregate_counts
+      from public.cs_gallery_close_look_ballots where occurrence_key = p_occurrence_key;
+    sealed_ms := current_ms;
+    insert into public.cs_gallery_close_look_ballot_seals (occurrence_key, sealed_at_ms, counts)
+      values (p_occurrence_key, sealed_ms, aggregate_counts);
+  end if;
+
+  return jsonb_build_object('occurrenceKey', p_occurrence_key, 'sealedAtMs', sealed_ms, 'counts', aggregate_counts);
+end;
+$seal$;
+
+revoke all on function public.cs_seal_gallery_close_look_ballots(text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.cs_seal_gallery_close_look_ballots(text) to service_role;

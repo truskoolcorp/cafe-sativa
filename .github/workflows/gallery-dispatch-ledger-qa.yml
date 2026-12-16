@@ -68,3 +68,25 @@ jobs:
           second=$(db -c "set role service_role; update public.cs_gallery_voice_dispatches set provider_receipt_id = 'receipt-two' where provider_receipt_id is null returning provider_receipt_id")
           test -z "$second"
           test "$(db -c 'set role service_role; select provider_receipt_id from public.cs_gallery_voice_dispatches')" = receipt-one
+
+          # Even a privileged writer that omits the adapter's IS NULL filter
+          # must not replace a provider receipt or return it to pending.
+          db <<'SQL'
+          set role service_role;
+          do $$
+          begin
+            begin
+              update public.cs_gallery_voice_dispatches set provider_receipt_id = 'receipt-overwrite';
+              raise exception 'receipt overwrite unexpectedly succeeded';
+            exception when check_violation then
+              null;
+            end;
+            begin
+              update public.cs_gallery_voice_dispatches set provider_receipt_id = null;
+              raise exception 'receipt clearing unexpectedly succeeded';
+            exception when check_violation then
+              null;
+            end;
+            assert (select provider_receipt_id = 'receipt-one' from public.cs_gallery_voice_dispatches);
+          end $$;
+          SQL

@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import json
 import re
+import secrets
 import time
 
 PATH = "/api/internal/gallery/voice-speech"
@@ -59,11 +60,12 @@ def sign_request(c, payload, now_ms):
     if len(body) > MAX_BODY or type(now_ms) is not int or not 10**12 <= now_ms < 10**13:
         raise ValueError("Invalid Gallery bridge request")
     timestamp = str(now_ms)
+    nonce = secrets.token_hex(16)
     signature = _mac(c, "\n".join(("cs-gallery-speech-v1", "POST", c.url, c.deployment_id,
         c.site_commit, c.database_ref, c.occurrence_key, c.room_id, c.worker_version, c.approval_ref,
-        timestamp, _digest(body))))
+        timestamp, nonce, _digest(body))))
     return body, {"Content-Type": "application/json", "x-cs-gallery-time": timestamp,
-                  "x-cs-gallery-signature": signature}
+                  "x-cs-gallery-nonce": nonce, "x-cs-gallery-signature": signature}
 
 
 def verify_response(c, request_signature, body, response_signature):

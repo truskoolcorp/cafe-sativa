@@ -42,9 +42,9 @@ function validConfig(c: GalleryBridgeConfig) {
     canonical?.key === c.occurrenceKey && canonical.room === c.roomId && HEX.test(c.keyHex)
 }
 
-function signedBytes(c: GalleryBridgeConfig, timestamp: string, body: Uint8Array) {
+function signedBytes(c: GalleryBridgeConfig, timestamp: string, nonce: string, body: Uint8Array) {
   return ['cs-gallery-speech-v1','POST',c.origin+PATH,c.deploymentId,c.siteCommit,
-    c.approvedDatabaseRef,c.occurrenceKey,c.roomId,c.workerVersion,c.approvalRef,timestamp,sha(body)].join('\n')
+    c.approvedDatabaseRef,c.occurrenceKey,c.roomId,c.workerVersion,c.approvalRef,timestamp,nonce,sha(body)].join('\n')
 }
 
 async function readBody(request: Request): Promise<Uint8Array | null> {
@@ -69,13 +69,14 @@ export async function handleGallerySpeechBridge(request: Request, config: Galler
     if (!validConfig(c) || request.method !== 'POST' || request.url !== c.origin+PATH ||
         request.headers.get('content-type') !== 'application/json') return held()
     const timestamp = request.headers.get('x-cs-gallery-time') ?? ''
+    const nonce = request.headers.get('x-cs-gallery-nonce') ?? ''
     const signature = request.headers.get('x-cs-gallery-signature') ?? ''
     const fresh = () => /^[0-9]{13}$/.test(timestamp) && Number.isSafeInteger(deps.now()) &&
       Math.abs(deps.now() - Number(timestamp)) <= MAX_SKEW_MS
-    if (!HEX.test(signature) || !fresh()) return held()
+    if (!HEX.test(signature) || !/^[0-9a-f]{32}$/.test(nonce) || !fresh()) return held()
     const body = await readBody(request)
     if (!body || !fresh()) return held()
-    const expected = createHmac('sha256',Buffer.from(c.keyHex,'hex')).update(signedBytes(c,timestamp,body)).digest()
+    const expected = createHmac('sha256',Buffer.from(c.keyHex,'hex')).update(signedBytes(c,timestamp,nonce,body)).digest()
     if (!timingSafeEqual(expected,Buffer.from(signature,'hex'))) return held()
     const payload: unknown = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(body))
     const scope = {environment:'preview' as const,occurrenceKey:c.occurrenceKey,roomId:c.roomId,

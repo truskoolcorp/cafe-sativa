@@ -68,6 +68,7 @@ test('unauthenticated, tampered, cross-deployment, wrong host and stale requests
   for(const [req,c] of [
     [request(r,undefined,{'Content-Type':'application/json'}),config],
     [request(r,Buffer.from('{"action":"reserve","cue":"guided-look"}')),config],
+    [request(r,undefined,{...r.headers,'x-cs-gallery-nonce':'c'.repeat(32)}),config],
     [request(r),{...config,siteCommit:'c'.repeat(40)}],
     [request(r),{...config,environment:'production'}],
     [request(r),{...config,enabled:false}],
@@ -91,6 +92,9 @@ test('response authentication binds the exact request, and revoked approval prev
   const f=fixture(), r=signed({action:'reserve',cue:'first-look'})
   const resp=await handleGallerySpeechBridge(request(r),config,f.deps)
   const packet=await verified(resp.clone(),r.headers['x-cs-gallery-signature'])
+  const sameBody=signed({action:'reserve',cue:'first-look'})
+  assert.notEqual(sameBody.headers['x-cs-gallery-signature'],r.headers['x-cs-gallery-signature'])
+  assert.equal(await verified(resp.clone(),sameBody.headers['x-cs-gallery-signature']),null)
   assert.equal(await verified(resp,'a'.repeat(64)),null)
   f.revoke()
   assert.equal((await handleGallerySpeechBridge(request(signed({action:'consume',...packet})),config,f.deps)).status,404)

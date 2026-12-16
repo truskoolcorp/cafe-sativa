@@ -143,3 +143,13 @@ test('ambiguous provider or receipt write failure does not retry', async () => {
     assert.equal(f.rows.get(occurrence.key), null)
   }
 })
+
+test('an in-place allowance object change cannot replace the first verified reservation', async () => {
+  const mutable = { ...readiness, capacity: { ...readiness.capacity } }
+  const f = fixture({ readinessAt: i => {
+    if (i > 1) mutable.capacity.reservationRef = 'replacement'
+    return mutable
+  } })
+  assert.equal(await run(scope, f.deps), 'reconcile')
+  assert.equal(f.calls(), 0)
+})

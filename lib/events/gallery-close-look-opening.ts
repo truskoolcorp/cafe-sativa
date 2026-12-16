@@ -18,7 +18,7 @@ type Participant = Readonly<{
   authorizedFromMs: number
   authorizedUntilMs: number
 }>
-type Readiness = Readonly<{
+export type GalleryOpeningReadiness = Readonly<{
   approvalRef: string
   occurrenceKey: string
   roomId: string
@@ -45,7 +45,7 @@ type Dependencies = BookingReaders & Readonly<{
   // exact signed-in room/roster and already-authorized usage reservation.
   // The draft intentionally has no public endpoint or provider client.
   readApproval: () => Promise<Approval | null>
-  readReadiness: (occurrence: Occurrence) => Promise<Readiness | null>
+  readReadiness: (occurrence: Occurrence) => Promise<GalleryOpeningReadiness | null>
   worker: Parameters<typeof dispatchGalleryCloseLook>[1]['worker']
   now: () => number
 }>
@@ -59,7 +59,7 @@ const APPROVAL_KEYS = [
   'artworkSlug', 'displayPath', 'displaySha256', 'approvedVoiceId',
 ] as const
 
-function readyToOpen(approval: Approval, occurrence: Occurrence, evidence: Readiness | null, now: number) {
+function readyToOpen(approval: Approval, occurrence: Occurrence, evidence: GalleryOpeningReadiness | null, now: number) {
   if (!evidence || !instant(now) || !instant(evidence.observedAtMs) ||
       evidence.observedAtMs > now || now - evidence.observedAtMs > 30_000 ||
       evidence.observedAtMs < approval.doorsAtMs ||
@@ -111,6 +111,8 @@ export async function runProtectedGalleryOpening(scope: Scope, deps: Dependencie
     const evidence = await deps.readReadiness(occurrence)
     if (!readyToOpen(approval, occurrence, evidence, deps.now())) return 'held' as const
 
+    // Snapshot the reservation before another asynchronous reader can mutate its object.
+    const reservationRef = evidence!.capacity.reservationRef
     return await dispatchGalleryCloseLook(booking, {
       now: deps.now,
       ledger: galleryVoiceLedger(deps.db),
@@ -129,7 +131,7 @@ export async function runProtectedGalleryOpening(scope: Scope, deps: Dependencie
           }
           const final = await deps.readReadiness(target)
           if (!readyToOpen(approval, target, final, deps.now()) ||
-              final?.capacity.reservationRef !== evidence?.capacity.reservationRef) {
+              final?.capacity.reservationRef !== reservationRef) {
             throw Error('Gallery protected opening no longer ready')
           }
           // No retry or alternative provider. The dispatch adapter owns the

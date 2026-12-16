@@ -1,0 +1,248 @@
+-- Review fixture only: not an automatically applied migration.
+-- Validate on isolated PostgreSQL, then promote through the normal migration flow.
+create table public.cs_gallery_voice_dispatches (
+  occurrence_key text primary key check (
+    occurrence_key ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9]{1,16}$'
+  ),
+  reserved_at timestamptz not null default now(),
+  provider_receipt_id text check (
+    provider_receipt_id is null or
+    (length(provider_receipt_id) between 1 and 256 and btrim(provider_receipt_id) = provider_receipt_id)
+  )
+);
+
+alter table public.cs_gallery_voice_dispatches enable row level security;
+revoke all on table public.cs_gallery_voice_dispatches from public, anon, authenticated, service_role;
+grant select, insert (occurrence_key), update (provider_receipt_id)
+  on table public.cs_gallery_voice_dispatches to service_role;
+
+-- The adapter's compare-and-set protects ordinary writes. Enforce the same
+-- write-once guarantee in PostgreSQL so another privileged writer cannot
+-- clear a completed receipt and accidentally reclassify it as a pending hold.
+create function public.cs_gallery_voice_receipt_write_once()
+returns trigger
+language plpgsql
+set search_path = pg_catalog
+as $receipt$
+begin
+  if old.provider_receipt_id is not null and
+    new.provider_receipt_id is distinct from old.provider_receipt_id then
+    raise exception 'Gallery dispatch receipt cannot be replaced or cleared'
+      using errcode = '23514';
+  end if;
+  return new;
+end;
+$receipt$;
+
+create trigger cs_gallery_voice_receipt_write_once
+before update of provider_receipt_id on public.cs_gallery_voice_dispatches
+for each row execute function public.cs_gallery_voice_receipt_write_once();
+revoke all on function public.cs_gallery_voice_receipt_write_once()
+  from public, anon, authenticated, service_role;
+
+-- No audience policy, automatic lease expiry, deletion permission, or retry RPC.
+-- A reserved row without a receipt is a reconciliation hold, not permission to retry.
+
+-- Draft ballot store. The server must first authenticate an admitted guest,
+-- verify the authoritative booking and derive guest_ref from that session.
+-- These are opaque account IDs, never display names or caller-provided IDs.
+create table public.cs_gallery_close_look_ballots (
+  occurrence_key text not null references public.cs_gallery_voice_dispatches(occurrence_key),
+  guest_ref uuid not null,
+  round text not null check (round in ('first', 'second')),
+  choice text not null check (choice in ('saxophone', 'sunset', 'something-else')),
+  accepted_at_ms bigint not null check (accepted_at_ms > 0),
+  primary key (occurrence_key, guest_ref, round)
+);
+alter table public.cs_gallery_close_look_ballots enable row level security;
+revoke all on table public.cs_gallery_close_look_ballots from public, anon, authenticated, service_role;
+grant select on table public.cs_gallery_close_look_ballots to service_role;
+
+-- A single immutable aggregate snapshot, sealed after the second round.
+-- No audience or service_role table writes: only the scoped definer may seal.
+create table public.cs_gallery_close_look_ballot_seals (
+  occurrence_key text primary key references public.cs_gallery_voice_dispatches(occurrence_key),
+  sealed_at_ms bigint not null check (sealed_at_ms > 0),
+  counts jsonb not null
+);
+alter table public.cs_gallery_close_look_ballot_seals enable row level security;
+revoke all on table public.cs_gallery_close_look_ballot_seals from public, anon, authenticated, service_role;
+
+-- The database owns the clock and round selection. A server writer cannot
+-- manufacture an earlier acceptance time, replace a ballot or reopen voting.
+-- A provider submission receipt is necessary, but does not prove room audio.
+create function public.cs_record_gallery_close_look_ballot(
+  p_occurrence_key text,
+  p_guest_ref uuid,
+  p_expected_round text,
+  p_choice text
+)
+returns text
+language plpgsql
+security definer
+set search_path = pg_catalog
+as $ballot$
+declare
+  accepted_ms bigint;
+  elapsed_ms bigint;
+  vote_round text;
+  prior_choice text;
+begin
+  if p_occurrence_key is null or p_occurrence_key !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9]{1,16}$'
+     or p_guest_ref is null or p_expected_round is null or p_expected_round not in ('first', 'second')
+     or p_choice is null or p_choice not in ('saxophone', 'sunset', 'something-else') then
+    return 'invalid';
+  end if;
+  -- Serialize admission against the sealing transaction for this occurrence.
+  -- Recheck the database clock after the lock, not before a possible wait.
+  perform 1 from public.cs_gallery_voice_dispatches
+    where occurrence_key = p_occurrence_key and provider_receipt_id is not null for update;
+  if not found then return 'unavailable'; end if;
+  if exists (select 1 from public.cs_gallery_close_look_ballot_seals
+             where occurrence_key = p_occurrence_key) then return 'closed'; end if;
+
+  accepted_ms := floor(extract(epoch from clock_timestamp()) * 1000)::bigint;
+  elapsed_ms := accepted_ms - substring(p_occurrence_key from 38)::bigint;
+  if elapsed_ms >= 0 and elapsed_ms < 120000 then
+    vote_round := 'first';
+  elsif elapsed_ms >= 360000 and elapsed_ms < 600000 then
+    vote_round := 'second';
+  else
+    return 'closed';
+  end if;
+
+  -- Never reinterpret a delayed first-round request as a second-round vote.
+  if vote_round <> p_expected_round then return 'closed'; end if;
+
+  insert into public.cs_gallery_close_look_ballots
+    (occurrence_key, guest_ref, round, choice, accepted_at_ms)
+    values (p_occurrence_key, p_guest_ref, vote_round, p_choice, accepted_ms)
+    on conflict (occurrence_key, guest_ref, round) do nothing;
+  if found then return 'accepted'; end if;
+
+  select choice into prior_choice from public.cs_gallery_close_look_ballots
+    where occurrence_key = p_occurrence_key and guest_ref = p_guest_ref and round = vote_round;
+  if not found then return 'unavailable'; end if;
+  if prior_choice = p_choice then return 'already-recorded'; end if;
+  return 'conflict';
+end;
+$ballot$;
+
+revoke all on function public.cs_record_gallery_close_look_ballot(text, uuid, text, text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.cs_record_gallery_close_look_ballot(text, uuid, text, text) to service_role;
+
+-- Seal and return only aggregate totals. Both this and the ballot writer use
+-- the same occurrence row lock. A pre-close ballot transaction must finish
+-- before sealing; a writer that waits behind the seal cannot reopen voting.
+-- The sealed record survives worker restarts without exposing guest IDs.
+create function public.cs_seal_gallery_close_look_ballots(p_occurrence_key text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog
+as $seal$
+declare
+  current_ms bigint;
+  elapsed_ms bigint;
+  sealed_ms bigint;
+  aggregate_counts jsonb;
+begin
+  if p_occurrence_key is null or p_occurrence_key !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9]{1,16}$' then
+    return null;
+  end if;
+  perform 1 from public.cs_gallery_voice_dispatches
+    where occurrence_key = p_occurrence_key and provider_receipt_id is not null for update;
+  if not found then return null; end if;
+  current_ms := floor(extract(epoch from clock_timestamp()) * 1000)::bigint;
+  elapsed_ms := current_ms - substring(p_occurrence_key from 38)::bigint;
+  if elapsed_ms < 600000 or elapsed_ms >= 900000 then return null; end if;
+
+  select sealed_at_ms, counts into sealed_ms, aggregate_counts
+    from public.cs_gallery_close_look_ballot_seals where occurrence_key = p_occurrence_key;
+  if not found then
+    -- A complete, empty round has zero counts; a missing/failed read is null.
+    select jsonb_build_object(
+      'first', jsonb_build_object(
+        'saxophone', count(*) filter (where round = 'first' and choice = 'saxophone'),
+        'sunset', count(*) filter (where round = 'first' and choice = 'sunset'),
+        'something-else', count(*) filter (where round = 'first' and choice = 'something-else')),
+      'second', jsonb_build_object(
+        'saxophone', count(*) filter (where round = 'second' and choice = 'saxophone'),
+        'sunset', count(*) filter (where round = 'second' and choice = 'sunset'),
+        'something-else', count(*) filter (where round = 'second' and choice = 'something-else')))
+      into aggregate_counts
+      from public.cs_gallery_close_look_ballots where occurrence_key = p_occurrence_key;
+    sealed_ms := current_ms;
+    insert into public.cs_gallery_close_look_ballot_seals (occurrence_key, sealed_at_ms, counts)
+      values (p_occurrence_key, sealed_ms, aggregate_counts);
+  end if;
+
+  return jsonb_build_object('occurrenceKey', p_occurrence_key, 'sealedAtMs', sealed_ms, 'counts', aggregate_counts);
+end;
+$seal$;
+
+revoke all on function public.cs_seal_gallery_close_look_ballots(text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.cs_seal_gallery_close_look_ballots(text) to service_role;
+
+-- Reviewed audience question claims. Only a trusted server reader may present
+-- a room-scoped moderation decision to this service-role-only RPC. Keep
+-- question text, author identity and private handoff details out of the ledger.
+create table public.cs_gallery_close_look_question_claims (
+  occurrence_key text not null references public.cs_gallery_voice_dispatches(occurrence_key),
+  question_ref uuid not null,
+  reviewed_text_sha256 text not null check (reviewed_text_sha256 ~ '^[0-9a-f]{64}$'),
+  claimed_at_ms bigint not null check (claimed_at_ms > 0),
+  primary key (occurrence_key, question_ref)
+);
+alter table public.cs_gallery_close_look_question_claims enable row level security;
+revoke all on table public.cs_gallery_close_look_question_claims from public, anon, authenticated, service_role;
+
+-- At most two claims in the questions phase, including ambiguous submissions
+-- and failures. A claimant must never retry speech after an ambiguous result.
+create function public.cs_claim_gallery_close_look_question(
+  p_occurrence_key text,
+  p_question_ref uuid,
+  p_reviewed_text_sha256 text
+)
+returns text
+language plpgsql
+security definer
+set search_path = pg_catalog
+as $question$
+declare
+  current_ms bigint;
+  elapsed_ms bigint;
+  prior_hash text;
+begin
+  if p_occurrence_key is null or p_occurrence_key !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9]{1,16}$'
+     or p_question_ref is null or p_reviewed_text_sha256 is null
+     or p_reviewed_text_sha256 !~ '^[0-9a-f]{64}$' then return 'invalid'; end if;
+  perform 1 from public.cs_gallery_voice_dispatches
+    where occurrence_key = p_occurrence_key and provider_receipt_id is not null for update;
+  if not found then return 'unavailable'; end if;
+  current_ms := floor(extract(epoch from clock_timestamp()) * 1000)::bigint;
+  elapsed_ms := current_ms - substring(p_occurrence_key from 38)::bigint;
+  if elapsed_ms < 600000 or elapsed_ms >= 840000 then return 'closed'; end if;
+
+  select reviewed_text_sha256 into prior_hash
+    from public.cs_gallery_close_look_question_claims
+    where occurrence_key = p_occurrence_key and question_ref = p_question_ref;
+  if found then
+    if prior_hash = p_reviewed_text_sha256 then return 'already-claimed'; end if;
+    return 'conflict';
+  end if;
+  if (select count(*) from public.cs_gallery_close_look_question_claims
+      where occurrence_key = p_occurrence_key) >= 2 then return 'limit'; end if;
+
+  insert into public.cs_gallery_close_look_question_claims
+    (occurrence_key, question_ref, reviewed_text_sha256, claimed_at_ms)
+    values (p_occurrence_key, p_question_ref, p_reviewed_text_sha256, current_ms);
+  return 'claimed';
+end;
+$question$;
+
+revoke all on function public.cs_claim_gallery_close_look_question(text, uuid, text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.cs_claim_gallery_close_look_question(text, uuid, text) to service_role;

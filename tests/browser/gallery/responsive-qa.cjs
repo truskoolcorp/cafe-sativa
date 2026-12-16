@@ -96,6 +96,7 @@ function fixturePage(file, rows) {
     }) },
     '@radix-ui/react-slot': { Slot: () => null },
     'lucide-react': { Package: Icon, ArrowLeft: Icon },
+    '@/lib/content/public-rooms': publicRooms,
     '@/lib/content/venue-covers': { approvedVenueCovers: async () => ({ gallery: still }) },
     '@/components/ui/badge': { Badge },
     '@/components/events/RoomHero': roomHero,
@@ -105,7 +106,22 @@ function fixturePage(file, rows) {
   return exactSource(file, modules).default
 }
 
+function verifyCloseLookTimeline() {
+  const { closeLookState, closeLookVoteRound } = exactSource('lib/events/gallery-close-look.ts', {})
+  const starts = Date.parse('2026-12-19T19:00:00Z')
+  const minute = 60_000
+  assert.equal(closeLookState(starts, starts - 1).phase, 'waiting')
+  assert.equal(closeLookVoteRound(starts, starts), 'first')
+  assert.equal(closeLookVoteRound(starts, starts + 2 * minute), null)
+  assert.equal(closeLookVoteRound(starts, starts + 6 * minute), 'second')
+  assert.equal(closeLookVoteRound(starts, starts + 10 * minute), null)
+  assert.equal(closeLookState(starts, starts + 14 * minute).phase, 'close')
+  assert.equal(closeLookState(starts, starts + 15 * minute).phase, 'ended')
+  assert.equal(closeLookState(NaN, starts).phase, 'unavailable')
+}
+
 async function main() {
+  verifyCloseLookTimeline()
   const indexFile = 'app/gallery/page.tsx'
   const detailFile = 'app/gallery/[slug]/page.tsx'
   const layout = fs.readFileSync(path.join(source, 'app/globals.css'), 'utf8')
@@ -124,6 +140,7 @@ async function main() {
   const portraitDetail = renderToStaticMarkup(await fixturePage(detailFile, [portrait])({ params: { slug: portrait.slug } }))
   assert.match(gallery, /Digital art/)
   assert.match(gallery, /data-room-hero="gallery"/)
+  assert.match(gallery, /href="\/events\?category=gallery"[^>]*>See Gallery events<\/a>/)
   assert.match(gallery, /Zaria Solenne inside the Café Sativa Gallery/)
   assert.match(detail, /Digital art/)
   assert.match(gallery, /Some works in the Gallery are created wholly or partly with AI\./)

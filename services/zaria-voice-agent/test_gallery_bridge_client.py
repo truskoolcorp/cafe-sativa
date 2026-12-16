@@ -22,7 +22,7 @@ class Audio:
         self.closed = False
         self.calls = 0
         self.consumes = 0
-        self.publication = SimpleNamespace(sid="track-one")
+        self.publication = SimpleNamespace(sid="track-one",wait_for_subscription=AsyncMock())
 
     def abort(self):
         self.closed = True
@@ -99,6 +99,19 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         ctx.room.disconnect.assert_awaited_once()
         self.assertIsNone(await client.reserve("first-look"))
         self.assertEqual(client._request.await_count,3)
+
+    async def test_subscription_timeout_or_republication_never_confirms(self):
+        for failure in ("timeout","replacement"):
+            client,audio=GallerySpeechBridgeClient(CONFIG),Audio()
+            async def wait():
+                if failure=="timeout": raise TimeoutError("fixture")
+                audio.publication.sid="replaced"
+            audio.publication.wait_for_subscription.side_effect=wait
+            result,ctx=await self.attach_fixture(client,audio)
+            self.assertIsNone(result)
+            self.assertEqual(client._request.await_count,2)
+            self.assertTrue(audio.closed)
+            ctx.room.disconnect.assert_awaited_once()
 
     async def test_reserve_then_consumes_exact_claim_before_synthesis_boundary(self):
         client, audio = GallerySpeechBridgeClient(CONFIG), Audio()

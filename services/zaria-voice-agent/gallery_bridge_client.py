@@ -215,7 +215,26 @@ class GallerySpeechBridgeClient:
         try:
             attached = await attach_authorized_job(ctx,self._config.occurrence_key,start_ms,now_ms,
                                                   authorize_open=authorize_open)
-            if (not self._publish_permitted or not await self._confirm_track(attached.publication.sid)
+            # RTC publish can return before the provider's room-service read
+            # sees the track. Wait once for a real subscriber acknowledgment,
+            # not a second publish or confirmation attempt. This is not an
+            # audible-playback receipt; the server must still verify the track.
+            # https://docs.livekit.io/reference/python/livekit/rtc/track_publication/
+            initial_sid=attached.publication.sid
+            remaining=(start_ms+120_000-now_ms())/1000
+            if remaining<=0:
+                self._held=True
+                await close_failed_attachment()
+                return None
+            try:
+                async with asyncio.timeout(min(3,remaining)):
+                    await attached.publication.wait_for_subscription()
+            except TimeoutError:
+                self._held=True
+                await close_failed_attachment()
+                return None
+            if (not self._publish_permitted or attached.publication.sid!=initial_sid or
+                    now_ms()>=start_ms+120_000 or not await self._confirm_track(initial_sid)
                     or not attached.bind_confirmed_transport(self._participant_sid,self._worker_proof["trackSid"])):
                 self._held = True
                 await close_failed_attachment()

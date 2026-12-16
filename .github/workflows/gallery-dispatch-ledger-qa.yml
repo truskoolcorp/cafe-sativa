@@ -308,6 +308,7 @@ jobs:
 
           # Seal exactly one actual track; claim and consume that track's speech across competing service-role connections.
           db < tests/gallery-close-look-worker-speech.fixture.sql
+          db < tests/gallery-close-look-question-plan.fixture.sql
           pids=()
           for attempt in {1..8}; do
             db -c "set role service_role; select public.cs_confirm_gallery_worker_track('$startup_key','fixture-startup-race',repeat('a',64),'$startup_ref',repeat('b',64),repeat('c',64))" > "$run_dir/track-confirm-$attempt" &

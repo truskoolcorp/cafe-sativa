@@ -507,3 +507,54 @@ grant execute on function public.cs_consume_gallery_worker_speech(text,text,text
 -- their underlying cue/phase/question algorithms as owner-only primitives.
 revoke all on function public.cs_claim_gallery_close_look_speech(text,text,text,text,uuid,text) from service_role;
 revoke all on function public.cs_consume_gallery_close_look_speech(text,text,text,uuid,text,uuid,text) from service_role;
+
+-- Protected development only. Apply after gallery-voice-dispatch-ledger.draft.sql
+-- in disposable/authorized isolated databases; not a production migration.
+-- A read of a complete moderation decision is required by the server adapter;
+-- zero rows here alone do not mean the audience had no eligible questions.
+create function public.cs_read_gallery_worker_question_plan(
+  p_occurrence_key text,p_receipt_id text,p_binding_sha256 text,p_startup_ref uuid,
+  p_participant_sid_sha256 text,p_track_sid_sha256 text,p_questions jsonb
+) returns jsonb language plpgsql security definer set search_path=pg_catalog as $plan$
+declare
+  current_ms bigint;
+  starts_ms bigint;
+  tally jsonb;
+  question_count integer;
+  question jsonb;
+  compare_votes boolean;
+begin
+  if p_occurrence_key is null or p_occurrence_key !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9]{1,16}$'
+     or jsonb_typeof(p_questions) is distinct from 'array' then return null; end if;
+  question_count:=jsonb_array_length(p_questions);
+  if question_count>2 then return null; end if;
+  starts_ms:=substring(p_occurrence_key from 38)::bigint;
+  -- The read serializes with the question and speech claim owners so the
+  -- selected set cannot come from a partial concurrent snapshot.
+  perform 1 from public.cs_gallery_voice_dispatches where occurrence_key=p_occurrence_key
+    and provider_receipt_id=p_receipt_id for update;
+  if not found or not public.cs_gallery_worker_has_track(p_occurrence_key,p_receipt_id,p_binding_sha256,
+    p_startup_ref,p_participant_sid_sha256,p_track_sid_sha256) then return null; end if;
+  current_ms:=floor(extract(epoch from clock_timestamp())*1000)::bigint;
+  if current_ms<starts_ms+600000 or current_ms>=starts_ms+840000 then return null; end if;
+  select counts into tally from public.cs_gallery_close_look_ballot_seals where occurrence_key=p_occurrence_key
+    and sealed_at_ms>=starts_ms+600000 and sealed_at_ms<=current_ms;
+  if not found then return null; end if;
+  if (select count(*) from public.cs_gallery_close_look_question_claims where occurrence_key=p_occurrence_key)<>question_count
+     or (select count(distinct value->>'ref') from jsonb_array_elements(p_questions))<>question_count then return null; end if;
+  for question in select value from jsonb_array_elements(p_questions) loop
+    if jsonb_typeof(question) is distinct from 'object' then return null; end if;
+    if not (question ? 'ref' and question ? 'sha') or (select count(*) from jsonb_object_keys(question))<>2
+       or not exists(select 1 from public.cs_gallery_close_look_question_claims where occurrence_key=p_occurrence_key
+         and question_ref::text=question->>'ref' and reviewed_text_sha256=question->>'sha') then return null; end if;
+  end loop;
+  -- A seal is created only by the existing vetted aggregate RPC. No raw
+  -- counts, guest IDs, or question references leave this read boundary.
+  compare_votes:=exists(select 1 from jsonb_each_text(tally->'first') where value::bigint>0)
+    and exists(select 1 from jsonb_each_text(tally->'second') where value::bigint>0);
+  return jsonb_build_object('compare',compare_votes,'questionCount',question_count);
+end;
+$plan$;
+revoke all on function public.cs_read_gallery_worker_question_plan(text,text,text,uuid,text,text,jsonb)
+  from public,anon,authenticated,service_role;
+grant execute on function public.cs_read_gallery_worker_question_plan(text,text,text,uuid,text,text,jsonb) to service_role;

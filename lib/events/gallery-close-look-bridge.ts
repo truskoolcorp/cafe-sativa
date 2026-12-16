@@ -23,9 +23,17 @@ export type GalleryBridgeConfig = ProtectedScope & Readonly<{
 }>
 type StartupDeps = Parameters<typeof authorizeGalleryWorkerStartup>[2]
 type Reviewed = Omit<NonNullable<Awaited<ReturnType<SpeechDeps['readAuthorization']>>>,'worker'>
+type QuestionReview = Readonly<{
+  occurrenceKey:string; roomId:string; approvalRef:string; receiptId:string;
+  verifiedAtMs:number; complete:true;
+  // Complete scoped moderation review, not a count inferred from failure.
+  // Only already-reviewed and durably claimed question refs are eligible.
+  questions:readonly {ref:string;reviewedTextSha256:string}[]
+}>
 type Deps = Omit<SpeechDeps,'readAuthorization'> & BookingDeps & Readonly<{
   readApproval: () => Promise<Approval | null>
   readAuthorization: (cue:Cue) => Promise<Reviewed|null>
+  readQuestionReview?: () => Promise<QuestionReview|null>
   // Configured by the protected deployment, not by worker requests.
   startup?: Pick<StartupDeps,'dispatchService'|'roomService'|'readAdmissions'|'readCapacity'> &
     Pick<Parameters<typeof authorizeGalleryWorkerStartup>[0],'agentName'|'agentDeployment'>
@@ -34,6 +42,7 @@ const ref = (v: unknown): v is string => typeof v === 'string' && /^[\x21-\x7e]{
 const sha = (v: Uint8Array | string) => createHash('sha256').update(v).digest('hex')
 const cues = ['first-look','guided-look','second-look','tally','question-1','question-2','question-fallback','close']
 const isCue = (v: unknown): v is Cue => typeof v === 'string' && cues.includes(v)
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const exact = (v: unknown, keys: string[]): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v,k))
 const proof = (v:unknown):v is GalleryWorkerSpeechProof => exact(v,['jobId','startupRef','participantSid','trackSid']) &&
@@ -120,6 +129,35 @@ export async function handleGallerySpeechBridge(request: Request, config: Galler
     } else if (exact(payload,['action','worker']) && payload.action==='confirm' && proof(payload.worker)) {
       response=await authorizeGalleryWorkerStartup(workerScope,{action:'confirm',...payload.worker},workerDeps)
       if (!response) return held()
+    } else if (exact(payload,['action','worker']) && payload.action==='questions' && proof(payload.worker)) {
+      const bound=await readGalleryWorkerSpeechBinding(workerScope,payload.worker,workerDeps)
+      if (!bound || !bound.ready() || !fresh() || !deps.readQuestionReview) return held()
+      const inQuestions=()=>deps.now()>=bound.booking.startsAtMs+600000 && deps.now()<bound.booking.startsAtMs+840000
+      if (!inQuestions()) return held()
+      const review=await deps.readQuestionReview()
+      const reviewFresh=()=>!!review && Number.isSafeInteger(review.verifiedAtMs) &&
+        review.verifiedAtMs>=bound.booking.startsAtMs+600000 &&
+        review.verifiedAtMs<=deps.now() && deps.now()-review.verifiedAtMs<=30000
+      if (!review || review.complete!==true || review.occurrenceKey!==c.occurrenceKey || review.roomId!==c.roomId ||
+          review.approvalRef!==c.approvalRef || review.receiptId!==bound.receiptId || !reviewFresh() ||
+          !Array.isArray(review.questions) || review.questions.length>2 || !review.questions.every(q=>
+            q && typeof q.ref==='string' && UUID.test(q.ref) && typeof q.reviewedTextSha256==='string' && HEX.test(q.reviewedTextSha256)) ||
+          new Set(review.questions.map(q=>q.ref)).size!==review.questions.length || !inQuestions() || !fresh()) return held()
+      const questions=review.questions.map(q=>({ref:q.ref,sha:q.reviewedTextSha256}))
+      // This read-only RPC rechecks the sealed track, ballot seal and exact
+      // durable question claims. A failed or incomplete review is NOT silence.
+      const {data,error}=await deps.db.rpc('cs_read_gallery_worker_question_plan',{
+        ...bound.common,p_startup_ref:bound.worker.startupRef,p_participant_sid_sha256:bound.worker.participantSidSha256,
+        p_track_sid_sha256:bound.worker.trackSidSha256,p_questions:questions,
+      })
+      if (error || !exact(data,['compare','questionCount']) || typeof data.compare!=='boolean' ||
+          data.questionCount!==questions.length || !inQuestions() || !fresh() || !reviewFresh()) return held()
+      // Never send raw questions, IDs, counts or rationale to the worker.
+      const final=await readGalleryWorkerSpeechBinding(workerScope,payload.worker,workerDeps)
+      if (!final || !final.ready() || !fresh() || !inQuestions() || !reviewFresh() ||
+          final.common.p_binding_sha256!==bound.common.p_binding_sha256 || final.receiptId!==bound.receiptId) return held()
+      response={cues:[...(data.compare?['tally']:[]),...(questions.length===0?['question-fallback']:
+        questions.length===1?['question-1']:['question-1','question-2'])]}
     } else if (exact(payload,['action','cue','worker']) && payload.action === 'reserve' && isCue(payload.cue) && proof(payload.worker)) {
       response = await reserveGallerySpeech(scope,payload.cue,protectedDeps(payload.worker))
       if (!response) return held()

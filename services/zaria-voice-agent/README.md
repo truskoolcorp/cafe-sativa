@@ -81,3 +81,9 @@ authorize a deployment. Do not select a shared LiveKit project, disable shared
 Vercel protection, add keys to CI, or upload a generated avatar. An isolated
 host address, signed QA admission and owner-approved capped provider canary
 remain separate gates. Keep detailed payload and transcript logging off.
+
+## Separate shared Gallery audio candidate (not registered or deployed)
+
+`shared_gallery_audio.py` is a protected event-only output adapter for the 15-minute close-looking program. It uses a single LiveKit room audio track, with no automatic input subscription, and the same exact Bree / eleven_v4 PCM transport. The opening job adapter requires current server authorization before connection and again before publishing the track; only current, durably claimed, time-bounded cues may invoke synthesis. A revoked, timed-out, interrupted or ambiguous cue clears queued audio and holds further speech. No automatic voice substitution, provider retries, private memory reuse or one-to-one agent changes. Local playout is not evidence that an attendee heard it. The deployment entrypoint and Dockerfile remain unchanged.
+
+`test_shared_gallery_audio.py` checks clock, duplicate, scope, revocation and failure handling. `local_gallery_rtc_qa.py` uses ONLY disposable local WebRTC and synthetic PCM: two distinct subscriber identities must hear the same single track, with no duplicate cue. It does NOT prove actual authorization, real provider speech, signed-in viewer behavior or a hosted rehearsal. The future event worker needs the exact protected admission and durable cue-claim bridge, bounded signed grant, verified current room-scoped moderator, independent allowance and viewer receipts from #390 before protected activation. Do not deploy the historical worker stack or register this as a new hosted agent from this draft. Docs: https://docs.livekit.io/reference/python/livekit/rtc/audio_source/ and https://docs.livekit.io/agents/server/job/.

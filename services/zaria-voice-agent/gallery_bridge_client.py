@@ -101,6 +101,7 @@ class GallerySpeechBridgeClient:
         self._confirm_attempted = False
         self._worker_proof = None
         self._attached = None
+        self._question_plan_attempted = False
 
     async def _request(self, payload):
         # Dedicated bounded session, no redirects, ambient proxy, cookies,
@@ -268,6 +269,27 @@ class GallerySpeechBridgeClient:
         # SharedGalleryAudio.speak_prepared performs the independent exact
         # claim, phase and approved-text hash validation before consumption.
         return result
+
+    async def question_plan(self):
+        """Read one exact authenticated plan. Empty/denied is never fallback."""
+        if self._held or self._active or self._question_plan_attempted or self._worker_proof is None or self._attached is None or self._attached.closed:
+            return None
+        self._question_plan_attempted = True
+        self._active = True
+        try:
+            result = await self._request({"action":"questions","worker":dict(self._worker_proof)})
+            if type(result) is dict and set(result)=={"cues"} and type(result["cues"]) is list:
+                cues=tuple(result["cues"])
+                allowed=(("question-fallback",),("question-1",),("question-1","question-2"))
+                if cues in allowed or any(cues==("tally",)+option for option in allowed):
+                    return cues
+            self._held=True
+            return None
+        except BaseException:
+            self._held=True
+            raise
+        finally:
+            self._active=False
 
     async def consume(self, claim, speech):
         if (self._held or self._worker_proof is None or claim.occurrence_key != self._config.occurrence_key

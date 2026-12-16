@@ -127,6 +127,18 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await client.consume(CLAIM,PACKET["speech"]))
         self.assertEqual(client._request.await_count,2)
 
+    async def test_question_plan_is_exact_and_one_shot(self):
+        for value, expected in [({"cues":["tally","question-1","question-2"]},("tally","question-1","question-2")),
+                                ({"cues":["question-fallback"]},("question-fallback",)),
+                                (None,None),({"cues":[]},None),({"cues":["question-2"]},None),
+                                ({"cues":["question-1","question-fallback"]},None)]:
+            client,audio=GallerySpeechBridgeClient(CONFIG),Audio()
+            await self.attach_fixture(client,audio)
+            client._request=AsyncMock(return_value=value)
+            self.assertEqual(await client.question_plan(),expected)
+            self.assertIsNone(await client.question_plan())
+            client._request.assert_awaited_once_with({"action":"questions","worker":PROOF})
+
     async def test_ambiguous_reserve_stops_without_consume_or_retry(self):
         client, audio = GallerySpeechBridgeClient(CONFIG), Audio()
         await self.attach_fixture(client,audio)

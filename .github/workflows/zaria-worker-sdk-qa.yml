@@ -23,15 +23,18 @@ jobs:
       - run: python -m pip install --disable-pip-version-check -r requirements.txt
       - name: Verify real SDK wiring and synthetic turn lifecycle
         run: |
-          python -m unittest -v test_pilot test_shared_gallery_audio test_gallery_bridge_client
+          python -m unittest -v test_pilot test_shared_gallery_audio test_gallery_bridge_client test_gallery_event_runner
           python - <<'PY'
           import inspect
           import aiohttp
           from livekit import rtc
-          from livekit.agents import Agent, AgentSession, StopResponse, WorkerOptions, room_io
+          from livekit.agents import Agent, AgentSession, StopResponse, WorkerOptions, room_io, JobContext
           from livekit.plugins import deepgram, silero
           import agent
           assert callable(agent.entrypoint)
+          from gallery_event_runner import run_gallery_job
+          assert callable(run_gallery_job)
+          inspect.signature(JobContext.shutdown).bind(None, reason="fixture-close")
           assert issubclass(StopResponse, Exception)
           inspect.signature(Agent.on_user_turn_completed).bind(None, None, None)
           inspect.signature(AgentSession).bind(stt=None, vad=None, preemptive_generation=False)

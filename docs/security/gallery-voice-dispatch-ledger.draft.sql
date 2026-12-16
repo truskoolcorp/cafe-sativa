@@ -246,3 +246,129 @@ $question$;
 revoke all on function public.cs_claim_gallery_close_look_question(text, uuid, text)
   from public, anon, authenticated, service_role;
 grant execute on function public.cs_claim_gallery_close_look_question(text, uuid, text) to service_role;
+
+-- Protected shared-speech ledger. This extends the disposable draft only.
+-- One authorization per cue, bound to the exact dispatch and approved text.
+create table public.cs_gallery_close_look_speech_claims (
+  occurrence_key text not null references public.cs_gallery_voice_dispatches(occurrence_key),
+  cue text not null check (cue in ('first-look','guided-look','second-look','tally','question-1','question-2','question-fallback','close')),
+  claim_ref uuid not null unique default gen_random_uuid(),
+  provider_receipt_id text not null check (length(provider_receipt_id) between 1 and 256),
+  speech_sha256 text not null check (speech_sha256 ~ '^[0-9a-f]{64}$'),
+  question_ref uuid,
+  question_sha256 text,
+  claimed_at_ms bigint not null,
+  expires_at_ms bigint not null,
+  consumed_at_ms bigint,
+  primary key (occurrence_key, cue),
+  unique (occurrence_key, question_ref),
+  foreign key (occurrence_key, question_ref)
+    references public.cs_gallery_close_look_question_claims(occurrence_key, question_ref),
+  check (expires_at_ms > claimed_at_ms),
+  check (consumed_at_ms is null or (consumed_at_ms >= claimed_at_ms and consumed_at_ms < expires_at_ms)),
+  check ((cue in ('question-1','question-2') and question_ref is not null and question_sha256 is not null
+          and question_sha256 ~ '^[0-9a-f]{64}$')
+      or (cue not in ('question-1','question-2') and question_ref is null and question_sha256 is null))
+);
+alter table public.cs_gallery_close_look_speech_claims enable row level security;
+revoke all on table public.cs_gallery_close_look_speech_claims from public, anon, authenticated, service_role;
+
+-- Neither RPC authenticates a worker or verifies canonical text on its own.
+-- The protected server must independently verify the scope, approved output,
+-- current moderation and exact worker before each call. No guest endpoint.
+create function public.cs_claim_gallery_close_look_speech(
+  p_occurrence_key text, p_receipt_id text, p_cue text, p_speech_sha256 text,
+  p_question_ref uuid, p_question_sha256 text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog
+as $speech$
+declare
+  current_ms bigint;
+  start_ms bigint;
+  opens_ms bigint;
+  closes_ms bigint;
+  claimed_ref uuid;
+begin
+  if p_occurrence_key is null or p_occurrence_key !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9]{1,16}$'
+     or p_receipt_id is null or length(p_receipt_id) not between 1 and 256 or btrim(p_receipt_id) <> p_receipt_id
+     or p_speech_sha256 is null or p_speech_sha256 !~ '^[0-9a-f]{64}$'
+     or p_cue is null or p_cue not in ('first-look','guided-look','second-look','tally','question-1','question-2','question-fallback','close')
+     then return null; end if;
+  -- Serialize across competing workers and all cues for the occurrence.
+  perform 1 from public.cs_gallery_voice_dispatches
+   where occurrence_key = p_occurrence_key and provider_receipt_id = p_receipt_id for update;
+  if not found then return null; end if;
+  current_ms := floor(extract(epoch from clock_timestamp()) * 1000)::bigint;
+  start_ms := substring(p_occurrence_key from 38)::bigint;
+  select a,b into opens_ms,closes_ms from (values
+      ('first-look',0,120000),('guided-look',120000,360000),('second-look',360000,600000),
+      ('tally',600000,840000),('question-1',600000,840000),('question-2',600000,840000),
+      ('question-fallback',600000,840000),('close',840000,900000)
+  ) as windows(cue,a,b) where cue=p_cue;
+  if current_ms < start_ms+opens_ms or current_ms >= start_ms+closes_ms then return null; end if;
+  if p_cue in ('question-1','question-2') then
+    if p_question_ref is null or p_question_sha256 is null or p_question_sha256 !~ '^[0-9a-f]{64}$'
+       or not exists (select 1 from public.cs_gallery_close_look_question_claims
+          where occurrence_key=p_occurrence_key and question_ref=p_question_ref and reviewed_text_sha256=p_question_sha256)
+       or exists (select 1 from public.cs_gallery_close_look_speech_claims
+          where occurrence_key=p_occurrence_key and (cue='question-fallback' or question_ref=p_question_ref))
+       or (p_cue='question-2' and not exists (select 1 from public.cs_gallery_close_look_speech_claims
+          where occurrence_key=p_occurrence_key and cue='question-1' and consumed_at_ms is not null))
+       then return null; end if;
+  else
+    if p_question_ref is not null or p_question_sha256 is not null then return null; end if;
+    -- A reserved reviewed question or answer cannot be replaced by a fallback.
+    if p_cue='question-fallback' and (exists (select 1 from public.cs_gallery_close_look_question_claims
+           where occurrence_key=p_occurrence_key)
+        or exists (select 1 from public.cs_gallery_close_look_speech_claims
+           where occurrence_key=p_occurrence_key and cue in ('question-1','question-2')))
+       then return null; end if;
+    if p_cue='tally' and not exists (select 1 from public.cs_gallery_close_look_ballot_seals
+           where occurrence_key=p_occurrence_key) then return null; end if;
+  end if;
+  insert into public.cs_gallery_close_look_speech_claims
+    (occurrence_key,cue,provider_receipt_id,speech_sha256,question_ref,question_sha256,claimed_at_ms,expires_at_ms)
+    values(p_occurrence_key,p_cue,p_receipt_id,p_speech_sha256,p_question_ref,p_question_sha256,current_ms,start_ms+closes_ms)
+    on conflict (occurrence_key,cue) do nothing returning claim_ref into claimed_ref;
+  -- Never return an old claim to a retry or a second worker.
+  if not found then return null; end if;
+  return jsonb_build_object('occurrenceKey',p_occurrence_key,'cue',p_cue,'claimRef',claimed_ref,
+    'speechSha256',p_speech_sha256,'expiresAtMs',start_ms+closes_ms);
+end;
+$speech$;
+revoke all on function public.cs_claim_gallery_close_look_speech(text,text,text,text,uuid,text)
+ from public, anon, authenticated, service_role;
+grant execute on function public.cs_claim_gallery_close_look_speech(text,text,text,text,uuid,text) to service_role;
+
+-- Consume before synthesizing. An ambiguous response, crash or expired claim
+-- is not renewable. Never use this boolean as an audible-playback receipt.
+create function public.cs_consume_gallery_close_look_speech(
+  p_occurrence_key text, p_receipt_id text, p_cue text, p_claim_ref uuid, p_speech_sha256 text,
+  p_question_ref uuid, p_question_sha256 text
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = pg_catalog
+as $consume$
+declare
+  current_ms bigint;
+begin
+  perform 1 from public.cs_gallery_voice_dispatches
+   where occurrence_key=p_occurrence_key and provider_receipt_id=p_receipt_id for update;
+  if not found then return false; end if;
+  current_ms := floor(extract(epoch from clock_timestamp()) * 1000)::bigint;
+  update public.cs_gallery_close_look_speech_claims set consumed_at_ms=current_ms
+   where occurrence_key=p_occurrence_key and cue=p_cue and claim_ref=p_claim_ref
+     and provider_receipt_id=p_receipt_id and speech_sha256=p_speech_sha256
+     and question_ref is not distinct from p_question_ref and question_sha256 is not distinct from p_question_sha256
+     and consumed_at_ms is null and claimed_at_ms<=current_ms and current_ms<expires_at_ms;
+  return found;
+end;
+$consume$;
+revoke all on function public.cs_consume_gallery_close_look_speech(text,text,text,uuid,text,uuid,text)
+ from public, anon, authenticated, service_role;
+grant execute on function public.cs_consume_gallery_close_look_speech(text,text,text,uuid,text,uuid,text) to service_role;

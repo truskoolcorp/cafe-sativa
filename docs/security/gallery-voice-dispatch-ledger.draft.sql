@@ -1266,3 +1266,115 @@ $admission$;
 revoke all on function public.cs_gallery_runtime_admission_access(jsonb,text,uuid,uuid,bigint,text)
   from public,anon,authenticated,service_role;
 grant execute on function public.cs_gallery_runtime_admission_access(jsonb,text,uuid,uuid,bigint,text) to service_role;
+
+
+-- Owner-only, separately verified provider settings evidence. The bounded
+-- receipt must be from the exact isolated project, never an env assertion.
+create table public.cs_gallery_runtime_room_policy (
+  approval_ref text primary key references public.cs_gallery_runtime_approvals(approval_ref),
+  provider_project_id text not null check(provider_project_id='p_3osfgx4izvq'),
+  provider_url text not null check(provider_url='wss://cafe-sativa-zaria-qa-fxp9gysz.livekit.cloud'),
+  auto_create_enabled boolean not null check(auto_create_enabled=false),
+  explicit_dispatch_required boolean not null check(explicit_dispatch_required=true),
+  evidence_ref text not null check(length(btrim(evidence_ref)) between 1 and 256),
+  verified_at_ms bigint not null,
+  valid_until_ms bigint not null check(valid_until_ms>verified_at_ms and valid_until_ms<=verified_at_ms+1800000),
+  revoked_at_ms bigint
+);
+create table public.cs_gallery_runtime_room_lifecycle (
+  approval_ref text primary key references public.cs_gallery_runtime_approvals(approval_ref),
+  claim_ref uuid not null unique,
+  claimed_at_ms bigint not null,
+  doors_at_ms bigint not null,
+  starts_at_ms bigint not null,
+  closes_at_ms bigint not null,
+  provider_room_sid text check(provider_room_sid is null or provider_room_sid ~ '^RM_[A-Za-z0-9_-]{1,125}$'),
+  close_claimed_at_ms bigint,
+  closed_confirmed_at_ms bigint,
+  check(doors_at_ms<=starts_at_ms and starts_at_ms-doors_at_ms<=900000 and closes_at_ms-starts_at_ms=900000),
+  check(closed_confirmed_at_ms is null or close_claimed_at_ms is not null)
+);
+alter table public.cs_gallery_runtime_room_policy enable row level security;
+alter table public.cs_gallery_runtime_room_lifecycle enable row level security;
+revoke all on table public.cs_gallery_runtime_room_policy,public.cs_gallery_runtime_room_lifecycle
+  from public,anon,authenticated,service_role;
+
+create function public.cs_gallery_runtime_room_lifecycle_access(p_scope jsonb,p_action text,p_room_sid text)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $lifecycle$
+declare n bigint; doors bigint; starts bigint; closes bigint;
+  c public.cs_gallery_runtime_approvals%rowtype; l public.cs_gallery_runtime_room_lifecycle%rowtype;
+  policy_ok boolean; source_ok boolean; closing_due boolean;
+begin
+  if p_action is null or p_action not in ('read','claim-open','record-open','claim-close','record-closed')
+    or p_scope is null or p_scope->>'databaseRef'='nwfxvhqbjtfvoopcadff'
+    or (p_action='record-open' and (p_room_sid is null or p_room_sid !~ '^RM_[A-Za-z0-9_-]{1,125}$'))
+    or (p_action<>'record-open' and p_room_sid is not null) then return null; end if;
+  -- Serialize against admission's existing approval FOR SHARE lock. Only a
+  -- unique provider claim winner gets a mutation result; no lease expiry.
+  select * into c from public.cs_gallery_runtime_approvals
+    where approval_ref=p_scope->>'approvalRef' and occurrence_key=p_scope->>'occurrenceKey'
+      and room_id=p_scope->>'roomId' and database_ref=p_scope->>'databaseRef'
+      and deployment_id=p_scope->>'deploymentId' and site_commit=p_scope->>'siteCommit'
+      and worker_version=p_scope->>'workerVersion' and agent_name=p_scope->>'agentName'
+      and agent_deployment=p_scope->>'agentDeployment' for update;
+  if not found then return null; end if;
+  n:=floor(extract(epoch from clock_timestamp())*1000)::bigint;
+  select * into l from public.cs_gallery_runtime_room_lifecycle where approval_ref=c.approval_ref for update;
+  if l.claim_ref is not null then
+    doors:=l.doors_at_ms; starts:=l.starts_at_ms; closes:=l.closes_at_ms;
+  else
+    if coalesce(c.approval->>'doorsAtMs','') !~ '^[0-9]{1,15}$'
+      or coalesce(c.approval->>'startsAtMs','') !~ '^[0-9]{1,15}$'
+      or coalesce(c.approval->>'closesAtMs','') !~ '^[0-9]{1,15}$' then return null; end if;
+    doors:=(c.approval->>'doorsAtMs')::bigint; starts:=(c.approval->>'startsAtMs')::bigint; closes:=(c.approval->>'closesAtMs')::bigint;
+  end if;
+  if doors<=0 or doors>starts or starts-doors>900000 or closes-starts<>900000
+    or c.occurrence_key !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9]{1,16}$'
+    or c.occurrence_key not like ('%-'||starts::text) or c.room_id<>('cs-gallery-close-look-'||c.occurrence_key) then return null; end if;
+  closing_due:=n>=closes or c.revoked_at_ms is not null or c.valid_until_ms<=n;
+  policy_ok:=exists(select 1 from public.cs_gallery_runtime_room_policy p where p.approval_ref=c.approval_ref
+    and p.revoked_at_ms is null and p.verified_at_ms<=n and p.valid_until_ms>greatest(n,closes)
+    and p.auto_create_enabled=false and p.explicit_dispatch_required=true);
+  source_ok:=c.valid_until_ms>closes and not closing_due and (select count(*) from public.cs_gallery_runtime_readbacks r
+    where r.approval_ref=c.approval_ref and r.revoked_at_ms is null and r.verified_at_ms<=n and r.valid_until_ms>n)=3;
+  closing_due:=closing_due or (l.claim_ref is not null and (not policy_ok or not source_ok));
+  if p_action='claim-open' then
+    if l.claim_ref is not null or not policy_ok or not source_ok or n<doors or n>=starts then return null; end if;
+    insert into public.cs_gallery_runtime_room_lifecycle(approval_ref,claim_ref,claimed_at_ms,doors_at_ms,starts_at_ms,closes_at_ms)
+      values(c.approval_ref,gen_random_uuid(),n,doors,starts,closes) returning * into l;
+  elsif p_action='record-open' then
+    if l.claim_ref is null or l.close_claimed_at_ms is not null or l.closed_confirmed_at_ms is not null
+      or (l.provider_room_sid is not null and l.provider_room_sid<>p_room_sid) then return null; end if;
+    update public.cs_gallery_runtime_room_lifecycle set provider_room_sid=p_room_sid where approval_ref=c.approval_ref returning * into l;
+  elsif p_action='claim-close' then
+    if l.claim_ref is null or l.close_claimed_at_ms is not null or not closing_due
+      or (l.provider_room_sid is null and n<l.claimed_at_ms+30000) then return null; end if;
+    update public.cs_gallery_runtime_room_lifecycle set close_claimed_at_ms=n where approval_ref=c.approval_ref returning * into l;
+  elsif p_action='record-closed' then
+    if l.close_claimed_at_ms is null then return null; end if;
+    update public.cs_gallery_runtime_room_lifecycle set closed_confirmed_at_ms=coalesce(closed_confirmed_at_ms,n)
+      where approval_ref=c.approval_ref returning * into l;
+  end if;
+  return jsonb_build_object('doorsAtMs',doors,'startsAtMs',starts,'closesAtMs',closes,
+    'canOpen',source_ok and policy_ok and l.claim_ref is null and n>=doors and n<starts,
+    'mustClose',closing_due,'policyVerified',policy_ok,'claimRef',l.claim_ref,'roomSid',l.provider_room_sid,
+    'closing',l.close_claimed_at_ms is not null,'closed',l.closed_confirmed_at_ms is not null);
+end;
+$lifecycle$;
+revoke all on function public.cs_gallery_runtime_room_lifecycle_access(jsonb,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.cs_gallery_runtime_room_lifecycle_access(jsonb,text,text) to service_role;
+
+-- Keep admission and closure mutually serialized under the same approval lock.
+create function public.cs_gallery_runtime_lifecycle_admission_access(p_scope jsonb,p_action text,p_account uuid,
+  p_session uuid,p_jwt_exp_ms bigint,p_provider_sid text)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $lifecycle_admission$
+declare state jsonb;
+begin
+  state:=public.cs_gallery_runtime_room_lifecycle_access(p_scope,'read',null);
+  if state is null or state->>'roomSid' is null or state->>'policyVerified'<>'true'
+    or state->>'mustClose'<>'false' or state->>'closing'<>'false' or state->>'closed'<>'false' then return null; end if;
+  return public.cs_gallery_runtime_admission_access(p_scope,p_action,p_account,p_session,p_jwt_exp_ms,p_provider_sid);
+end;
+$lifecycle_admission$;
+revoke all on function public.cs_gallery_runtime_lifecycle_admission_access(jsonb,text,uuid,uuid,bigint,text) from public,anon,authenticated,service_role;
+grant execute on function public.cs_gallery_runtime_lifecycle_admission_access(jsonb,text,uuid,uuid,bigint,text) to service_role;

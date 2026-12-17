@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import type { GalleryBridgeConfig } from './gallery-close-look-bridge.ts'
 import { CLOSE_LOOK_DURATION_MS } from './gallery-close-look.ts'
+import { galleryClosedLedgerEvidence } from './gallery-close-look-close-evidence.ts'
 
 export type GalleryRoomScope=Readonly<{approvalRef:string;occurrenceKey:string;roomId:string;databaseRef:string;deploymentId:string;
   siteCommit:string;workerVersion:string;agentName:string;agentDeployment:string}>
@@ -105,11 +106,11 @@ const LIFECYCLE_STATUS=new Set(['held','not-opened','foreign-room-held','closed'
 // A deployment-protection response, proxy page, stale response or unrelated
 // successful request must not count as a lifecycle receipt. Bind the small
 // server result to the authenticated request signature, not just HTTP 200.
-export function galleryLifecycleResponse(req:Request,key:string,status:string){
+export function galleryLifecycleResponse(req:Request,key:string,status:string,evidence?:unknown){
   if(!LIFECYCLE_STATUS.has(status)||! /^[0-9a-f]{64}$/.test(key))return new Response(null,{status:404,headers:{'Cache-Control':'no-store'}})
   const requestSignature=req.headers.get('x-cs-gallery-signature')??''
   if(!/^[0-9a-f]{64}$/.test(requestSignature))return new Response(null,{status:404,headers:{'Cache-Control':'no-store'}})
-  const body=JSON.stringify({status})
+  const body=JSON.stringify(status==='closed'?{status,ledgerEvidence:galleryClosedLedgerEvidence(evidence)}:{status})
   const mac=createHmac('sha256',Buffer.from(key,'hex')).update(['cs-gallery-lifecycle-response-v1',requestSignature,createHash('sha256').update(body).digest('hex')].join('\n')).digest('hex')
   return new Response(body,{headers:{'Content-Type':'application/json','Cache-Control':'no-store','x-cs-gallery-response':mac}})
 }

@@ -47,6 +47,13 @@ export async function POST(req:Request){
           return {receiptId:receipt.id}
         }}})
     })
-    return galleryLifecycleResponse(req,key,result)
+    // Closure is independently observed by the lifecycle gate. A failed
+    // ledger read must not erase that fact or look like zero participation.
+    let evidence:unknown=null
+    if(result==='closed')try{
+      const {data,error}=await db.rpc('cs_read_gallery_closed_ledger_evidence',{p_scope:scope})
+      if(!error)evidence=data
+    }catch{/* explicitly unavailable */}
+    return galleryLifecycleResponse(req,key,result,evidence)
   }catch{return held()}
 }

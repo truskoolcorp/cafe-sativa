@@ -37,8 +37,8 @@ const digestId=id=>createHash('sha256').update(JSON.stringify(id)).digest('hex')
 const publication={trackName:'cafe-sativa-zaria-gallery-event',trackSid:'TR_verified'},participant={sid:'PA_verified'}
 const audioBinding={participantSha256:digestId(participant.sid),trackSha256:digestId(publication.trackSid)}
 const firstState={role:'guest',round:'first',questionOpen:true,handoffOpen:false,phase:'first-look',validForMs:25000,audioValidForMs:25000,artwork,audioBinding}
-function fixture({deny=false,activities=false,tamper=false}={}){
-  const nodes=new Map(),calls=[],timers=new Map(),revoked=[];let timer=0,room,monotonic=0,state=firstState
+function fixture({deny=false,activities=false,tamper=false,stateHeld=false}={}){
+  const nodes=new Map(),calls=[],timers=new Map(),revoked=[];let timer=0,room,monotonic=0,state=firstState,holdState=stateHeld
   const node=id=>{if(!nodes.has(id))nodes.set(id,{value:id==='volume'?'0.8':'',checked:false,events:{},children:[],
     addEventListener(k,f){this.events[k]=f},append(...x){this.children.push(...x)},remove(){this.removed=true},replaceChildren(){this.children=[]},removeAttribute(key){delete this[key]},async decode(){}});return nodes.get(id)}
   const token='e30.'+Buffer.from(JSON.stringify({iss:config.databaseUrl+'/auth/v1',role:'authenticated',aud:'authenticated',
@@ -53,12 +53,12 @@ function fixture({deny=false,activities=false,tamper=false}={}){
     setTimeout:(fn,ms)=>{timers.set(++timer,{fn,ms});return timer},clearTimeout:id=>timers.delete(id),
     fetch:async(url,options)=>{const body=options.body?JSON.parse(options.body):null;calls.push([url,body,options.credentials]);
       if(url===artwork.path)return new Response(tamper?new TextEncoder().encode('RIFFxxxxWEBPchanged'):artBytes,{headers:{'content-type':'image/webp'}})
-      if(url.endsWith('/audience-interaction'))return {ok:true,json:async()=>body.action==='state'?state:{status:'accepted'}}
+      if(url.endsWith('/audience-interaction'))return {ok:!(holdState&&body.action==='state'),json:async()=>body.action==='state'?state:{status:'accepted'}}
       return {ok:!(deny&&body?.action==='confirm'),json:async()=>url.includes('/token?')?{access_token:token,refresh_token:'fixture-refresh'}:
         body?.action==='join'?{token:'fixture-ticket'}:{confirmed:true}}}}
   vm.runInNewContext(GALLERY_VIEWER_CLIENT,context)
   node('email').value='fixture@example.invalid';node('password').value='fixture-pass'
-  return {node,calls,timers,revoked,setState:s=>{state=s},setTime:n=>{monotonic=n},room:()=>room,sign:()=>node('login').events.submit({preventDefault(){}}),join:()=>node('join').events.click()}
+  return {node,calls,timers,revoked,setState:s=>{state=s},setStateHeld:v=>{holdState=v},setTime:n=>{monotonic=n},room:()=>room,sign:()=>node('login').events.submit({preventDefault(){}}),join:()=>node('join').events.click()}
 }
 test('sign in, single join, verified shared audio, user gesture and reconnect hold',async()=>{
   const f=fixture();await f.sign();assert.equal(f.node('password').value,'');assert.equal(f.node('join').disabled,false)
@@ -105,9 +105,17 @@ test('only the sealed participant and track can become audible; lease expiry mut
   const f=fixture({activities:true});await f.sign();await f.join();await settle()
   const track={kind:'audio',attach(e){this.element=e},detach(){this.detached=true}}
   f.room().events.TrackSubscribed(track,publication,participant);assert.equal(track.element.muted,true);await settle()
+  assert.equal(track.element.muted,true);assert.match(f.node('status').textContent,/Enable sound/)
+  f.node('enable-audio').events.click();await settle()
   assert.equal(track.element.muted,false)
+  assert.match(f.node('status').textContent,/enabled on this device/)
   f.node('mute').checked=true;f.node('mute').events.change();assert.equal(track.element.muted,true)
+  assert.match(f.node('status').textContent,/muted/)
   f.node('mute').checked=false;f.node('mute').events.change();assert.equal(track.element.muted,false)
+  f.room().canPlaybackAudio=false;f.room().events.AudioPlaybackStatusChanged();assert.equal(track.element.muted,true)
+  f.room().canPlaybackAudio=true;f.room().events.AudioPlaybackStatusChanged();assert.equal(track.element.muted,false)
+  f.node('volume').value='0';f.node('volume').events.input();assert.equal(track.element.volume,0);assert.match(f.node('status').textContent,/muted/)
+  f.node('volume').value='0.8';f.node('volume').events.input()
   f.setTime(25001);for(const t of [...f.timers.values()].filter(x=>x.ms===25000))t.fn();await settle()
   // A stale response may not restore the old lease; the callback must obtain a fresh server state.
   f.setTime(50002);f.node('volume').events.input();assert.equal(track.element.muted,true)
@@ -115,4 +123,28 @@ test('only the sealed participant and track can become audible; lease expiry mut
     const bad=fixture({activities:true});await bad.sign();await bad.join();await settle();const rogue={kind:'audio',attach(e){this.element=e},detach(){this.detached=true}}
     bad.room().events.TrackSubscribed(rogue,p,s);assert.equal(rogue.element.muted,true);await settle();assert.ok(rogue.detached);assert.ok(bad.calls.some(x=>x[0]==='disconnect'))
   }
+})
+test('a transient opening seal hold receives bounded read-only checks; never a second admission or mutation',async()=>{
+  const f=fixture({activities:true,stateHeld:true});await f.sign();await f.join();await settle()
+  const track={kind:'audio',attach(e){this.element=e},detach(){this.detached=true}}
+  f.room().events.TrackSubscribed(track,publication,participant);f.node('enable-audio').events.click();await settle()
+  assert.equal(track.element.muted,true);assert.match(f.node('status').textContent,/Waiting for verified/)
+  const tick=async()=>{const entry=[...f.timers].find(([,t])=>t.ms===3000);assert.ok(entry);f.timers.delete(entry[0]);entry[1].fn();await settle()}
+  await tick();assert.equal(track.element.muted,true)
+  f.setStateHeld(false);await tick();assert.equal(track.element.muted,false)
+  assert.equal([...f.timers.values()].filter(t=>t.ms===3000).length,0)
+  assert.equal(f.calls.filter(x=>x[1]?.action==='join').length,1)
+  assert.ok(f.calls.filter(x=>x[0]==='/api/internal/gallery/audience-interaction').every(x=>x[1].action==='state'))
+  const held=fixture({activities:true,stateHeld:true});await held.sign();await held.join();await settle()
+  const initial=held.calls.filter(x=>x[1]?.action==='state').length
+  for(let i=0;i<6;i++){const entry=[...held.timers].find(([,t])=>t.ms===3000);assert.ok(entry);held.timers.delete(entry[0]);entry[1].fn();await settle()}
+  assert.equal(held.calls.filter(x=>x[1]?.action==='state').length,initial+6)
+  assert.equal([...held.timers.values()].filter(t=>t.ms===3000).length,0)
+})
+test('rejected canonical display does not release audio even when browser sound is enabled',async()=>{
+  const f=fixture({activities:true,tamper:true});await f.sign();await f.join();await settle()
+  const track={kind:'audio',attach(e){this.element=e},detach(){this.detached=true}}
+  f.room().events.TrackSubscribed(track,publication,participant);f.node('enable-audio').events.click();await settle()
+  assert.equal(track.element.muted,true);assert.equal(f.node('approved-artwork').hidden,true)
+  f.room().events.Disconnected();assert.equal([...f.timers.values()].filter(t=>t.ms===3000).length,0)
 })

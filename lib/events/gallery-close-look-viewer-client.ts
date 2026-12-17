@@ -14,6 +14,7 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
   let activityState=null,activityBusy=false,questionAttempted=false,voteAttempts=new Set(),handoffAttempts=new Set();
   let stateUntil=0,stateTimer=null,displayUrl=null,displaySha=null,displayController=null;
   let audioBinding=null,audioUntil=0,audioTimer=null;
+  let openingTimer=null,openingChecks=0,openingVerified=false;
   const hashId=async id=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(id)))),x=>x.toString(16).padStart(2,'0')).join('');
   const hex=s=>typeof s==='string'&&/^[0-9a-f]{64}$/.test(s);
   const sameAudio=(a,b)=>!!a&&!!b&&a.participantSha256===b.participantSha256&&a.trackSha256===b.trackSha256;
@@ -77,7 +78,6 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
       !Number.isSafeInteger(r.validForMs)||r.validForMs<=0||r.validForMs>25000)throw new Error('state');
     const until=started+r.validForMs;
     if(performance.now()>=until)throw new Error('state');
-    applyAudioLease(r,started);
     const url=await verifiedArtwork(r.artwork);
     if(stopped||!confirmed||generation!==epoch||performance.now()>=until){if(url!==displayUrl)URL.revokeObjectURL(url);throw new Error('state')}
     const previous=displayUrl;
@@ -89,6 +89,9 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
       if(previous&&previous!==url)URL.revokeObjectURL(previous);
       displayUrl=url;displaySha=r.artwork.sha256;
     }
+    // Do not release host sound while the approved display is still being
+    // fetched/decoded (or on a rejected artwork response).
+    applyAudioLease(r,started);
     const previousState=activityState;
     if(!previousState||previousState.role!==r.role||!r.handoffOpen)el('handoff-list').replaceChildren();
     el('artwork-image').alt=r.artwork.description;el('artwork-title').textContent=r.artwork.title;el('artwork-credit').textContent=r.artwork.credit;
@@ -156,7 +159,19 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
       else apply(result);
     }catch{
       if(!stopped&&generation===epoch){clearAudioLease();clearPresentation('Waiting for verified artwork and activity.');activityMsg(body.action==='state'?'Activities await verification.':'Activity unavailable or outcome unconfirmed. No automatic resubmission.');}
-    }finally{activityBusy=false;activityControls()}
+    }finally{activityBusy=false;activityControls();scheduleOpeningState()}
+  }
+  function scheduleOpeningState(){
+    // Track publication can precede the server's one-time seal. Read only,
+    // bounded, single-flight checks reduce the opening blind spot without
+    // replaying admission, votes, questions or any paid speech operation.
+    if(!activities||stopped||!confirmed||openingVerified||openingChecks>=6||openingTimer!==null)return;
+    openingTimer=setTimeout(()=>{
+      openingTimer=null;
+      if(stopped||!confirmed||openingVerified)return;
+      if(activityBusy){scheduleOpeningState();return}
+      openingChecks++;void interact({action:'state'});
+    },3000);
   }
   if(activities){
     el('activity-refresh').addEventListener('click',()=>void interact({action:'state'}));
@@ -185,18 +200,25 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
     });
   }
   const output=()=>{
+    const verified=verifiedAudio(),volume=Number(ui.volume.value);
     if(attached){
-      attached.element.muted=!confirmed||!verifiedAudio()||ui.mute.checked||stopped;
-      attached.element.volume=Number(ui.volume.value);
+      attached.element.muted=!confirmed||!verified||ui.mute.checked||stopped||room?.canPlaybackAudio!==true;
+      attached.element.volume=Number.isFinite(volume)&&volume>=0&&volume<=1?volume:0;
     }
+    if(!confirmed||stopped)return;
+    if(verified){openingVerified=true;clearTimeout(openingTimer);openingTimer=null}
+    if(ui.mute.checked||!(volume>0&&volume<=1))msg('Attendance verified. Host audio is muted.');
+    else if(room?.canPlaybackAudio!==true)msg('Attendance verified. Select Enable sound to listen.');
+    else if(!verified)msg('Attendance verified. Waiting for verified host audio.');
+    else msg('Host audio enabled on this device.');
   };
   function detach(){
     const current=attached;attached=null;
-    if(current){try{current.track.detach(current.element)}catch{}current.element.remove()}
+    if(current){try{current.track.detach(current.element)}catch{}current.element.remove()}output();
   }
   function hold(message){
     if(stopped)return;
-    stopped=true;epoch++;confirmed=false;clearTimeout(heartbeat);clearTimeout(watchdog);clearAudioLease();detach();
+    stopped=true;epoch++;confirmed=false;clearTimeout(heartbeat);clearTimeout(watchdog);clearTimeout(openingTimer);openingTimer=null;clearAudioLease();detach();
     if(activities){displayController?.abort();clearPresentation('Activities closed.');el('question-text').value='';activityMsg('Activities closed.');}
     const current=room;room=null;joining=false;
     if(current)void current.disconnect().catch(()=>{});
@@ -216,7 +238,6 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
       if(stopped||generation!==epoch)return;
       if(answer.confirmed!==true)throw new Error('held');
       confirmed=true;output();refreshControls();scheduleProof();
-      msg(room.canPlaybackAudio?'Attendance verified. Waiting for verified host audio.':'Attendance verified. Select Enable sound to listen.');
       // Only read state again after fresh attendance; never replay a mutation.
       if(activities&&!activityBusy)void interact({action:'state'});
     }catch{if(!stopped&&generation===epoch)hold('Attendance could not be verified. Audio stopped.')}
@@ -264,7 +285,7 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
       current.on(lk.RoomEvent.TrackUnsubscribed,track=>{if(attached?.track===track)detach()});
       current.on(lk.RoomEvent.Reconnecting,()=>hold('Connection interrupted. No new ticket will be requested.'));
       current.on(lk.RoomEvent.Disconnected,()=>hold('Room disconnected. Audio stopped.'));
-      current.on(lk.RoomEvent.AudioPlaybackStatusChanged,()=>{if(confirmed&&!current.canPlaybackAudio&&!stopped)msg('Attendance verified. Select Enable sound to listen.')});
+      current.on(lk.RoomEvent.AudioPlaybackStatusChanged,()=>{if(current===room&&!stopped)output()});
       // No local media, data publication or agent dispatch.
       await current.connect(galleryConfig.livekitUrl,result.token);
       if(stopped||generation!==epoch){void current.disconnect().catch(()=>{});return}
@@ -275,7 +296,7 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
     if(!room||!confirmed||stopped)return;
     const current=room;
     // Browser autoplay policy requires this in the click handler.
-    void current.startAudio().then(()=>{if(current===room&&!stopped){output();msg(verifiedAudio()?'Attendance verified. Listening for the host.':'Attendance verified. Waiting for verified host audio.')}})
+    void current.startAudio().then(()=>{if(current===room&&!stopped)output()})
       .catch(()=>{if(current===room&&!stopped)msg('Sound blocked by the browser. Select Enable sound again.')});
   });
   ui.mute.addEventListener('change',output);ui.volume.addEventListener('input',output);

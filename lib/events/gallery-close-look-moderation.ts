@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { readGalleryWorkerSpeechBinding, type GalleryWorkerSpeechProof } from './gallery-close-look-worker-startup.ts'
+import { proposeGalleryGroundedAnswer } from './gallery-close-look-grounded-answer.ts'
 
 type Scope = Parameters<typeof readGalleryWorkerSpeechBinding>[0]
 type WorkerDeps = Parameters<typeof readGalleryWorkerSpeechBinding>[2]
@@ -59,17 +60,81 @@ export async function submitGalleryQuestion(scope:Scope,input:unknown,deps:Deps)
 
 // Server-only scoped moderator inbox. No guest identifiers, session refs, or
 // private handoff rationale are included. Do not log returned question text.
+async function readInbox(bound:Bound,deps:Deps):Promise<Array<{ref:string;sha:string;text:string}>|null> {
+  const {data,error}=await deps.db.rpc('cs_read_gallery_question_inbox',args(bound))
+  if(error||!Array.isArray(data)||data.length>500||!bound.ready()||!phase(bound,deps.now(),false))return null
+  const inbox:Array<{ref:string;sha:string;text:string}>=[]
+  for(const q of data){
+    if(!exact(q,['ref','sha','text'])||!validRef(q.ref)||!validSha(q.sha)||!textOk(q.text,500)||digest(q.text)!==q.sha)return null
+    inbox.push({ref:q.ref,sha:q.sha,text:q.text})
+  }
+  return new Set(inbox.map(q=>q.ref)).size===inbox.length?inbox:null
+}
+async function reconfirmModerator(scope:Scope,deps:Deps,auth:NonNullable<Awaited<ReturnType<typeof staffOrGuest>>>) {
+  const latest=await staffOrGuest(scope,deps,'moderator')
+  return latest&&galleryModeratorDigest(latest.actor)===galleryModeratorDigest(auth.actor)&&
+    latest.bound.common.p_binding_sha256===auth.bound.common.p_binding_sha256?latest:null
+}
 export async function readGalleryModerationInbox(scope:Scope,deps:Deps) {
   try {
     const auth=await staffOrGuest(scope,deps,'moderator')
+    return auth?await readInbox(auth.bound,deps):null
+  }catch{return null}
+}
+
+// Only the independently authenticated moderator can see these suggestions.
+// An unknown, sensitive or ambiguous question remains in the private inbox.
+// No raw guest text or proposed answer is sent to a speech/model provider here.
+export async function draftGalleryGroundedModeration(scope:Scope,deps:Deps) {
+  try {
+    const auth=await staffOrGuest(scope,deps,'moderator')
     if(!auth)return null
-    const {bound}=auth
-    const {data,error}=await deps.db.rpc('cs_read_gallery_question_inbox',args(bound))
-    if(error||!Array.isArray(data)||data.length>500||!bound.ready()||!phase(bound,deps.now(),false))return null
-    if(!data.every(q=>exact(q,['ref','sha','text'])&&validRef(q.ref)&&validSha(q.sha)&&
-        textOk(q.text,500)&&digest(q.text)===q.sha)||
-        new Set(data.map(q=>q.ref)).size!==data.length)return null
-    return data.map(q=>({ref:q.ref,sha:q.sha,text:q.text}))
+    const {bound}=auth,inbox=await readInbox(bound,deps)
+    if(!inbox||!await reconfirmModerator(scope,deps,auth))return null
+    return inbox.map(q=>({...q,proposal:proposeGalleryGroundedAnswer(bound.approval,bound.common.p_binding_sha256,q)}))
+  }catch{return null}
+}
+
+// A moderator may select a proposed fact without entering answer text.
+// Re-read the entire durable inbox and regenerate exact speech under the
+// current deployment/display/worker binding. Client text, a different fact,
+// changed artwork, other occurrence or stale proposal cannot be approved.
+export async function completeGalleryGroundedModeration(scope:Scope,input:unknown,deps:Deps) {
+  try {
+    if(!exact(input,['decisions'])||!Array.isArray(input.decisions)||input.decisions.length>500)return null
+    const choices=new Map<string,{sha:string;decision:'approved-for-room'|'held'|'rejected';proposalSha?:string}>()
+    for(const q of input.decisions){
+      if(!object(q)||!validRef(q.ref)||!validSha(q.sha)||choices.has(q.ref))return null
+      if(q.decision==='approved-for-room'){
+        if(!exact(q,['ref','sha','decision','proposalSha'])||!validSha(q.proposalSha))return null
+        choices.set(q.ref,{sha:q.sha,decision:q.decision,proposalSha:q.proposalSha})
+      }else if(exact(q,['ref','sha','decision'])&&(q.decision==='held'||q.decision==='rejected')){
+        choices.set(q.ref,{sha:q.sha,decision:q.decision})
+      }else return null
+    }
+    if([...choices.values()].filter(q=>q.decision==='approved-for-room').length>2)return null
+    const auth=await staffOrGuest(scope,deps,'moderator')
+    if(!auth)return null
+    const {bound,actor}=auth,inbox=await readInbox(bound,deps)
+    if(!inbox||inbox.length!==choices.size)return null
+    const decisions:Array<{ref:string;sha:string;decision:string;answer?:string;answerSha?:string}>=[]
+    for(const q of inbox){
+      const choice=choices.get(q.ref)
+      if(!choice||choice.sha!==q.sha)return null
+      const decision={ref:q.ref,sha:q.sha,decision:choice.decision}
+      if(choice.decision==='approved-for-room'){
+        const p=proposeGalleryGroundedAnswer(bound.approval,bound.common.p_binding_sha256,q)
+        if(!p||p.proposalSha!==choice.proposalSha||!textOk(p.answer,600))return null
+        decisions.push({...decision,answer:p.answer,answerSha:digest(p.answer)})
+      }else decisions.push(decision)
+    }
+    // Reconfirm roster, moderator and current booking after reading the inbox;
+    // the completion RPC checks the same sealed binding and exact question set.
+    const latest=await reconfirmModerator(scope,deps,auth)
+    if(!latest)return null
+    const {data,error}=await deps.db.rpc('cs_complete_gallery_question_inbox',{
+      ...args(latest.bound),p_moderator_sha256:galleryModeratorDigest(latest.actor),p_decisions:decisions})
+    return !error&&validRef(data)&&latest.bound.ready()&&phase(latest.bound,deps.now(),false)?{reviewRef:data}:null
   }catch{return null}
 }
 

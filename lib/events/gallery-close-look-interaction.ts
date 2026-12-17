@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { GalleryBridgeConfig } from './gallery-close-look-bridge.ts'
+import { galleryPresentationState,validGalleryPresentationArtwork,type GalleryVerifiedDisplay } from './gallery-close-look-presentation.ts'
 
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const sha=/^[0-9a-f]{64}$/
@@ -13,7 +14,7 @@ type Actor={account:string;session:string;expiry:number}
 type Action='context'|'state'|'vote'|'question'|'handoff-read'|'handoff-ack'
 type Deps={now:()=>number;verifyUser:(jwt:string)=>Promise<string|null>;
   access:(action:Action,actor:Actor,proof:GalleryInteractionProof|null,input:Record<string,unknown>)=>Promise<unknown>;
-  verifyBinding:(actor:Actor,proof:GalleryInteractionProof)=>Promise<boolean>}
+  verifyBinding:(actor:Actor,proof:GalleryInteractionProof)=>Promise<GalleryVerifiedDisplay|null>}
 const held=()=>new Response(null,{status:404,headers:{'Cache-Control':'private, no-store'}})
 const reply=(data:unknown)=>Response.json(data,{headers:{'Cache-Control':'private, no-store'}})
 const textOk=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&v.length<=500&&v.trim()===v&&!/[\x00-\x1f\x7f]/.test(v)
@@ -50,13 +51,13 @@ export async function handleGalleryInteraction(req:Request,config:GalleryBridgeC
     else if((action!=='state'&&action!=='handoff-read')||!exact(body,['action']))return held()
     const actor={account,session,expiry}, proof=await deps.access('context',actor,null,{})
     if(!proofOk(proof)||((action==='vote'||action==='question')&&proof.role!=='guest')||
-      ((action==='handoff-read'||action==='handoff-ack')&&proof.role!=='moderator')||!await deps.verifyBinding(actor,proof)||expiry<=deps.now())return held()
+      ((action==='handoff-read'||action==='handoff-ack')&&proof.role!=='moderator'))return held()
+    const artwork=await deps.verifyBinding(actor,proof)
+    if(!validGalleryPresentationArtwork(artwork)||expiry<=deps.now())return held()
     const result=await deps.access(action,actor,proof,body)
     if(action==='state'){
-      if(!exact(result,['role','round','questionOpen','handoffOpen'])||result.role!==proof.role||
-        ![null,'first','second'].includes(result.round as null|'first'|'second')||typeof result.questionOpen!=='boolean'||typeof result.handoffOpen!=='boolean'||
-        (proof.role==='guest'&&result.handoffOpen)||(proof.role==='moderator'&&(result.round!==null||result.questionOpen)))return held()
-      return reply(result)
+      const presentation=galleryPresentationState(result,proof.role,artwork)
+      return presentation?reply(presentation):held()
     }
     if(action==='handoff-read'){
       if(!Array.isArray(result)||result.length>500||!result.every(q=>exact(q,['ref','sha','text','acknowledged'])&&match(q.ref,uuid)&&

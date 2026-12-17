@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
+import {createHash,webcrypto} from 'node:crypto'
 import {readGalleryAudiencePublicConfig,galleryAudienceDocument,galleryViewerHeaders} from '../lib/events/gallery-close-look-viewer.ts'
 import {GALLERY_VIEWER_CLIENT} from '../lib/events/gallery-close-look-viewer-client.ts'
 const env={VERCEL_ENV:'preview',VERCEL_PROJECT_ID:'prj_x7gIEqL9s0si4RwIOFYDHtZEq71w',
@@ -30,25 +31,31 @@ test('protected viewer only exposes isolated publishable config, never private k
   assert.match(headers['Content-Security-Policy'],/form-action 'none'/)
   assert.match(headers['Cache-Control'],/no-store/)
 })
-function fixture({deny=false}={}){
-  const nodes=new Map(),calls=[],timers=new Map();let timer=0,room
+const artBytes=new TextEncoder().encode('RIFFxxxxWEBPsynthetic-not-an-image'),artSha=createHash('sha256').update(artBytes).digest('hex')
+const artwork={path:'/gallery/where-the-brass-meets-the-tide-display.webp',sha256:artSha,title:'Where the Brass Meets the Tide',credit:'Café Sativa Studio',description:'A brass saxophone at an open window, with the last light of sunset on the water.'}
+const firstState={role:'guest',round:'first',questionOpen:true,handoffOpen:false,phase:'first-look',validForMs:25000,artwork}
+function fixture({deny=false,activities=false,tamper=false}={}){
+  const nodes=new Map(),calls=[],timers=new Map(),revoked=[];let timer=0,room,monotonic=0,state=firstState
   const node=id=>{if(!nodes.has(id))nodes.set(id,{value:id==='volume'?'0.8':'',checked:false,events:{},children:[],
-    addEventListener(k,f){this.events[k]=f},append(x){this.children.push(x)},remove(){this.removed=true}});return nodes.get(id)}
+    addEventListener(k,f){this.events[k]=f},append(...x){this.children.push(...x)},remove(){this.removed=true},replaceChildren(){this.children=[]},removeAttribute(key){delete this[key]},async decode(){}});return nodes.get(id)}
   const token='e30.'+Buffer.from(JSON.stringify({iss:config.databaseUrl+'/auth/v1',role:'authenticated',aud:'authenticated',
     sub:'339fc640-80d0-472a-9d92-ea2d1bcd8f51',session_id:'339fc640-80d0-472a-9d92-ea2d1bcd8f52',exp:Math.floor(Date.now()/1000)+600})).toString('base64url')+'.sig'
   class Room{constructor(){room=this;this.events={};this.canPlaybackAudio=false}
     on(k,f){this.events[k]=f;return this}async connect(url,token){calls.push(['connect',url,token])}
     async disconnect(){calls.push(['disconnect'])}async startAudio(){this.canPlaybackAudio=true;calls.push(['startAudio'])}}
   const lk={Room,RoomEvent:Object.fromEntries(['TrackSubscribed','TrackUnsubscribed','Reconnecting','Disconnected','AudioPlaybackStatusChanged'].map(k=>[k,k])),Track:{Kind:{Audio:'audio'}}}
-  const context={galleryConfig:config,location:{origin,protocol:'https:'},document:{getElementById:node,createElement:()=>node('track')},
-    window:{LivekitClient:lk,addEventListener(){}},Date,AbortController,atob,
+  const context={galleryConfig:activities?{...config,interactionEnabled:true}:config,location:{origin,protocol:'https:'},document:{getElementById:node,createElement:()=>node('track')},
+    window:{LivekitClient:lk,addEventListener(){}},Date,AbortController,atob,performance:{now:()=>monotonic},crypto:webcrypto,Blob,
+    URL:{createObjectURL:()=>{calls.push(['object-url']);return 'blob:verified-artwork'},revokeObjectURL:u=>revoked.push(u)},
     setTimeout:(fn,ms)=>{timers.set(++timer,{fn,ms});return timer},clearTimeout:id=>timers.delete(id),
     fetch:async(url,options)=>{const body=options.body?JSON.parse(options.body):null;calls.push([url,body,options.credentials]);
+      if(url===artwork.path)return new Response(tamper?new TextEncoder().encode('RIFFxxxxWEBPchanged'):artBytes,{headers:{'content-type':'image/webp'}})
+      if(url.endsWith('/audience-interaction'))return {ok:true,json:async()=>body.action==='state'?state:{status:'accepted'}}
       return {ok:!(deny&&body?.action==='confirm'),json:async()=>url.includes('/token?')?{access_token:token,refresh_token:'fixture-refresh'}:
         body?.action==='join'?{token:'fixture-ticket'}:{confirmed:true}}}}
   vm.runInNewContext(GALLERY_VIEWER_CLIENT,context)
   node('email').value='fixture@example.invalid';node('password').value='fixture-pass'
-  return {node,calls,timers,room:()=>room,sign:()=>node('login').events.submit({preventDefault(){}}),join:()=>node('join').events.click()}
+  return {node,calls,timers,revoked,setState:s=>{state=s},setTime:n=>{monotonic=n},room:()=>room,sign:()=>node('login').events.submit({preventDefault(){}}),join:()=>node('join').events.click()}
 }
 test('sign in, single join, verified shared audio, user gesture and reconnect hold',async()=>{
   const f=fixture();await f.sign();assert.equal(f.node('password').value,'');assert.equal(f.node('join').disabled,false)
@@ -69,4 +76,25 @@ test('failed provider attendance shuts down the viewer without second ticket',as
   const f=fixture({deny:true});await f.sign();await f.join();assert.equal(f.node('enable-audio').disabled,true)
   assert.match(f.node('status').textContent,/could not be verified/)
   assert.ok(f.calls.some(x=>x[0]==='disconnect'));await f.join();assert.equal(f.calls.filter(x=>x[1]?.action==='join').length,1)
+})
+const settle=async()=>{for(let i=0;i<20;i++)await new Promise(resolve=>setImmediate(resolve))}
+test('verified artwork and phase unlock automatically; one vote per round and fresh state only',async()=>{
+  const f=fixture({activities:true});await f.sign();assert.ok(!f.calls.some(x=>x[0]===artwork.path));await f.join();await settle()
+  assert.equal(f.node('artwork-image').src,'blob:verified-artwork');assert.equal(f.node('approved-artwork').hidden,false)
+  assert.match(f.node('phase-prompt').textContent,/First look/);assert.equal(f.node('vote-fields').disabled,false)
+  f.node('vote-choice').value='saxophone';f.node('vote-submit').events.click();await settle();f.node('vote-submit').events.click();await settle()
+  assert.equal(f.calls.filter(x=>x[1]?.action==='vote').length,1)
+  f.setState({...firstState,round:'second',phase:'second-look'});f.setTime(15000)
+  const heartbeat=[...f.timers.values()].find(x=>x.ms===15000);heartbeat.fn();await settle()
+  assert.match(f.node('phase-prompt').textContent,/Second look/);assert.equal(f.node('vote-fields').disabled,false)
+  assert.equal(f.calls.filter(x=>x[0]===artwork.path).length,1)
+  f.setTime(40001);[...f.timers.values()].find(x=>x.ms===25000).fn();assert.equal(f.node('vote-fields').disabled,true)
+  assert.equal(f.node('approved-artwork').hidden,true);assert.deepEqual(f.revoked,['blob:verified-artwork'])
+  f.room().events.Disconnected();assert.equal(f.node('handoff-section').hidden,true)
+})
+test('substituted WebP bytes never become visible or unlock activities',async()=>{
+  const f=fixture({activities:true,tamper:true});await f.sign();await f.join();await settle()
+  assert.equal(f.node('approved-artwork').hidden,true);assert.equal(f.node('vote-fields').disabled,true)
+  assert.ok(!f.calls.some(x=>x[0]==='object-url'));assert.equal(f.node('artwork-image').src,undefined)
+  f.node('vote-submit').events.click();assert.ok(!f.calls.some(x=>x[1]?.action==='vote'))
 })

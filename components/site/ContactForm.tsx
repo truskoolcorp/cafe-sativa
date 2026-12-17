@@ -23,6 +23,11 @@ const TOPICS = [
   { value: 'technical', label: 'Technical issue with the site' },
 ]
 
+const ARTWORK_TITLES = new Map([
+  ['where-the-brass-meets-the-tide', 'Where the Brass Meets the Tide'],
+  ['tidal-inversion', 'Tidal Inversion'],
+])
+
 type FormState = 'idle' | 'submitting' | 'success' | 'error'
 
 export function ContactForm() {
@@ -32,9 +37,8 @@ export function ContactForm() {
   const [topic, setTopic] = useState(initialTopic)
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
-  const [subject, setSubject] = useState(
-    searchParams.get('artwork') === 'where-the-brass-meets-the-tide' ? 'Artwork inquiry: Where the Brass Meets the Tide' : '',
-  )
+  const artworkTitle = ARTWORK_TITLES.get(searchParams.get('artwork') ?? '')
+  const [subject, setSubject] = useState(artworkTitle ? `Artwork inquiry: ${artworkTitle}` : '')
   const [message, setMessage] = useState('')
   const [state, setState] = useState<FormState>('idle')
   const [errorMessage, setErrorMessage] = useState<string | null>(null)

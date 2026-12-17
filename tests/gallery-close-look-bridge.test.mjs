@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
 import {createHash} from 'node:crypto'
 import {handleGallerySpeechBridge} from '../lib/events/gallery-close-look-bridge.ts'
-import {submitGalleryQuestion,readGalleryModerationInbox,completeGalleryModeration,draftGalleryGroundedModeration,completeGalleryGroundedModeration} from '../lib/events/gallery-close-look-moderation.ts'
+import {submitGalleryQuestion,readGalleryModerationInbox,completeGalleryModeration,draftGalleryGroundedModeration,completeGalleryGroundedModeration,readGalleryPrivateQuestionHandoffs,acknowledgeGalleryPrivateQuestionHandoff} from '../lib/events/gallery-close-look-moderation.ts'
 import {proposeGalleryGroundedAnswer} from '../lib/events/gallery-close-look-grounded-answer.ts'
 
 const START=1797706800000, ID='339fc640-80d0-472a-9d92-ea2d1bcd8f99', KEY=ID+'-'+START
@@ -78,12 +78,31 @@ function fixture(){
         }
         if(name==='cs_record_gallery_question_submission'){lastArgs=args;return{data:'accepted',error:null}}
         if(name==='cs_read_gallery_question_inbox'){lastArgs=args;return{data:inboxResult,error:null}}
+        if(name==='cs_prepare_gallery_unattended_question_review'){
+          lastArgs=args
+          if(reviewSealed||args.p_policy!=='canonical-facts-v1'||args.p_moderator_sha256!==digest(['account-moderator','session-moderator']))return{data:null,error:null}
+          if(autoError)return{data:null,error:'unavailable'}
+          reviewSealed=true
+          autoDecisions=args.p_decisions
+          const chosen=autoDecisions.filter(q=>q.decision==='approved-for-room')
+          const held=new Set(autoDecisions.filter(q=>q.decision==='held').map(q=>q.ref))
+          handoffs=inboxResult.filter(q=>held.has(q.ref)).map(q=>({...q,acknowledged:false}))
+          if(chosen.length){const {ref,sha,answer,answerSha}=chosen[0];answerResult={ref,sha,answer,answerSha}}
+          return{data:{compare:false,questionCount:chosen.length},error:null}
+        }
+        if(name==='cs_read_gallery_private_question_handoffs')return{data:handoffs,error:null}
+        if(name==='cs_acknowledge_gallery_private_question_handoff'){
+          const q=handoffs.find(q=>q.ref===args.p_question_ref&&q.sha===args.p_question_sha256)
+          if(!q)return{data:null,error:null}
+          const result=q.acknowledged?'already-acknowledged':'acknowledged';q.acknowledged=true;return{data:result,error:null}
+        }
         if(name==='cs_complete_gallery_question_inbox'){lastArgs=args;return{data:CLAIM,error:null}}
         if(name==='cs_claim_gallery_worker_speech'){
         if(reserved)return{data:null,error:null};reserved=true;
         return{data:{occurrenceKey:KEY,cue:args.p_cue,claimRef:CLAIM,speechSha256:args.p_speech_sha256,expiresAtMs:START+({'first-look':120000,'guided-look':360000,'second-look':600000,tally:840000,'question-1':840000,'question-2':840000,'question-fallback':840000,close:900000}[args.p_cue])},error:null}}
         if(consumed)return{data:false,error:null};consumed=true;return{data:true,error:null}}}}
   let planResult=null,reviewSealed=false,afterPlan=null,answerResult=null,inboxResult=[],lastArgs=null,summaryResult=null,afterSummary=null
+  let autoDecisions=null,handoffs=[],autoError=false
   const audience=['moderator','guest1','guest2'].map(identity=>({identity,sid:'sid-'+identity,state:2,permission:{canSubscribe:true}}))
   deps.startup={agentName:'zaria-gallery-qa',agentDeployment:'isolated',
     dispatchService:{async listDispatch(room){assert.equal(room,ROOM);return [{id:'receipt-one',room:ROOM,agentName:'zaria-gallery-qa',deployment:'isolated',
@@ -98,7 +117,8 @@ function fixture(){
   return {deps,get reads(){return reads},get rpcCalls(){return rpcCalls},setTime(v){now=v},revoke(){revoked=true},changeReceipt(){currentReceipt='other'},row,approval,
     join(){joined=true},changeJob(){job='job-two'},changeSid(){workerSid='wrong-sid'},changeCapacity(){capacityRef='capacity-two'},publishTrack(){tracks=[{}]},
     setTracks(v){tracks=v},setMissingMod(){missingMod=true},setPlan(v){planResult=v},setAfterPlan(v){afterPlan=v},setAnswer(v){answerResult=v},setInbox(v){inboxResult=v},
-    setSummary(v){summaryResult=v},setAfterSummary(v){afterSummary=v},get lastArgs(){return lastArgs}}
+    setSummary(v){summaryResult=v},setAfterSummary(v){afterSummary=v},get lastArgs(){return lastArgs},
+    get autoDecisions(){return autoDecisions},failAuto(){autoError=true}}
 }
 async function start(f,{confirm=true}={}) {
   assert.equal((await handleGallerySpeechBridge(request(signed({action:'join',jobId:WORKER.jobId})),config,f.deps)).status,200)
@@ -378,6 +398,62 @@ test('the fixed opening, guided look, second vote and close need no supplied spe
   }
   const f=fixture();f.approval.artworkSlug='other';f.approval.displayPath='/gallery/other-display.webp';await start(f)
   assert.equal((await handleGallerySpeechBridge(request(signed({action:'reserve',cue:'first-look',worker:WORKER})),config,f.deps)).status,404)
+})
+const enableUnattended=f=>Object.assign(f.approval,{unattendedQuestionPolicy:'canonical-facts-v1',
+  unattendedModeratorSha256:digest(['account-moderator','session-moderator'])})
+test('opt-in unattended plan selects unique canonical facts and queues private and overflow questions',async()=>{
+  const f=fixture();enableUnattended(f);await start(f);f.setTime(reviewAt)
+  const q=[questionRow('What instrument is shown?'),
+    questionRow('Is that a saxophone?','339fc640-80d0-472a-9d92-ea2d1bcd8f90'),
+    questionRow('Who is the artist?','339fc640-80d0-472a-9d92-ea2d1bcd8f95'),
+    questionRow('I feel unsafe in this room','339fc640-80d0-472a-9d92-ea2d1bcd8f92'),
+    questionRow('Is it a sunset?','339fc640-80d0-472a-9d92-ea2d1bcd8f93')]
+  f.setInbox(q)
+  const req=signed({action:'questions',worker:WORKER},config,reviewAt)
+  const response=await handleGallerySpeechBridge(request(req),config,f.deps)
+  assert.equal(response.status,200)
+  assert.deepEqual(await response.json(),{cues:['question-1','question-2']})
+  assert.deepEqual(f.autoDecisions.map(d=>d.decision),['approved-for-room','held','approved-for-room','held','held'])
+  assert(!JSON.stringify(f.autoDecisions).includes(q[3].text))
+  assert.equal(f.autoDecisions[0].answerSha,hash(f.autoDecisions[0].answer))
+  assert.deepEqual(f.autoDecisions[3],{ref:q[3].ref,sha:q[3].sha,decision:'held'})
+  const m=scoped(f),guest=scoped(f,'guest1')
+  assert.equal(await readGalleryPrivateQuestionHandoffs(guest.scope,guest.deps),null)
+  assert.deepEqual(await readGalleryPrivateQuestionHandoffs(m.scope,m.deps),[q[1],q[3],q[4]].map(x=>({...x,acknowledged:false})))
+  const ref={ref:q[3].ref,sha:q[3].sha}
+  assert.equal(await acknowledgeGalleryPrivateQuestionHandoff(guest.scope,ref,guest.deps),null)
+  assert.equal(await acknowledgeGalleryPrivateQuestionHandoff(m.scope,ref,m.deps),'acknowledged')
+  assert.equal(await acknowledgeGalleryPrivateQuestionHandoff(m.scope,ref,m.deps),'already-acknowledged')
+  assert.equal((await handleGallerySpeechBridge(request(req),config,f.deps)).status,404)
+  const reserve=await handleGallerySpeechBridge(request(signed({action:'reserve',cue:'question-1',worker:WORKER},config,reviewAt)),config,f.deps)
+  assert.equal(reserve.status,200);const packet=await reserve.json()
+  assert.equal(packet.speech,f.autoDecisions[0].answer)
+  assert(!JSON.stringify(packet).includes(q[3].text))
+  assert.equal((await handleGallerySpeechBridge(request(signed({action:'consume',...packet,worker:WORKER},config,reviewAt)),config,f.deps)).status,200)
+  f.setTime(START+850000)
+  assert.equal((await readGalleryPrivateQuestionHandoffs(m.scope,m.deps)).length,3)
+  f.setTime(START+900000)
+  assert.equal(await readGalleryPrivateQuestionHandoffs(m.scope,m.deps),null)
+  f.setTime(reviewAt);f.setMissingMod()
+  assert.equal(await readGalleryPrivateQuestionHandoffs(m.scope,m.deps),null)
+})
+test('unattended policy must be present at startup and fail closed on missing evidence or review error',async()=>{
+  const malformed=fixture();malformed.approval.unattendedQuestionPolicy='canonical-facts-v1'
+  assert.equal((await handleGallerySpeechBridge(request(signed({action:'join',jobId:WORKER.jobId})),config,malformed.deps)).status,404)
+  const mismatch=fixture();enableUnattended(mismatch);mismatch.approval.unattendedModeratorSha256='f'.repeat(64)
+  assert.equal((await handleGallerySpeechBridge(request(signed({action:'join',jobId:WORKER.jobId})),config,mismatch.deps)).status,404)
+  for(const mode of ['late-enable','revoked','missing-mod','bad-inbox','unavailable']){
+    const f=fixture();if(mode!=='late-enable')enableUnattended(f);await start(f);f.setTime(reviewAt)
+    f.setInbox([questionRow('Who is the artist?')])
+    if(mode==='late-enable')enableUnattended(f)
+    if(mode==='revoked'){delete f.approval.unattendedQuestionPolicy;delete f.approval.unattendedModeratorSha256}
+    if(mode==='missing-mod')f.setMissingMod()
+    if(mode==='bad-inbox')f.setInbox([{...questionRow('Who is the artist?'),sha:'c'.repeat(64)}])
+    if(mode==='unavailable')f.failAuto()
+    const req=signed({action:'questions',worker:WORKER},config,reviewAt)
+    assert.equal((await handleGallerySpeechBridge(request(req),config,f.deps)).status,404,mode)
+    assert.equal(f.autoDecisions,null,mode)
+  }
 })
 const voteSummary={occurrenceKey:KEY,sealedAtMs:START+600000,questionCount:0,counts:{
   first:{saxophone:2,sunset:1,'something-else':0},second:{saxophone:1,sunset:2,'something-else':0}}}

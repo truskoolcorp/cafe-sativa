@@ -81,15 +81,20 @@ async function readWorkerEvidence(scope:Scope, req:EvidenceRequest, deps:Depende
         trackSid:r.action==='confirm'||r.action==='speech'?r.trackSid:undefined})
     const ready=()=> (r.action==='speech'?readyDuringGalleryEvent:readyToOpen)(approval,occurrence,readiness,deps.now())
     if (!readiness || !ready()) return null
+    if (approval.unattendedQuestionPolicy &&
+        digest([readiness.moderator.accountRef,readiness.moderator.sessionRef])!==approval.unattendedModeratorSha256) return null
     const after=await readJob(c,receiptId,r.jobId,deps)
     if (!after || digest(after)!==digest(before)) return null
     const final=await deps.readApproval()
     if (!final || !Object.keys(approval).every(k=>final[k as keyof Approval]===approval[k as keyof Approval]) ||
+        final.unattendedQuestionPolicy!==approval.unattendedQuestionPolicy ||
+        final.unattendedModeratorSha256!==approval.unattendedModeratorSha256 ||
         !ready()) return null
     const binding=digest([c.occurrenceKey,c.roomId,c.approvalRef,c.approvedDatabaseRef,c.deploymentId,c.siteCommit,
       c.workerVersion,c.agentName,c.agentDeployment,approval.eventId,approval.slug,approval.venueRoomId,
       approval.doorsAtMs,approval.startsAtMs,approval.closesAtMs,approval.artworkSlug,approval.displayPath,
-      approval.displaySha256,approval.approvedVoiceId,before,readiness.capacity.reservationRef])
+      approval.displaySha256,approval.approvedVoiceId,before,readiness.capacity.reservationRef,
+      ...(approval.unattendedQuestionPolicy?[approval.unattendedQuestionPolicy,approval.unattendedModeratorSha256]:[])])
     const common={p_occurrence_key:occurrence.key,p_receipt_id:receiptId,p_binding_sha256:binding}
     return {booking,approval,receiptId,common,ready,moderator:readiness.moderator,guests:readiness.guests}
   } catch { return null }

@@ -53,9 +53,11 @@ declare
   h text:=repeat('d',64); m text:=repeat('e',64); answer_sha text:=repeat('f',64);
   q uuid:='339fc640-80d0-472a-9d92-ea2d1bcd8f84';
   q2 uuid:='339fc640-80d0-472a-9d92-ea2d1bcd8f85';
-  s uuid; es uuid; ins uuid; key text; start_ms bigint; claim jsonb; chosen jsonb; held jsonb;
+  s uuid; es uuid; ins uuid; key text; start_ms bigint; claim jsonb; chosen jsonb; held jsonb; summary jsonb;
 begin
   assert not has_function_privilege('anon','public.cs_read_gallery_question_inbox(text,text,text,uuid,text,text)','EXECUTE');
+  assert not has_function_privilege('anon','public.cs_read_gallery_worker_question_summary(text,text,text,uuid,text,text,text)','EXECUTE');
+  assert not has_function_privilege('authenticated','public.cs_read_gallery_worker_question_summary(text,text,text,uuid,text,text,text)','EXECUTE');
   assert not has_function_privilege('authenticated','public.cs_complete_gallery_question_inbox(text,text,text,uuid,text,text,text,jsonb)','EXECUTE');
   assert not has_function_privilege('service_role','public.cs_seal_gallery_worker_question_review(text,text,text,uuid,text,text,jsonb,uuid,text,bigint)','EXECUTE');
   assert not has_table_privilege('service_role','public.cs_gallery_question_inbox','SELECT');
@@ -72,6 +74,9 @@ begin
   select startup_ref into ins from public.cs_gallery_worker_startups where occurrence_key=intake;
   insert into public.cs_gallery_question_inbox(occurrence_key,question_ref,guest_sha256,question_text,question_sha256,accepted_at_ms)
     values(k,q,b,'First question?',h,instant-100000),(k,q2,p,'Sensitive private question?',m,instant-100000);
+  insert into public.cs_gallery_close_look_ballots(occurrence_key,guest_ref,round,choice,accepted_at_ms)
+    values(k,q,'first','saxophone',instant-609000),(k,q2,'first','sunset',instant-608000),
+      (k,q,'second','sunset',instant-249000),(k,q2,'second','sunset',instant-248000);
   chosen:=jsonb_build_object('ref',q,'sha',h,'decision','approved-for-room','answer','Verified observation.','answerSha',answer_sha);
   held:=jsonb_build_object('ref',q2,'sha',m,'decision','held');
   set local role service_role;
@@ -82,6 +87,7 @@ begin
   assert public.cs_record_gallery_question_submission(k,r,b,s,p,t,b,'Late question?',h)='closed';
   assert jsonb_array_length(public.cs_read_gallery_question_inbox(k,r,b,s,p,t))=2;
   assert public.cs_prepare_gallery_worker_question_review(k,r,b,s,p,t,m) is null;
+  assert public.cs_read_gallery_worker_question_summary(k,r,b,s,p,t,m) is null;
   assert public.cs_complete_gallery_question_inbox(k,r,b,s,p,t,m,'[]') is null;
   assert public.cs_complete_gallery_question_inbox(k,r,b,s,p,t,m,jsonb_build_array(chosen)) is null;
   assert public.cs_complete_gallery_question_inbox(k,r,b,s,p,t,m,jsonb_build_array(chosen,chosen)) is null;
@@ -89,7 +95,16 @@ begin
   assert public.cs_complete_gallery_question_inbox(k,r,b,s,p,t,m,jsonb_build_array(chosen,held)) is not null;
   assert public.cs_complete_gallery_question_inbox(k,r,b,s,p,t,m,jsonb_build_array(chosen,held)) is null;
   assert public.cs_prepare_gallery_worker_question_review(k,r,b,s,p,t,h) is null;
-  assert public.cs_prepare_gallery_worker_question_review(k,r,b,s,p,t,m)='{"compare":false,"questionCount":1}'::jsonb;
+  assert public.cs_read_gallery_worker_question_summary(k,r,b,s,p,t,m) is null;
+  assert public.cs_prepare_gallery_worker_question_review(k,r,b,s,p,t,m)='{"compare":true,"questionCount":1}'::jsonb;
+  summary:=public.cs_read_gallery_worker_question_summary(k,r,b,s,p,t,m);
+  assert summary is not null and summary->>'occurrenceKey'=k and (summary->>'questionCount')::integer=1;
+  assert (select count(*) from jsonb_object_keys(summary))=4;
+  assert summary->'counts'='{"first":{"saxophone":1,"sunset":1,"something-else":0},"second":{"saxophone":0,"sunset":2,"something-else":0}}'::jsonb;
+  assert public.cs_read_gallery_worker_question_summary(k,r,b,s,p,t,m)=summary;
+  assert public.cs_read_gallery_worker_question_summary(k,r,b,s,p,t,h) is null;
+  assert public.cs_read_gallery_worker_question_summary(k,r,b,s,p,h,m) is null;
+  assert public.cs_read_gallery_worker_question_summary(k,'wrong',b,s,p,t,m) is null;
   assert public.cs_prepare_gallery_worker_question_review(k,r,b,s,p,t,m) is null;
   assert public.cs_read_gallery_worker_question_answer(k,r,b,s,p,t,h,'question-1') is null;
   assert public.cs_read_gallery_worker_question_answer(k,r,b,s,p,t,m,'question-2') is null;
@@ -103,6 +118,9 @@ begin
   assert public.cs_prepare_gallery_worker_question_review(e,r,b,es,p,t,m) is null;
   assert public.cs_complete_gallery_question_inbox(e,r,b,es,p,t,m,'[]') is not null;
   assert public.cs_prepare_gallery_worker_question_review(e,r,b,es,p,t,m)='{"compare":false,"questionCount":0}'::jsonb;
+  summary:=public.cs_read_gallery_worker_question_summary(e,r,b,es,p,t,m);
+  assert summary->>'occurrenceKey'=e and (summary->>'questionCount')::integer=0;
+  assert summary->'counts'='{"first":{"saxophone":0,"sunset":0,"something-else":0},"second":{"saxophone":0,"sunset":0,"something-else":0}}'::jsonb;
   assert public.cs_claim_gallery_worker_speech(e,r,'question-fallback',h,null,null,es,b,p,t) is not null;
   reset role;
   assert (select count(*) from public.cs_gallery_question_inbox_completions where occurrence_key in(k,e))=2;

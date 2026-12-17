@@ -6,6 +6,14 @@ type Question = Readonly<{ ref:string; sha:string; text:string }>
 const sha=(v:string)=>createHash('sha256').update(v,'utf8').digest('hex')
 const SHA=/^[0-9a-f]{64}$/
 
+// The protected booking separately verifies these display bytes and this
+// site commit against the actual operator approval and public catalog.
+export function isCanonicalGalleryArtwork(binding:ArtworkBinding) {
+  return binding.artworkSlug===debutWork.slug&&binding.displayPath===debutWork.primary_image_url&&
+    debutWork.description==='A brass saxophone at an open window, with the last light of sunset on the water.'&&
+    SHA.test(binding.displaySha256)&&/^[0-9a-f]{40}$/.test(binding.siteCommit)
+}
+
 // Narrow, deterministic reasoning over the committed editorial catalog. These
 // are whole-question matches, not keywords in arbitrary audience text. Do not
 // send private or unrecognized prompts to a provider or synthesize them as speech.
@@ -29,9 +37,7 @@ const facts=[
 // This function only proposes a bounded response. A current authenticated,
 // room-scoped moderator and the durable review still authorize any speech.
 export function proposeGalleryGroundedAnswer(binding:ArtworkBinding,occurrenceBinding:string,question:Question) {
-  if(binding.artworkSlug!==debutWork.slug||binding.displayPath!==debutWork.primary_image_url||
-      debutWork.description!=='A brass saxophone at an open window, with the last light of sunset on the water.'||
-      !SHA.test(binding.displaySha256)||!/^[0-9a-f]{40}$/.test(binding.siteCommit)||!SHA.test(occurrenceBinding)||
+  if(!isCanonicalGalleryArtwork(binding)||!SHA.test(occurrenceBinding)||
       !SHA.test(question.sha)||sha(question.text)!==question.sha||question.text.length>500||
       !/^[\x20-\x7e]+$/.test(question.text)||question.text.trim()!==question.text)return null
   const normalized=question.text.toLowerCase().replace(/ +/g,' ')

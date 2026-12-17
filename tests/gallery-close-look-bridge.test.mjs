@@ -44,11 +44,20 @@ function fixture(){
     providerRoomId:ROOM,doorsAtMs:START-900000,startsAtMs:START,closesAtMs:START+900000,...canonical,approvedVoiceId:'approved-voice'}
   const row={id:ID,slug:'fixture',category:'gallery',room_id:'gallery',presenter_name:'Zaria Solenne',status:'draft',
     ticket_price_cents:0,zoom_join_url:null,recording_url:null,starts_at:new Date(START).toISOString(),ends_at:new Date(START+900000).toISOString()}
+  let openingReady=true
   const deps={now:()=>now,readApproval:async()=>{reads++;return revoked?null:approval},
     readApprovedDisplay:async()=>({slug:approval.artworkSlug,path:approval.displayPath,sha256:approval.displaySha256,siteCommit:config.siteCommit,approvedForPublicDisplay:true}),
     readCanonicalVoice:async()=>({host:'zaria',voiceId:approval.approvedVoiceId,model:'eleven_v4',workerVersion:config.workerVersion}),
     db:{from(table){reads++;return{select(){return{eq(){return{async maybeSingle(){return{data:table==='events'?row:{provider_receipt_id:currentReceipt},error:null}}}}}}}},
       async rpc(name,args){rpcCalls++;
+        if(name==='cs_gallery_runtime_opening_speech'){
+          assert.equal(args.p_scope.approvalRef,config.approvalRef);assert.equal(args.p_scope.siteCommit,config.siteCommit)
+          const action=args.p_action;args=args.p_args
+          if(!confirmedTrack||startupBinding!==args.p_binding_sha256||args.p_startup_ref!==CLAIM||args.p_track_sid_sha256!==confirmedTrack)return{data:null,error:null}
+          if(action==='read')return{data:openingReady,error:null}
+          if(!openingReady)return{data:null,error:null}
+          name=action==='reserve'?'cs_claim_gallery_worker_speech':'cs_consume_gallery_worker_speech'
+        }
         if(name==='cs_prepare_gallery_worker_question_review') {
           if(!confirmedTrack||startupBinding!==args.p_binding_sha256||args.p_startup_ref!==CLAIM||args.p_participant_sid_sha256!==digest(WORKER.participantSid)||args.p_track_sid_sha256!==confirmedTrack)return{data:null,error:null}
           assert.equal(args.p_moderator_sha256,digest(['account-moderator','session-moderator']))
@@ -114,12 +123,23 @@ function fixture(){
       accountRef:'account-'+p.identity,sessionRef:'session-'+p.identity,role:p.identity==='moderator'?'moderator':'guest',authenticated:true,
       verifiedAtMs:now,authorizedFromMs:approval.doorsAtMs,authorizedUntilMs:approval.closesAtMs+1}))},
     async readCapacity(){return{reservationRef:capacityRef,occurrenceKey:KEY,workerVersion:config.workerVersion,reservedUntilMs:approval.closesAtMs+1,withinExistingAllowance:true,noAdditionalSpend:true}}}
-  return {deps,get reads(){return reads},get rpcCalls(){return rpcCalls},setTime(v){now=v},revoke(){revoked=true},changeReceipt(){currentReceipt='other'},row,approval,
+  return {deps,get reads(){return reads},get rpcCalls(){return rpcCalls},setOpeningReady(v){openingReady=v},setTime(v){now=v},revoke(){revoked=true},changeReceipt(){currentReceipt='other'},row,approval,
     join(){joined=true},changeJob(){job='job-two'},changeSid(){workerSid='wrong-sid'},changeCapacity(){capacityRef='capacity-two'},publishTrack(){tracks=[{}]},
     setTracks(v){tracks=v},setMissingMod(){missingMod=true},setPlan(v){planResult=v},setAfterPlan(v){afterPlan=v},setAnswer(v){answerResult=v},setInbox(v){inboxResult=v},
     setSummary(v){summaryResult=v},setAfterSummary(v){afterSummary=v},get lastArgs(){return lastArgs},
     get autoDecisions(){return autoDecisions},failAuto(){autoError=true}}
 }
+test('opening permit cannot reserve or consume until both fresh viewer observations exist',async()=>{
+  const f=fixture();await start(f);f.setOpeningReady(false)
+  const check=signed({action:'opening-ready',worker:WORKER})
+  assert.deepEqual(await verified(await handleGallerySpeechBridge(request(check),config,f.deps),check.headers['x-cs-gallery-signature']),{ready:false})
+  assert.equal((await handleGallerySpeechBridge(request(signed({action:'reserve',cue:'first-look',worker:WORKER})),config,f.deps)).status,404)
+  f.setOpeningReady(true)
+  const r=signed({action:'reserve',cue:'first-look',worker:WORKER})
+  const packet=await verified(await handleGallerySpeechBridge(request(r),config,f.deps),r.headers['x-cs-gallery-signature']);assert.ok(packet)
+  f.setOpeningReady(false)
+  assert.equal((await handleGallerySpeechBridge(request(signed({action:'consume',...packet,worker:WORKER})),config,f.deps)).status,404)
+})
 async function start(f,{confirm=true}={}) {
   assert.equal((await handleGallerySpeechBridge(request(signed({action:'join',jobId:WORKER.jobId})),config,f.deps)).status,200)
   f.join()

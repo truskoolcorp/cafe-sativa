@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { galleryVoiceOccurrence, type GalleryVoiceBooking } from './gallery-close-look-dispatch.ts'
+import type { GalleryRoomScope } from './gallery-close-look-lifecycle.ts'
 
 const WINDOWS = {
   'first-look': [0,120000], 'guided-look': [120000,360000], 'second-look': [360000,600000],
@@ -37,6 +38,9 @@ type Scope = Readonly<{
 type Dependencies = Readonly<{
   db: Pick<SupabaseClient, 'rpc'>
   now: () => number
+  // The protected bridge always supplies this exact scope. First-look
+  // readiness and the speech mutation execute in one DB transaction.
+  openingScope?: GalleryRoomScope
   // A trusted protected reader must independently authenticate the exact
   // worker, current isolated booking, authorization, moderator, allowance,
   // receipt and reviewed question/output. Never use an audience body as this
@@ -85,11 +89,14 @@ export async function reserveGallerySpeech(scope: Scope, cue: Cue, deps: Depende
     if (pinned.environment !== 'preview' || !cueValid(cue)) return null
     const b = readBinding(pinned, cue, await deps.readAuthorization(cue), deps.now())
     if (!b) return null
-    const { data, error } = await deps.db.rpc('cs_claim_gallery_worker_speech', {
+    const args = {
       p_occurrence_key: b.occurrenceKey, p_receipt_id: b.receiptId, p_cue: cue,
       ...workerArgs(b.worker),
       p_speech_sha256: b.speechSha256, p_question_ref: b.questionRef, p_question_sha256: b.questionSha256,
-    })
+    }
+    const { data, error } = cue==='first-look'&&deps.openingScope?
+      await deps.db.rpc('cs_gallery_runtime_opening_speech',{p_scope:deps.openingScope,p_action:'reserve',p_args:args}):
+      await deps.db.rpc('cs_claim_gallery_worker_speech',args)
     if (error || !data || data.occurrenceKey !== b.occurrenceKey || data.cue !== cue ||
         typeof data.claimRef !== 'string' || !UUID.test(data.claimRef) ||
         data.speechSha256 !== b.speechSha256 || data.expiresAtMs !== b.expiresAtMs ||
@@ -112,12 +119,15 @@ export async function consumeGallerySpeech(scope: Scope, claim: Claim, speech: s
         digest(speech) !== c.speechSha256) return false
     const b = readBinding(pinned, c.cue, await deps.readAuthorization(c.cue), deps.now())
     if (!b || b.speech !== speech || b.speechSha256 !== c.speechSha256 || b.expiresAtMs !== c.expiresAtMs) return false
-    const { data, error } = await deps.db.rpc('cs_consume_gallery_worker_speech', {
+    const args = {
       p_occurrence_key: b.occurrenceKey, p_receipt_id: b.receiptId, p_cue: c.cue,
       ...workerArgs(b.worker),
       p_claim_ref: c.claimRef, p_speech_sha256: b.speechSha256,
       p_question_ref: b.questionRef, p_question_sha256: b.questionSha256,
-    })
+    }
+    const { data, error } = c.cue==='first-look'&&deps.openingScope?
+      await deps.db.rpc('cs_gallery_runtime_opening_speech',{p_scope:deps.openingScope,p_action:'consume',p_args:args}):
+      await deps.db.rpc('cs_consume_gallery_worker_speech',args)
     return !error && data === true && Number.isSafeInteger(deps.now()) && deps.now() < b.expiresAtMs
   } catch { return false }
 }

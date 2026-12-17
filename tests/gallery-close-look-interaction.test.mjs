@@ -20,6 +20,15 @@ test('guest gets only its exact durable status, no receipt or provider IDs',asyn
   assert.equal((await f.send({action:'vote',round:'first',choice:'saxophone',account})).status,404)
   assert.equal((await f.send({action:'handoff-read'})).status,404);assert.deepEqual(f.calls,['context','vote','context'])
 })
+test('only a current guest can submit a matching sealed track observation',async()=>{
+  const body={action:'audio-ready',participantSha256:'b'.repeat(64),trackSha256:'c'.repeat(64)}
+  const f=fixture({result:{status:'observed'}})
+  assert.deepEqual(await (await f.send(body)).json(),{status:'observed'})
+  assert.equal((await f.send({...body,trackSha256:'d'.repeat(64)})).status,404)
+  assert.equal((await f.send({...body,account})).status,404)
+  assert.equal((await fixture({role:'moderator',result:{status:'observed'}}).send(body)).status,404)
+  assert.equal((await fixture({bound:false,result:{status:'observed'}}).send(body)).status,404)
+})
 test('denies unverified auth, foreign origin, missing live worker and oversized body before mutation',async()=>{
   for(const f of [fixture({verified:false}),fixture({bound:false})]){assert.equal((await f.send({action:'question',text:'question'})).status,404);assert.ok(!f.calls.includes('question'))}
   const f=fixture();assert.equal((await f.send({action:'state'},{origin:'https://foreign.invalid'})).status,404)

@@ -280,6 +280,10 @@ class GallerySpeechBridgeClient:
             return "held"
         self._active = True
         try:
+            if cue == "first-look" and not await self._wait_opening_audio(audio):
+                self._held = True
+                audio.abort()
+                return "held"
             packet = await self.reserve(cue)
             if packet is None:
                 audio.abort()
@@ -295,3 +299,22 @@ class GallerySpeechBridgeClient:
             raise
         finally:
             self._active = False
+
+    async def _wait_opening_audio(self, audio):
+        # Only a definitive authenticated false permits another read. Never
+        # retry a reserve/consume or start speech on a missing response. Leave
+        # at least 30 seconds of the original first-look window for narration.
+        try:
+            async with asyncio.timeout(60):
+                for _ in range(20):
+                    if not audio._transport_current() or not audio.start_ms <= audio.now_ms() < audio.start_ms+90000:
+                        return False
+                    result = await self._request({"action":"opening-ready","worker":dict(self._worker_proof)})
+                    if type(result) is not dict or set(result) != {"ready"} or type(result["ready"]) is not bool:
+                        return False
+                    if result["ready"]:
+                        return audio._transport_current() and audio.now_ms()<audio.start_ms+90000
+                    await asyncio.sleep(2)
+        except TimeoutError:
+            return False
+        return False

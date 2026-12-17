@@ -15,6 +15,7 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
   let stateUntil=0,stateTimer=null,displayUrl=null,displaySha=null,displayController=null;
   let audioBinding=null,audioUntil=0,audioTimer=null;
   let openingTimer=null,openingChecks=0,openingVerified=false;
+  let receiptTimer=null,receiptBusy=false;
   const hashId=async id=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(id)))),x=>x.toString(16).padStart(2,'0')).join('');
   const hex=s=>typeof s==='string'&&/^[0-9a-f]{64}$/.test(s);
   const sameAudio=(a,b)=>!!a&&!!b&&a.participantSha256===b.participantSha256&&a.trackSha256===b.trackSha256;
@@ -102,6 +103,7 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
         // attendance heartbeat rather than looping or resubmitting a vote.
         if(confirmed&&!stopped&&!activityBusy)void interact({action:'state'});}
     },Math.max(0,until-performance.now()));
+    output();
   }
   const msg=value=>{ui.status.textContent=value};
   const refreshControls=()=>{
@@ -173,6 +175,24 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
       openingChecks++;void interact({action:'state'});
     },3000);
   }
+  // This is local playback eligibility, not evidence of hearing narration.
+  // Only the two isolated guest sessions may contribute a fresh observation.
+  const eligibleOpening=()=>activities&&confirmed&&!stopped&&fresh()&&activityState?.role==='guest'&&activityState.phase==='first-look'&&
+    verifiedAudio()&&room?.canPlaybackAudio===true&&!ui.mute.checked&&Number(ui.volume.value)>0&&Number(ui.volume.value)<=1;
+  function scheduleAudioReceipt(delay=0){
+    if(!eligibleOpening()){clearTimeout(receiptTimer);receiptTimer=null;return}
+    if(receiptBusy||receiptTimer!==null)return;
+    receiptTimer=setTimeout(async()=>{
+      receiptTimer=null;if(!eligibleOpening())return;
+      receiptBusy=true;const generation=epoch,binding=attached.binding;
+      try{
+        const token=await renew();
+        if(generation!==epoch||!eligibleOpening()||!sameAudio(attached.binding,binding))return;
+        await post('/api/internal/gallery/audience-interaction',{Authorization:'Bearer '+token},{action:'audio-ready',...binding});
+      }catch{/* Expiring observation only; never repeat a paid or audience action. */}
+      finally{receiptBusy=false;if(generation===epoch)scheduleAudioReceipt(5000)}
+    },delay);
+  }
   if(activities){
     el('activity-refresh').addEventListener('click',()=>void interact({action:'state'}));
     el('vote-submit').addEventListener('click',()=>{
@@ -211,6 +231,7 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
     else if(room?.canPlaybackAudio!==true)msg('Attendance verified. Select Enable sound to listen.');
     else if(!verified)msg('Attendance verified. Waiting for verified host audio.');
     else msg('Host audio enabled on this device.');
+    scheduleAudioReceipt();
   };
   function detach(){
     const current=attached;attached=null;
@@ -218,7 +239,7 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
   }
   function hold(message){
     if(stopped)return;
-    stopped=true;epoch++;confirmed=false;clearTimeout(heartbeat);clearTimeout(watchdog);clearTimeout(openingTimer);openingTimer=null;clearAudioLease();detach();
+    stopped=true;epoch++;confirmed=false;clearTimeout(heartbeat);clearTimeout(watchdog);clearTimeout(openingTimer);openingTimer=null;clearTimeout(receiptTimer);receiptTimer=null;clearAudioLease();detach();
     if(activities){displayController?.abort();clearPresentation('Activities closed.');el('question-text').value='';activityMsg('Activities closed.');}
     const current=room;room=null;joining=false;
     if(current)void current.disconnect().catch(()=>{});

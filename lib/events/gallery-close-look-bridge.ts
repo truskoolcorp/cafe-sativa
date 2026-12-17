@@ -6,6 +6,7 @@ import { authorizeGalleryWorkerStartup, readGalleryWorkerSpeechBinding, type Gal
 import { galleryModeratorDigest, prepareGalleryQuestionPlan, prepareGalleryUnattendedQuestionPlan, readGalleryReviewedAnswer } from './gallery-close-look-moderation.ts'
 import { readGalleryCanonicalCue } from './gallery-close-look-canonical-cues.ts'
 import { isCanonicalGalleryArtwork } from './gallery-close-look-grounded-answer.ts'
+import { galleryRoomScope } from './gallery-close-look-lifecycle.ts'
 
 // Internal adapter only; deliberately not registered as a Next.js route.
 // An isolated preview deployment must provision a distinct 32-byte random
@@ -95,12 +96,13 @@ export async function handleGallerySpeechBridge(request: Request, config: Galler
     if (!deps.startup) return held()
     const startup={...deps.startup}, workerScope={...c,agentName:startup.agentName,agentDeployment:startup.agentDeployment}
     const workerDeps={...deps,...startup}
+    const openingScope=galleryRoomScope(c,startup.agentName,startup.agentDeployment)
     const scope = {environment:'preview' as const,occurrenceKey:c.occurrenceKey,roomId:c.roomId,
       approvalRef:c.approvalRef,workerVersion:c.workerVersion}
     // Reuse the protected booking / display / voice checks on every operation.
     // Worker data supplies only the requested cue or preceding claim. It never
     // supplies the operator approval, provider receipt, roster or reviewed text.
-    const protectedDeps = (p:GalleryWorkerSpeechProof):SpeechDeps => ({db:deps.db,now:deps.now,async readAuthorization(cue) {
+    const protectedDeps = (p:GalleryWorkerSpeechProof):SpeechDeps => ({db:deps.db,now:deps.now,openingScope,async readAuthorization(cue) {
       const bound=await readGalleryWorkerSpeechBinding(workerScope,p,workerDeps)
       if(!bound||!bound.ready()||!fresh()||!isCanonicalGalleryArtwork(bound.approval))return null
       const reviewed=cue==='question-1'||cue==='question-2'?await readGalleryReviewedAnswer(bound,cue,deps.db):null
@@ -125,6 +127,13 @@ export async function handleGallerySpeechBridge(request: Request, config: Galler
     } else if (exact(payload,['action','worker']) && payload.action==='confirm' && proof(payload.worker)) {
       response=await authorizeGalleryWorkerStartup(workerScope,{action:'confirm',...payload.worker},workerDeps)
       if (!response) return held()
+    } else if (exact(payload,['action','worker']) && payload.action==='opening-ready' && proof(payload.worker)) {
+      const bound=await readGalleryWorkerSpeechBinding(workerScope,payload.worker,workerDeps)
+      if(!bound||!bound.ready()||!fresh()||!isCanonicalGalleryArtwork(bound.approval))return held()
+      const {data,error}=await deps.db.rpc('cs_gallery_runtime_opening_speech',{p_scope:openingScope,p_action:'read',p_args:{
+        ...bound.common,p_startup_ref:bound.worker.startupRef,p_participant_sid_sha256:bound.worker.participantSidSha256,p_track_sid_sha256:bound.worker.trackSidSha256}})
+      if(error||typeof data!=='boolean'||!bound.ready()||!fresh())return held()
+      response={ready:data}
     } else if (exact(payload,['action','worker']) && payload.action==='questions' && proof(payload.worker)) {
       const bound=await readGalleryWorkerSpeechBinding(workerScope,payload.worker,workerDeps)
       if (!bound || !bound.ready() || !fresh() || !isCanonicalGalleryArtwork(bound.approval)) return held()

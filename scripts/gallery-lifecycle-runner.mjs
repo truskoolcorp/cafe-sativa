@@ -3,6 +3,7 @@
 import {createHash,createHmac,randomBytes,timingSafeEqual} from 'node:crypto'
 import {pathToFileURL} from 'node:url'
 import {setTimeout as sleep} from 'node:timers/promises'
+import {galleryClosedLedgerEvidence} from '../lib/events/gallery-close-look-close-evidence.ts'
 
 const path='/api/internal/gallery/room-lifecycle', body='{"action":"tick"}'
 const statuses=new Set(['held','not-opened','foreign-room-held','closed','close-reconcile','provider-policy-held','waiting','open-reconcile','room-open','room-held','reconcile','outside-opening','submitted','already-submitted'])
@@ -29,7 +30,7 @@ export function lifecycleConfig(e){
   return {url:origin+path,deployment,commit,database,occurrence,room:'cs-gallery-close-look-'+occurrence,worker,approval,key,protection,doors,start,close}
 }
 
-export async function protectedTick(c,{now=Date.now,nonce=()=>randomBytes(16).toString('hex'),send=fetch,timeout=()=>AbortSignal.timeout(65000)}={}){
+export async function protectedTick(c,{now=Date.now,nonce=()=>randomBytes(16).toString('hex'),send=fetch,timeout=()=>AbortSignal.timeout(65000),observeEvidence=()=>{}}={}){
   try{
     const ts=String(now()),n=nonce()
     if(!/^[0-9]{13}$/.test(ts)||! /^[a-f0-9]{32}$/.test(n))return 'transport-held'
@@ -42,12 +43,20 @@ export async function protectedTick(c,{now=Date.now,nonce=()=>randomBytes(16).to
     if(!/^[0-9a-f]{64}$/.test(header))return 'transport-held'
     const r=response.body?.getReader();if(!r)return 'transport-held'
     let bytes=0,raw='';const decoder=new TextDecoder('utf-8',{fatal:true})
-    try{for(;;){const {value,done}=await r.read();if(done)break;bytes+=value.length;if(bytes>128){void r.cancel();return 'transport-held'}raw+=decoder.decode(value,{stream:true})}raw+=decoder.decode()}
+    try{for(;;){const {value,done}=await r.read();if(done)break;bytes+=value.length;if(bytes>1024){void r.cancel();return 'transport-held'}raw+=decoder.decode(value,{stream:true})}raw+=decoder.decode()}
     finally{r.releaseLock()}
     const expected=mac(c.key,['cs-gallery-lifecycle-response-v1',signature,sha(raw)])
     if(!timingSafeEqual(Buffer.from(header,'hex'),Buffer.from(expected,'hex')))return 'transport-held'
     const result=JSON.parse(raw)
-    return result&&Object.keys(result).length===1&&statuses.has(result.status)?result.status:'transport-held'
+    if(!result||!statuses.has(result.status))return 'transport-held'
+    if(result.status==='closed'){
+      if(Object.keys(result).length!==2||!Object.hasOwn(result,'ledgerEvidence'))return 'transport-held'
+      const evidence=galleryClosedLedgerEvidence(result.ledgerEvidence)
+      if(result.ledgerEvidence!==null&&!evidence)return 'transport-held'
+      observeEvidence(evidence)
+      return 'closed'
+    }
+    return Object.keys(result).length===1?result.status:'transport-held'
   }catch{return 'transport-held'}
 }
 
@@ -79,7 +88,14 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const c=lifecycleConfig(process.env)
   if(!c){console.error('Protected Gallery caller configuration held');process.exitCode=1}
   else{
-    try{const result=await runLifecycle(c,{report:v=>console.log(JSON.stringify(v))});console.log(JSON.stringify(result));if(result.result!=='dispatch-and-close-observed')process.exitCode=1}
+    try{
+      let ledgerEvidenceObserved=false
+      const result=await runLifecycle(c,{report:v=>console.log(JSON.stringify(v)),tick:()=>protectedTick(c,{observeEvidence:e=>{
+        ledgerEvidenceObserved=!!e;console.log(JSON.stringify({ledgerEvidence:e}))
+      }})})
+      console.log(JSON.stringify({...result,ledgerEvidenceObserved,hostedPlaybackVerified:false}))
+      if(result.result!=='dispatch-and-close-observed'||!ledgerEvidenceObserved)process.exitCode=1
+    }
     catch{console.error('Protected Gallery caller reconciliation required');process.exitCode=1}
   }
 }

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {lifecycleConfig,protectedTick,runLifecycle} from '../scripts/gallery-lifecycle-runner.mjs'
 import {authenticateGalleryLifecycleTick,galleryLifecycleResponse} from '../lib/events/gallery-close-look-lifecycle.ts'
+import {galleryClosedLedgerEvidence} from '../lib/events/gallery-close-look-close-evidence.ts'
 const start=1800000000000, doors=start-60000, commit='a'.repeat(40), ref='339fc640-80d0-472a-9d92-ea2d1bcd8f91'
 const env={CS_GALLERY_QA_TICK_ENABLED:'true',GITHUB_REPOSITORY:'truskoolcorp/cafe-sativa',GITHUB_SHA:commit,
   CS_GALLERY_QA_TICK_ORIGIN:'https://virtual-cafe-sativa-abc-glyph-protocol.vercel.app',CS_GALLERY_QA_TICK_DEPLOYMENT_ID:'dpl_fixture',CS_GALLERY_QA_TICK_SITE_COMMIT:commit,
@@ -40,4 +41,22 @@ test('never reports success on incomplete/early/ambiguous close; no out-of-windo
   assert.equal((await runLifecycle(c,deps)).result,'outside-run-window');assert.equal(calls,0)
   n=doors;assert.equal((await runLifecycle(c,{...deps,tick:async()=> 'closed'})).result,'closed-with-incomplete-run')
   n=c.close;assert.equal((await runLifecycle(c,deps)).result,'close-reconciliation-required');assert.ok(calls<=30)
+})
+test('signed close observations are redacted, exact-shaped and never playback proof',async()=>{
+  const evidence={kind:'closed-ledger-observation-v1',closeClaimedAtMs:c.close,closeConfirmedAtMs:c.close+50,
+    roomRecorded:true,dispatchRecorded:true,trackRecorded:true,tallySealed:true,firstBallots:2,secondBallots:2,
+    questionsRecorded:1,handoffsQueued:1,handoffsAcknowledged:1,speechPermitsConsumed:['close','first-look'],hostedPlaybackVerified:false}
+  assert.deepEqual(galleryClosedLedgerEvidence(evidence),evidence)
+  for(const invalid of [{...evidence,privateQuestion:'secret'}, {...evidence,hostedPlaybackVerified:true},
+    {...evidence,handoffsAcknowledged:2}, {...evidence,dispatchRecorded:false}, {...evidence,firstBallots:-1},
+    {...evidence,speechPermitsConsumed:['first-look','first-look']},{...evidence,closeConfirmedAtMs:c.close-1}])assert.equal(galleryClosedLedgerEvidence(invalid),null)
+  let observed='untouched',saved
+  const opts={now:()=>c.close,nonce:()=> '12'.repeat(16),timeout:()=>undefined,observeEvidence:v=>{observed=v}}
+  assert.equal(await protectedTick(c,{...opts,send:async(url,init)=>{saved=galleryLifecycleResponse(new Request(url,init),c.key,'closed',evidence);return saved.clone()}}),'closed')
+  assert.deepEqual(observed,evidence)
+  observed='untouched'
+  assert.equal(await protectedTick(c,{...opts,nonce:()=> '34'.repeat(16),send:async()=>saved.clone()}),'transport-held')
+  assert.equal(observed,'untouched')
+  assert.equal(await protectedTick(c,{...opts,send:async(url,init)=>galleryLifecycleResponse(new Request(url,init),c.key,'closed',{...evidence,privateQuestion:'secret'})}),'closed')
+  assert.equal(observed,null)
 })

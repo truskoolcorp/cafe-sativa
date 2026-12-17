@@ -1452,3 +1452,47 @@ $interaction$;
 revoke all on function public.cs_gallery_runtime_interaction_access(jsonb,text,uuid,uuid,bigint,jsonb,jsonb)
   from public,anon,authenticated,service_role;
 grant execute on function public.cs_gallery_runtime_interaction_access(jsonb,text,uuid,uuid,bigint,jsonb,jsonb) to service_role;
+
+-- Read-only, exact-scope reconciliation after a durable room closure. Counts
+-- describe ledger rows, never human attendance, audible playback or acceptance.
+create function public.cs_read_gallery_closed_ledger_evidence(p_scope jsonb)
+returns jsonb language sql stable security definer set search_path=pg_catalog as $closed_evidence$
+  with closed as (
+    select c.occurrence_key,l.*,least(l.closes_at_ms,l.close_claimed_at_ms) as cutoff
+    from public.cs_gallery_runtime_approvals c join public.cs_gallery_runtime_room_lifecycle l using(approval_ref)
+    where c.approval_ref=p_scope->>'approvalRef' and c.occurrence_key=p_scope->>'occurrenceKey'
+      and c.room_id=p_scope->>'roomId' and c.database_ref=p_scope->>'databaseRef'
+      and c.database_ref<>'nwfxvhqbjtfvoopcadff' and c.deployment_id=p_scope->>'deploymentId'
+      and c.site_commit=p_scope->>'siteCommit' and c.worker_version=p_scope->>'workerVersion'
+      and c.agent_name=p_scope->>'agentName' and c.agent_deployment=p_scope->>'agentDeployment'
+      and l.closed_confirmed_at_ms is not null and l.close_claimed_at_ms is not null
+      and l.closed_confirmed_at_ms>=l.close_claimed_at_ms
+  )
+  select jsonb_build_object('kind','closed-ledger-observation-v1',
+    'closeClaimedAtMs',l.close_claimed_at_ms,'closeConfirmedAtMs',l.closed_confirmed_at_ms,
+    'roomRecorded',l.provider_room_sid is not null,
+    'dispatchRecorded',d.provider_receipt_id is not null,
+    'trackRecorded',exists(select 1 from public.cs_gallery_worker_startups w
+      where w.occurrence_key=l.occurrence_key and w.provider_receipt_id=d.provider_receipt_id
+      and w.track_confirmed_at_ms>=l.starts_at_ms and w.track_confirmed_at_ms<l.cutoff),
+    'firstBallots',(select count(*) from public.cs_gallery_close_look_ballots b
+      where b.occurrence_key=l.occurrence_key and b.round='first' and b.accepted_at_ms>=l.starts_at_ms and b.accepted_at_ms<least(l.cutoff,l.starts_at_ms+120000)),
+    'secondBallots',(select count(*) from public.cs_gallery_close_look_ballots b
+      where b.occurrence_key=l.occurrence_key and b.round='second' and b.accepted_at_ms>=l.starts_at_ms+360000 and b.accepted_at_ms<least(l.cutoff,l.starts_at_ms+600000)),
+    'tallySealed',exists(select 1 from public.cs_gallery_close_look_ballot_seals b
+      where b.occurrence_key=l.occurrence_key and b.sealed_at_ms>=l.starts_at_ms+600000 and b.sealed_at_ms<l.cutoff),
+    'questionsRecorded',(select count(*) from public.cs_gallery_question_inbox q
+      where q.occurrence_key=l.occurrence_key and q.accepted_at_ms>=l.starts_at_ms and q.accepted_at_ms<least(l.cutoff,l.starts_at_ms+540000)),
+    'handoffsQueued',(select count(*) from public.cs_gallery_question_private_handoffs h
+      where h.occurrence_key=l.occurrence_key and h.queued_at_ms>=l.starts_at_ms+600000 and h.queued_at_ms<l.cutoff),
+    'handoffsAcknowledged',(select count(*) from public.cs_gallery_question_private_handoffs h
+      where h.occurrence_key=l.occurrence_key and h.queued_at_ms>=l.starts_at_ms+600000 and h.queued_at_ms<l.cutoff
+        and h.acknowledged_at_ms<l.cutoff),
+    'speechPermitsConsumed',coalesce((select jsonb_agg(s.cue order by s.cue) from public.cs_gallery_close_look_speech_claims s
+      where s.occurrence_key=l.occurrence_key and s.provider_receipt_id=d.provider_receipt_id
+      and s.consumed_at_ms>=l.starts_at_ms and s.consumed_at_ms<l.cutoff),'[]'::jsonb),
+    'hostedPlaybackVerified',false)
+  from closed l left join public.cs_gallery_voice_dispatches d using(occurrence_key);
+$closed_evidence$;
+revoke all on function public.cs_read_gallery_closed_ledger_evidence(jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.cs_read_gallery_closed_ledger_evidence(jsonb) to service_role;

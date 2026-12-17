@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { resolveProtectedGalleryCloseLookBooking } from './gallery-close-look-protected-booking.ts'
 import { dispatchGalleryCloseLook, galleryVoiceOccurrence } from './gallery-close-look-dispatch.ts'
 import { galleryVoiceLedger } from './gallery-close-look-ledger.ts'
@@ -57,6 +58,7 @@ const APPROVAL_KEYS = [
   'approvalRef', 'databaseRef', 'deploymentId', 'siteCommit', 'workerVersion',
   'eventId', 'slug', 'venueRoomId', 'providerRoomId', 'doorsAtMs', 'startsAtMs', 'closesAtMs',
   'artworkSlug', 'displayPath', 'displaySha256', 'approvedVoiceId',
+  'unattendedQuestionPolicy', 'unattendedModeratorSha256',
 ] as const
 
 export function readyDuringGalleryEvent(approval: Approval, occurrence: Occurrence, evidence: GalleryOpeningReadiness | null, now: number) {
@@ -83,6 +85,9 @@ export function readyDuringGalleryEvent(approval: Approval, occurrence: Occurren
   const moderator = evidence.moderator
   if (!present(moderator, 'moderator') || moderator.authorizedFromMs > approval.doorsAtMs ||
       !Array.isArray(evidence.guests)) return false
+  if ((approval.unattendedQuestionPolicy!==undefined || approval.unattendedModeratorSha256!==undefined) &&
+      (approval.unattendedQuestionPolicy!=='canonical-facts-v1' ||
+      createHash('sha256').update(JSON.stringify([moderator.accountRef,moderator.sessionRef]),'utf8').digest('hex')!==approval.unattendedModeratorSha256)) return false
   const guests = evidence.guests.filter(p => present(p, 'guest') &&
     p.accountRef !== moderator.accountRef && p.sessionRef !== moderator.sessionRef)
   return guests.some(first => guests.some(second =>
@@ -147,4 +152,3 @@ export async function runProtectedGalleryOpening(scope: Scope, deps: Dependencie
     return 'held' as const
   }
 }
-

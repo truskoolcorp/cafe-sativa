@@ -1189,3 +1189,80 @@ $runtime$;
 revoke all on function public.cs_read_gallery_protected_runtime(text,text,text,text,text,text,text,text,text)
   from public,anon,authenticated,service_role;
 grant execute on function public.cs_read_gallery_protected_runtime(text,text,text,text,text,text,text,text,text) to service_role;
+
+
+-- Protected, owner-preauthorized admission. A pending row has no provider SID
+-- or attendance evidence; it cannot satisfy the opening roster's source read.
+alter table public.cs_gallery_runtime_admissions
+  alter column provider_sid drop not null,
+  alter column session_verified_at_ms drop not null,
+  alter column session_verified_until_ms drop not null,
+  add column token_claimed_at_ms bigint,
+  add column token_expires_at_ms bigint,
+  add check ((provider_sid is null and session_verified_at_ms is null and session_verified_until_ms is null)
+    or (provider_sid is not null and session_verified_at_ms is not null and session_verified_until_ms is not null)),
+  add check ((token_claimed_at_ms is null and token_expires_at_ms is null)
+    or (token_claimed_at_ms is not null and token_expires_at_ms>token_claimed_at_ms
+      and token_expires_at_ms<=token_claimed_at_ms+90000));
+
+-- The protected route authenticates the JWT against isolated Auth and reads
+-- the provider directly before confirming. Browser roles cannot invoke this
+-- RPC or change the preauthorized assignment, even with a signed-in JWT.
+create function public.cs_gallery_runtime_admission_access(
+  p_scope jsonb,p_action text,p_account uuid,p_session uuid,p_jwt_exp_ms bigint,p_provider_sid text)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $admission$
+declare n bigint; doors bigint; closes bigint; control public.cs_gallery_runtime_approvals%rowtype;
+  a public.cs_gallery_runtime_admissions%rowtype;
+begin
+  if p_action is null or p_action not in ('read','claim','confirm') or p_scope is null
+    or p_scope->>'databaseRef'='nwfxvhqbjtfvoopcadff' or p_account is null or p_session is null
+    or p_jwt_exp_ms is null or (p_action<>'confirm' and p_provider_sid is not null)
+    or (p_action='confirm' and (p_provider_sid is null or p_provider_sid !~ '^PA_[A-Za-z0-9_-]{1,125}$')) then return null; end if;
+  select * into control from public.cs_gallery_runtime_approvals
+    where approval_ref=p_scope->>'approvalRef' and occurrence_key=p_scope->>'occurrenceKey'
+      and room_id=p_scope->>'roomId' and database_ref=p_scope->>'databaseRef'
+      and deployment_id=p_scope->>'deploymentId' and site_commit=p_scope->>'siteCommit'
+      and worker_version=p_scope->>'workerVersion' and agent_name=p_scope->>'agentName'
+      and agent_deployment=p_scope->>'agentDeployment' and revoked_at_ms is null for share;
+  if not found then return null; end if;
+  if coalesce(control.approval->>'doorsAtMs','') !~ '^[0-9]{1,15}$'
+    or coalesce(control.approval->>'closesAtMs','') !~ '^[0-9]{1,15}$' then return null; end if;
+  doors:=(control.approval->>'doorsAtMs')::bigint; closes:=(control.approval->>'closesAtMs')::bigint;
+  select * into a from public.cs_gallery_runtime_admissions
+    where approval_ref=control.approval_ref and account_id=p_account and session_id=p_session
+      and revoked_at_ms is null for update;
+  if not found then return null; end if;
+  n:=floor(extract(epoch from clock_timestamp())*1000)::bigint;
+  if n<doors or n>=closes or p_jwt_exp_ms<=n or control.valid_until_ms<=closes
+    or a.authorized_from_ms>n or a.authorized_until_ms<=closes or a.provider_identity !~ '^[A-Za-z0-9_-]{1,128}$'
+    or (a.role='moderator' and a.authorized_from_ms>doors) then return null; end if;
+  -- Existence, expiry and ban checks use actual isolated Auth rows, not a
+  -- caller-submitted session receipt. No control/readback extension is allowed.
+  if not exists(select 1 from auth.sessions s join auth.users u on u.id=s.user_id
+    where s.id=p_session and s.user_id=p_account and (s.not_after is null or s.not_after>clock_timestamp())
+    and (u.banned_until is null or u.banned_until<=clock_timestamp())) then return null; end if;
+  if (select count(*) from public.cs_gallery_runtime_readbacks r where r.approval_ref=control.approval_ref
+      and r.revoked_at_ms is null and r.verified_at_ms<=n and r.valid_until_ms>n)<>3 then return null; end if;
+  if p_action='claim' then
+    if a.token_claimed_at_ms is not null or a.provider_sid is not null
+      or least(p_jwt_exp_ms,closes)-n<12000 then return null; end if;
+    update public.cs_gallery_runtime_admissions set token_claimed_at_ms=n,
+      token_expires_at_ms=least(n+90000,p_jwt_exp_ms,closes)
+      where approval_ref=a.approval_ref and account_id=a.account_id returning * into a;
+  elsif p_action='confirm' then
+    if a.token_claimed_at_ms is null or a.token_claimed_at_ms>n
+      or (a.provider_sid is null and a.token_expires_at_ms<=n) then return null; end if;
+    -- Initial proof must occur within the ticket's validity. Subsequent
+    -- heartbeats only refresh real provider-observed attendance, never grants.
+    update public.cs_gallery_runtime_admissions set provider_sid=p_provider_sid,
+      session_verified_at_ms=n,session_verified_until_ms=least(n+45000,p_jwt_exp_ms,closes)
+      where approval_ref=a.approval_ref and account_id=a.account_id returning * into a;
+  end if;
+  return jsonb_build_object('identity',a.provider_identity,'claimedAtMs',a.token_claimed_at_ms,
+    'expiresAtMs',a.token_expires_at_ms,'authorizedUntilMs',a.authorized_until_ms);
+exception when unique_violation then return null;
+end;
+$admission$;
+revoke all on function public.cs_gallery_runtime_admission_access(jsonb,text,uuid,uuid,bigint,text)
+  from public,anon,authenticated,service_role;
+grant execute on function public.cs_gallery_runtime_admission_access(jsonb,text,uuid,uuid,bigint,text) to service_role;

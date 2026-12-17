@@ -57,7 +57,7 @@ class WorkerSettings:
                 raise ValueError
             occurrence = env["CS_GALLERY_QA_OCCURRENCE"]
             origin = env["CS_GALLERY_QA_PREVIEW_ORIGIN"]
-            if origin in ("https://virtual-cafe-sativa.vercel.app", "https://virtual-cafe-sativa-glyph-protocol.vercel.app"):
+            if not re.fullmatch(r"https://virtual-cafe-sativa-[a-z0-9]+-glyph-protocol\.vercel\.app", origin):
                 raise ValueError
             dep = env["CS_GALLERY_QA_PREVIEW_DEPLOYMENT_ID"]
             if not re.fullmatch(r"dpl_[A-Za-z0-9]+", dep):
@@ -200,8 +200,22 @@ def build_server():
 
 def main(argv=None):
     # No SDK CLI URL, token, production credential or direct-connect override.
-    if list(sys.argv[1:] if argv is None else argv) != ["start"]:
-        raise WorkerHeld("Protected Gallery worker accepts only start")
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args not in (["start"], ["probe"]):
+        raise WorkerHeld("Protected Gallery worker accepts only start or probe")
+    settings = WorkerSettings.read(os.environ)
+    # This first bounded connection runs outside the SDK process/event loop.
+    # No connection, unsigned/incorrect reply or protection denial => no
+    # registration. No alternate URL, protection bypass or automatic retry.
+    try:
+        reachable = asyncio.run(GallerySpeechBridgeClient(settings.bridge).probe())
+    except Exception:
+        reachable = False
+    if reachable is not True:
+        raise WorkerHeld("Protected Gallery bridge reachability held")
+    if args == ["probe"]:
+        print("Protected Gallery bridge authenticated; reachability only")
+        return
     server = build_server()
     from livekit.agents import cli
     cli.run_app(server)

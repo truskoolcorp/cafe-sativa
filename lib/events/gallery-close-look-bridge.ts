@@ -94,6 +94,16 @@ export async function handleGallerySpeechBridge(request: Request, config: Galler
     if (!timingSafeEqual(expected,Buffer.from(signature,'hex'))) return held()
     const payload: unknown = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(body))
     if (!deps.startup) return held()
+    // Authenticate the exact occurrence and deployment without touching a
+    // booking, claim, provider or database. This is reachability only, not
+    // operator approval, hosted evidence or permission to join the room.
+    if (exact(payload,['action']) && payload.action === 'probe') {
+      if (!fresh()) return held()
+      const output = JSON.stringify({reachable:true})
+      const mac = createHmac('sha256',Buffer.from(c.keyHex,'hex'))
+        .update(['cs-gallery-speech-response-v1',signature,sha(output)].join('\n')).digest('hex')
+      return new Response(output,{status:200,headers:{'Content-Type':'application/json','Cache-Control':'no-store','x-cs-gallery-response':mac}})
+    }
     const startup={...deps.startup}, workerScope={...c,agentName:startup.agentName,agentDeployment:startup.agentDeployment}
     const workerDeps={...deps,...startup}
     const openingScope=galleryRoomScope(c,startup.agentName,startup.agentDeployment)

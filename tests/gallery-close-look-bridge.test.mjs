@@ -36,6 +36,23 @@ async function verified(response,requestSignature,c=config){
   return python(`import json,sys,base64\nfrom gallery_bridge_client import BridgeConfig,verify_response\nx=json.load(sys.stdin)\nprint(json.dumps(verify_response(BridgeConfig(**x['c']),x['sig'],base64.b64decode(x['body']),x['mac'])))`,
     {c:pyConfig(c),sig:requestSignature,body:Buffer.from(b).toString('base64'),mac:response.headers.get('x-cs-gallery-response')})
 }
+test('signed reachability probe has no provider or ledger calls and is bound to the exact request',async()=>{
+  const deps=new Proxy({now:()=>START+10,startup:{}},{get(target,key){
+    if(Object.hasOwn(target,key))return target[key]
+    throw new Error('probe must not access '+String(key))
+  }})
+  const challenge=signed({action:'probe'})
+  const response=await handleGallerySpeechBridge(request(challenge),config,deps)
+  assert.equal(response.status,200)
+  assert.equal(response.headers.get('cache-control'),'no-store')
+  assert.deepEqual(await verified(response.clone(),challenge.headers['x-cs-gallery-signature']),{reachable:true})
+  const another=signed({action:'probe'})
+  assert.equal(await verified(response,another.headers['x-cs-gallery-signature']),null)
+  for(const bad of [signed({action:'probe',extra:true}),signed({action:'probe'},config,START-16000),
+    signed({action:'probe'},{...config,siteCommit:'c'.repeat(40)})]){
+    assert.equal((await handleGallerySpeechBridge(request(bad),config,deps)).status,404)
+  }
+})
 function fixture(){
   let now=START+10, reads=0, rpcCalls=0, reserved=false, consumed=false, currentReceipt='receipt-one', revoked=false,
     startupBinding=null, startupConsumed=false, confirmedTrack=null, joined=false, job='job-one', workerSid='worker-sid', capacityRef='capacity-one', tracks=[], missingMod=false

@@ -35,7 +35,14 @@ non-production deployment is accepted. Do not deploy to the existing
 settings, promote a preview, or enable recording on the basis of this file.
 Do not assume the account permits named deployments without cost.
 
-The container's only startup command is `python gallery_worker.py start`.
+The container's only registration command is `python gallery_worker.py start`.
+With the exact authorized protected-preview configuration, `python
+gallery_worker.py probe` performs a single bounded, signed reachability
+challenge without registering with LiveKit, touching the ledger or dialing
+a voice provider. `start` requires the same successful challenge before SDK
+construction. A denied preview or wrong scoped signature holds registration;
+no preview protection is changed. A successful challenge proves neither
+operator approval, database writes, provider dispatch nor listener playback.
 LiveKit Cloud injects its own `LIVEKIT_URL`, `LIVEKIT_API_KEY`,
 `LIVEKIT_API_SECRET` and `LIVEKIT_AGENT_DEPLOYMENT`; never bake or copy those
 into the image. Named deployments share their agent's environment secrets,

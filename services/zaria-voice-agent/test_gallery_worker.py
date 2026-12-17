@@ -14,7 +14,7 @@ ROOM="cs-gallery-close-look-"+OCCURRENCE
 ENV={"CS_GALLERY_QA_WORKER_ENABLED":"true","CS_GALLERY_QA_WORKER_ENV":"protected-preview",
     "LIVEKIT_URL":QA_URL,"LIVEKIT_API_KEY":"fixture-key","LIVEKIT_API_SECRET":"fixture-secret",
     "LIVEKIT_AGENT_DEPLOYMENT":"isolated","CS_GALLERY_QA_AGENT_NAME":AGENT_NAME,
-    "CS_GALLERY_QA_AGENT_DEPLOYMENT":"isolated","CS_GALLERY_QA_PREVIEW_ORIGIN":"https://gallery-test.vercel.app",
+    "CS_GALLERY_QA_AGENT_DEPLOYMENT":"isolated","CS_GALLERY_QA_PREVIEW_ORIGIN":"https://virtual-cafe-sativa-abc123-glyph-protocol.vercel.app",
     "CS_GALLERY_QA_PREVIEW_DEPLOYMENT_ID":"dpl_fixture","CS_GALLERY_QA_PREVIEW_SITE_COMMIT":"a"*40,
     "CS_GALLERY_QA_DATABASE_REF":"abcdefghijklmnopqrst","CS_GALLERY_QA_OCCURRENCE":OCCURRENCE,
     "CS_GALLERY_QA_WORKER_VERSION":"worker-fixture","CS_GALLERY_QA_APPROVAL_REF":"fixture",
@@ -42,6 +42,7 @@ class WorkerTest(unittest.IsolatedAsyncioTestCase):
             {"LIVEKIT_API_SECRET":""},{"CS_GALLERY_QA_ELEVENLABS_KEY":"","CS_ZARIA_ELEVENLABS_KEY":"old"},
             {"CS_GALLERY_QA_DATABASE_REF":"nwfxvhqbjtfvoopcadff"},{"CS_GALLERY_QA_PREVIEW_ORIGIN":"https://www.cafe-sativa.com"},
             {"CS_GALLERY_QA_PREVIEW_ORIGIN":"https://virtual-cafe-sativa-glyph-protocol.vercel.app"},
+            {"CS_GALLERY_QA_PREVIEW_ORIGIN":"https://gallery-test.vercel.app"},
             {"CS_GALLERY_QA_PREVIEW_DEPLOYMENT_ID":"fixture"},{"CS_GALLERY_QA_PREVIEW_SITE_COMMIT":"bad"},
             {"CS_GALLERY_QA_BRIDGE_KEY_HEX":"short"},{"CS_GALLERY_QA_OCCURRENCE":"bad"}]
         for change in bad:
@@ -105,6 +106,25 @@ class WorkerTest(unittest.IsolatedAsyncioTestCase):
             build.assert_not_called()
         with patch.dict(os.environ,{},clear=True):
             with self.assertRaises(WorkerHeld): build_server()
+
+    def test_start_holds_before_sdk_construction_on_probe_denial(self):
+        with patch.dict(os.environ,ENV,clear=True), patch("gallery_worker.build_server") as build, \
+                patch("gallery_worker.GallerySpeechBridgeClient.probe",new_callable=AsyncMock,return_value=False) as probe:
+            with self.assertRaisesRegex(WorkerHeld,"reachability held"): main(["start"])
+            probe.assert_awaited_once();build.assert_not_called()
+
+    def test_probe_only_authenticates_never_constructs_sdk(self):
+        with patch.dict(os.environ,ENV,clear=True), patch("gallery_worker.build_server") as build, \
+                patch("gallery_worker.GallerySpeechBridgeClient.probe",new_callable=AsyncMock,return_value=True) as probe, \
+                patch("builtins.print"):
+            main(["probe"])
+            probe.assert_awaited_once();build.assert_not_called()
+
+    def test_probe_exception_is_held_without_disclosing_provider_details(self):
+        with patch.dict(os.environ,ENV,clear=True), patch("gallery_worker.build_server") as build, \
+                patch("gallery_worker.GallerySpeechBridgeClient.probe",new_callable=AsyncMock,side_effect=RuntimeError("private fixture")) as probe:
+            with self.assertRaisesRegex(WorkerHeld,"^Protected Gallery bridge reachability held$"): main(["start"])
+            probe.assert_awaited_once();build.assert_not_called()
 
     async def test_real_sdk_construction_and_job_shape_no_registration(self):
         try:

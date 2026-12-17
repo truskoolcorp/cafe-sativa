@@ -102,6 +102,15 @@ class GallerySpeechBridgeClient:
         self._worker_proof = None
         self._attached = None
         self._question_plan_attempted = False
+        self._probe_attempted = False
+
+    async def probe(self):
+        """Single signed read-only reachability challenge; never a join permit."""
+        if self._held or self._probe_attempted:
+            return False
+        self._probe_attempted = True
+        result = await self._request({"action": "probe"})
+        return type(result) is dict and set(result) == {"reachable"} and result["reachable"] is True
 
     async def _request(self, payload):
         # Dedicated bounded session, no redirects, ambient proxy, cookies,

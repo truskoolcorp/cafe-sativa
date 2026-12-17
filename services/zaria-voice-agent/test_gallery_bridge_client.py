@@ -46,6 +46,15 @@ class Audio:
 
 
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_probe_accepts_only_exact_true_response_and_never_retries(self):
+        for response,accepted in (({"reachable":True},True),({"reachable":1},False),
+                ({"reachable":True,"approval":True},False),(None,False)):
+            client=GallerySpeechBridgeClient(CONFIG)
+            client._request=AsyncMock(return_value=response)
+            self.assertIs(await client.probe(),accepted)
+            self.assertFalse(await client.probe())
+            client._request.assert_awaited_once_with({"action":"probe"})
+
     async def attach_fixture(self, client, audio, confirmation=None):
         client._request=AsyncMock(side_effect=[{"startupRef":STARTUP},{"publish":True},
             {"confirmed":True} if confirmation is None else confirmation])

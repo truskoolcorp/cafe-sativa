@@ -48,8 +48,14 @@ function fixture(){
       roomId:ROOM,workerVersion:config.workerVersion,receiptId:'receipt-one',approvedSpeech:speech}),
     db:{from(table){reads++;return{select(){return{eq(){return{async maybeSingle(){return{data:table==='events'?row:{provider_receipt_id:currentReceipt},error:null}}}}}}}},
       async rpc(name,args){rpcCalls++;
-        if(name==='cs_read_gallery_worker_question_plan') {
+        if(name==='cs_seal_gallery_worker_question_review') {
           if(!confirmedTrack||startupBinding!==args.p_binding_sha256||args.p_startup_ref!==CLAIM||args.p_participant_sid_sha256!==digest(WORKER.participantSid)||args.p_track_sid_sha256!==confirmedTrack)return{data:null,error:null}
+          assert.equal(args.p_moderator_sha256,digest(['account-moderator','session-moderator']))
+          assert.equal(args.p_review_ref,CLAIM)
+          assert.equal(args.p_reviewed_at_ms,reviewAt)
+          assert(args.p_questions.every(q=>Object.keys(q).sort().join(',')==='ref,sha'))
+          if(reviewSealed)return{data:null,error:null}
+          reviewSealed=true
           return {data:planResult,error:null}
         }
         if(name==='cs_claim_gallery_worker_startup') {
@@ -67,7 +73,7 @@ function fixture(){
         if(reserved)return{data:null,error:null};reserved=true;
         return{data:{occurrenceKey:KEY,cue:args.p_cue,claimRef:CLAIM,speechSha256:args.p_speech_sha256,expiresAtMs:START+(args.p_cue==='guided-look'?360000:120000)},error:null}}
         if(consumed)return{data:false,error:null};consumed=true;return{data:true,error:null}}}}
-  let planResult={compare:false,questionCount:0}
+  let planResult={compare:false,questionCount:0},reviewSealed=false
   const audience=['moderator','guest1','guest2'].map(identity=>({identity,sid:'sid-'+identity,state:2,permission:{canSubscribe:true}}))
   deps.startup={agentName:'zaria-gallery-qa',agentDeployment:'isolated',
     dispatchService:{async listDispatch(room){assert.equal(room,ROOM);return [{id:'receipt-one',room:ROOM,agentName:'zaria-gallery-qa',deployment:'isolated',
@@ -220,9 +226,11 @@ test('the same confirmed worker and track can consume a later valid cue after th
 
 const reviewAt=START+600010
 const reviewed=(questions=[])=>({occurrenceKey:KEY,roomId:ROOM,approvalRef:config.approvalRef,receiptId:'receipt-one',
-  verifiedAtMs:reviewAt,complete:true,questions})
-const q1={ref:'339fc640-80d0-472a-9d92-ea2d1bcd8f91',reviewedTextSha256:'c'.repeat(64)}
-const q2={ref:'339fc640-80d0-472a-9d92-ea2d1bcd8f92',reviewedTextSha256:'d'.repeat(64)}
+  verifiedAtMs:reviewAt,complete:true,reviewRef:CLAIM,moderatorAccountRef:'account-moderator',
+  moderatorSessionRef:'session-moderator',questions})
+const reviewedQuestion=(ref,text)=>({ref,text,decision:'approved-for-room',reviewedTextSha256:createHash('sha256').update(text).digest('hex')})
+const q1=reviewedQuestion('339fc640-80d0-472a-9d92-ea2d1bcd8f91','What inspired the brass?')
+const q2=reviewedQuestion('339fc640-80d0-472a-9d92-ea2d1bcd8f92','What inspired the sunset?')
 test('signed question phase returns only ordered cue names, not audience text or counts',async()=>{
   for(const [questions,compare,cues] of [[[],false,['question-fallback']],[[],true,['tally','question-fallback']],
     [[q1],false,['question-1']],[[q1,q2],true,['tally','question-1','question-2']]]){
@@ -232,6 +240,7 @@ test('signed question phase returns only ordered cue names, not audience text or
     const result=await handleGallerySpeechBridge(request(req),config,f.deps)
     assert.equal(result.status,200);assert.deepEqual(await verified(result,req.headers['x-cs-gallery-signature']),{cues})
     assert.equal(f.rpcCalls,4)
+    assert.equal((await handleGallerySpeechBridge(request(req),config,f.deps)).status,404)
   }
 })
 test('question plan holds missing, incomplete, stale, mismatched, unsealed, duplicate or revoked decisions',async()=>{
@@ -239,6 +248,10 @@ test('question plan holds missing, incomplete, stale, mismatched, unsealed, dupl
     [{...reviewed(),complete:false},{compare:false,questionCount:0}],
     [{...reviewed(),verifiedAtMs:reviewAt-30001},{compare:false,questionCount:0}],
     [{...reviewed(),receiptId:'other'},{compare:false,questionCount:0}],
+    [{...reviewed(),moderatorAccountRef:'account-guest1'},{compare:false,questionCount:0}],
+    [{...reviewed(),moderatorSessionRef:'former-session'},{compare:false,questionCount:0}],
+    [reviewed([{...q1,text:'changed'}]),{compare:false,questionCount:1}],
+    [reviewed([{...q1,decision:'held'}]),{compare:false,questionCount:1}],
     [reviewed([q1,q1]),{compare:false,questionCount:2}],
     [reviewed(),null],[reviewed([q1]),{compare:false,questionCount:0}],
     [reviewed(),{compare:'false',questionCount:0}]]){
@@ -247,6 +260,10 @@ test('question plan holds missing, incomplete, stale, mismatched, unsealed, dupl
   }
   const f=fixture();await start(f);f.setTime(reviewAt);f.deps.readQuestionReview=async()=>{f.revoke();return reviewed()}
   assert.equal((await handleGallerySpeechBridge(request(signed({action:'questions',worker:WORKER},config,reviewAt)),config,f.deps)).status,404)
+  assert.equal(f.rpcCalls,3)
+  const gone=fixture();await start(gone);gone.setTime(reviewAt);gone.deps.readQuestionReview=async()=>{gone.setMissingMod();return reviewed()}
+  assert.equal((await handleGallerySpeechBridge(request(signed({action:'questions',worker:WORKER},config,reviewAt)),config,gone.deps)).status,404)
+  assert.equal(gone.rpcCalls,3)
 })
 test('question plan cannot run early or without durable track confirmation',async()=>{
   const f=fixture();await start(f,{confirm:false});f.deps.readQuestionReview=async()=>reviewed();

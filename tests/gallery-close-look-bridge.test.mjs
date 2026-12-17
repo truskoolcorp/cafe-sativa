@@ -14,7 +14,9 @@ const config={environment:'preview',enabled:true,origin:'https://gallery-fixture
   deploymentId:'fixture-deployment',siteCommit:'a'.repeat(40),occurrenceKey:KEY,roomId:ROOM,
   workerVersion:'fixture-worker',approvalRef:'fixture-approval',keyHex:'ab'.repeat(32)}
 const ENDPOINT=config.origin+'/api/internal/gallery/voice-speech'
-const speech='Notice the brass — and the evening light.'
+const speech="Welcome to our Gallery Close Look. I'm Zaria, your Gallery guide. Today we're looking at Where the Brass Meets the Tide, credited to Café Sativa Studio. Take a moment with the full image. What caught your eye first: the saxophone, the sunset, or something else? Choose one in the first vote."
+const canonical={artworkSlug:'where-the-brass-meets-the-tide',displayPath:'/gallery/where-the-brass-meets-the-tide-display.webp',
+  displaySha256:'b'.repeat(64),siteCommit:config.siteCommit}
 const WORKER={jobId:'job-one',startupRef:CLAIM,participantSid:'worker-sid',trackSid:'track-one'}
 const track={sid:WORKER.trackSid,type:0,source:2,name:'cafe-sativa-zaria-gallery-event',muted:false}
 const digest=(v)=>createHash('sha256').update(JSON.stringify(v)).digest('hex')
@@ -39,15 +41,12 @@ function fixture(){
     startupBinding=null, startupConsumed=false, confirmedTrack=null, joined=false, job='job-one', workerSid='worker-sid', capacityRef='capacity-one', tracks=[], missingMod=false
   const approval={approvalRef:config.approvalRef,databaseRef:config.approvedDatabaseRef,deploymentId:config.deploymentId,
     siteCommit:config.siteCommit,workerVersion:config.workerVersion,eventId:ID,slug:'fixture',venueRoomId:'gallery',
-    providerRoomId:ROOM,doorsAtMs:START-900000,startsAtMs:START,closesAtMs:START+900000,artworkSlug:'brass',
-    displayPath:'/gallery/brass-display.webp',displaySha256:'b'.repeat(64),approvedVoiceId:'approved-voice'}
+    providerRoomId:ROOM,doorsAtMs:START-900000,startsAtMs:START,closesAtMs:START+900000,...canonical,approvedVoiceId:'approved-voice'}
   const row={id:ID,slug:'fixture',category:'gallery',room_id:'gallery',presenter_name:'Zaria Solenne',status:'draft',
     ticket_price_cents:0,zoom_join_url:null,recording_url:null,starts_at:new Date(START).toISOString(),ends_at:new Date(START+900000).toISOString()}
   const deps={now:()=>now,readApproval:async()=>{reads++;return revoked?null:approval},
     readApprovedDisplay:async()=>({slug:approval.artworkSlug,path:approval.displayPath,sha256:approval.displaySha256,siteCommit:config.siteCommit,approvedForPublicDisplay:true}),
     readCanonicalVoice:async()=>({host:'zaria',voiceId:approval.approvedVoiceId,model:'eleven_v4',workerVersion:config.workerVersion}),
-    readAuthorization:async(cue)=>({booking:{eventId:ID,startsAtMs:START,approved:true},cue,approvalRef:config.approvalRef,
-      roomId:ROOM,workerVersion:config.workerVersion,receiptId:'receipt-one',approvedSpeech:speech}),
     db:{from(table){reads++;return{select(){return{eq(){return{async maybeSingle(){return{data:table==='events'?row:{provider_receipt_id:currentReceipt},error:null}}}}}}}},
       async rpc(name,args){rpcCalls++;
         if(name==='cs_prepare_gallery_worker_question_review') {
@@ -71,14 +70,20 @@ function fixture(){
         }
         if(!confirmedTrack||startupBinding!==args.p_binding_sha256||args.p_startup_ref!==CLAIM||args.p_participant_sid_sha256!==digest(WORKER.participantSid)||args.p_track_sid_sha256!==confirmedTrack)return{data:null,error:null}
         if(name==='cs_read_gallery_worker_question_answer')return{data:reviewSealed?answerResult:null,error:null}
+        if(name==='cs_read_gallery_worker_question_summary'){
+          assert.equal(args.p_moderator_sha256,digest(['account-moderator','session-moderator']))
+          assert.equal(Object.keys(args).length,7)
+          if(afterSummary)afterSummary()
+          return {data:reviewSealed?summaryResult:null,error:null}
+        }
         if(name==='cs_record_gallery_question_submission'){lastArgs=args;return{data:'accepted',error:null}}
         if(name==='cs_read_gallery_question_inbox'){lastArgs=args;return{data:inboxResult,error:null}}
         if(name==='cs_complete_gallery_question_inbox'){lastArgs=args;return{data:CLAIM,error:null}}
         if(name==='cs_claim_gallery_worker_speech'){
         if(reserved)return{data:null,error:null};reserved=true;
-        return{data:{occurrenceKey:KEY,cue:args.p_cue,claimRef:CLAIM,speechSha256:args.p_speech_sha256,expiresAtMs:START+(args.p_cue==='guided-look'?360000:args.p_cue.startsWith('question-')?840000:120000)},error:null}}
+        return{data:{occurrenceKey:KEY,cue:args.p_cue,claimRef:CLAIM,speechSha256:args.p_speech_sha256,expiresAtMs:START+({'first-look':120000,'guided-look':360000,'second-look':600000,tally:840000,'question-1':840000,'question-2':840000,'question-fallback':840000,close:900000}[args.p_cue])},error:null}}
         if(consumed)return{data:false,error:null};consumed=true;return{data:true,error:null}}}}
-  let planResult=null,reviewSealed=false,afterPlan=null,answerResult=null,inboxResult=[],lastArgs=null
+  let planResult=null,reviewSealed=false,afterPlan=null,answerResult=null,inboxResult=[],lastArgs=null,summaryResult=null,afterSummary=null
   const audience=['moderator','guest1','guest2'].map(identity=>({identity,sid:'sid-'+identity,state:2,permission:{canSubscribe:true}}))
   deps.startup={agentName:'zaria-gallery-qa',agentDeployment:'isolated',
     dispatchService:{async listDispatch(room){assert.equal(room,ROOM);return [{id:'receipt-one',room:ROOM,agentName:'zaria-gallery-qa',deployment:'isolated',
@@ -92,7 +97,8 @@ function fixture(){
     async readCapacity(){return{reservationRef:capacityRef,occurrenceKey:KEY,workerVersion:config.workerVersion,reservedUntilMs:approval.closesAtMs+1,withinExistingAllowance:true,noAdditionalSpend:true}}}
   return {deps,get reads(){return reads},get rpcCalls(){return rpcCalls},setTime(v){now=v},revoke(){revoked=true},changeReceipt(){currentReceipt='other'},row,approval,
     join(){joined=true},changeJob(){job='job-two'},changeSid(){workerSid='wrong-sid'},changeCapacity(){capacityRef='capacity-two'},publishTrack(){tracks=[{}]},
-    setTracks(v){tracks=v},setMissingMod(){missingMod=true},setPlan(v){planResult=v},setAfterPlan(v){afterPlan=v},setAnswer(v){answerResult=v},setInbox(v){inboxResult=v},get lastArgs(){return lastArgs}}
+    setTracks(v){tracks=v},setMissingMod(){missingMod=true},setPlan(v){planResult=v},setAfterPlan(v){afterPlan=v},setAnswer(v){answerResult=v},setInbox(v){inboxResult=v},
+    setSummary(v){summaryResult=v},setAfterSummary(v){afterSummary=v},get lastArgs(){return lastArgs}}
 }
 async function start(f,{confirm=true}={}) {
   assert.equal((await handleGallerySpeechBridge(request(signed({action:'join',jobId:WORKER.jobId})),config,f.deps)).status,200)
@@ -305,8 +311,6 @@ test('only current moderator can inspect complete inbox and submit exact reviewe
   assert.equal(await completeGalleryModeration(m.scope,{decisions:[]},m.deps),null)
 })
 
-const canonical={artworkSlug:'where-the-brass-meets-the-tide',displayPath:'/gallery/where-the-brass-meets-the-tide-display.webp',
-  displaySha256:'b'.repeat(64),siteCommit:config.siteCommit}
 const questionRow=(text,ref=q1.ref)=>({ref,text,sha:hash(text)})
 test('grounded proposals answer only bounded catalog questions, not intent, private issues or instructions',()=>{
   const binding='c'.repeat(64)
@@ -361,4 +365,60 @@ test('current scoped moderator selects exact derived speech; unrecognized questi
   assert.equal((await handleGallerySpeechBridge(request(signed({action:'consume',...packet,worker:WORKER},config,reviewAt)),config,f.deps)).status,200)
   f.setMissingMod()
   assert.equal(await completeGalleryGroundedModeration(m.scope,completion,m.deps),null)
+})
+
+test('the fixed opening, guided look, second vote and close need no supplied speech reader',async()=>{
+  for(const [cue,offset,phrase] of [['first-look',10,'Where the Brass Meets the Tide'],['guided-look',130000,'light from the brass toward the water'],
+    ['second-look',370000,'second vote'],['close',850000,'display-only artwork']]){
+    const f=fixture();await start(f);f.setTime(START+offset)
+    f.deps.readAuthorization=async()=>{throw Error('retired arbitrary speech callback must not run')}
+    const res=await handleGallerySpeechBridge(request(signed({action:'reserve',cue,worker:WORKER},config,START+offset)),config,f.deps)
+    assert.equal(res.status,200);const packet=await res.json();assert(packet.speech.includes(phrase));assert(packet.speech.length<=600)
+    assert.equal((await handleGallerySpeechBridge(request(signed({action:'consume',...packet,worker:WORKER},config,START+offset)),config,f.deps)).status,200)
+  }
+  const f=fixture();f.approval.artworkSlug='other';f.approval.displayPath='/gallery/other-display.webp';await start(f)
+  assert.equal((await handleGallerySpeechBridge(request(signed({action:'reserve',cue:'first-look',worker:WORKER})),config,f.deps)).status,404)
+})
+const voteSummary={occurrenceKey:KEY,sealedAtMs:START+600000,questionCount:0,counts:{
+  first:{saxophone:2,sunset:1,'something-else':0},second:{saxophone:1,sunset:2,'something-else':0}}}
+const emptyRound={saxophone:0,sunset:0,'something-else':0}
+async function sealedFixture(summary=voteSummary){
+  const f=fixture();await start(f);f.setTime(reviewAt)
+  f.setPlan({compare:Object.values(summary.counts.first).some(v=>v>0)&&Object.values(summary.counts.second).some(v=>v>0),
+    questionCount:summary.questionCount});f.setSummary(summary)
+  assert.equal((await handleGallerySpeechBridge(request(signed({action:'questions',worker:WORKER},config,reviewAt)),config,f.deps)).status,200)
+  return f
+}
+test('tally speech uses only both sealed rounds, and a changed read cannot consume an earlier claim',async()=>{
+  const f=await sealedFixture(),req=signed({action:'reserve',cue:'tally',worker:WORKER},config,reviewAt)
+  const result=await handleGallerySpeechBridge(request(req),config,f.deps);assert.equal(result.status,200)
+  const packet=await result.json()
+  assert(packet.speech.includes('First: 2 for the saxophone, 1 for the sunset, and 0 for something else.'))
+  assert(packet.speech.includes('Second: 1 for the saxophone, 2 for the sunset, and 0 for something else.'))
+  assert(packet.speech.includes('not a record of whether any individual changed their mind'))
+  assert(!JSON.stringify(packet).includes('sealedAtMs'));assert(!JSON.stringify(packet).includes('questionCount'))
+  const consume=signed({action:'consume',...packet,worker:WORKER},config,reviewAt)
+  f.setSummary({...voteSummary,counts:{...voteSummary.counts,second:{...voteSummary.counts.second,sunset:3}}})
+  assert.equal((await handleGallerySpeechBridge(request(consume),config,f.deps)).status,404)
+  f.setSummary(voteSummary)
+  assert.equal((await handleGallerySpeechBridge(request(consume),config,f.deps)).status,200)
+})
+test('tally and fallback hold on absent, partial, forged or out-of-window review data',async()=>{
+  const f=await sealedFixture(),req=signed({action:'reserve',cue:'tally',worker:WORKER},config,reviewAt)
+  for(const bad of [null,{}, {...voteSummary,occurrenceKey:'other'}, {...voteSummary,sealedAtMs:reviewAt+1},
+    {...voteSummary,counts:{...voteSummary.counts,second:emptyRound}},
+    {...voteSummary,counts:{...voteSummary.counts,first:{...voteSummary.counts.first,saxophone:-1}}},
+    {...voteSummary,counts:{...voteSummary.counts,first:{...voteSummary.counts.first,guest:'private'}}}]){
+    f.setSummary(bad);assert.equal((await handleGallerySpeechBridge(request(req),config,f.deps)).status,404)
+  }
+  f.setSummary(voteSummary);f.setAfterSummary(()=>f.setMissingMod())
+  assert.equal((await handleGallerySpeechBridge(request(req),config,f.deps)).status,404)
+  const g=await sealedFixture({...voteSummary,counts:{first:emptyRound,second:emptyRound}})
+  const fallback=signed({action:'reserve',cue:'question-fallback',worker:WORKER},config,reviewAt)
+  g.setSummary({...voteSummary,questionCount:1});assert.equal((await handleGallerySpeechBridge(request(fallback),config,g.deps)).status,404)
+  g.setSummary(null);assert.equal((await handleGallerySpeechBridge(request(fallback),config,g.deps)).status,404)
+  g.setSummary({...voteSummary,counts:{first:emptyRound,second:emptyRound}})
+  const res=await handleGallerySpeechBridge(request(fallback),config,g.deps);assert.equal(res.status,200)
+  const packet=await res.json();assert(packet.speech.includes('one more look'));assert(!packet.speech.includes('no questions'))
+  assert.equal((await handleGallerySpeechBridge(request(signed({action:'consume',...packet,worker:WORKER},config,reviewAt)),config,g.deps)).status,200)
 })

@@ -4,11 +4,14 @@ import { galleryVoiceOccurrence } from './gallery-close-look-dispatch.ts'
 import { resolveProtectedGalleryCloseLookBooking } from './gallery-close-look-protected-booking.ts'
 import { authorizeGalleryWorkerStartup, readGalleryWorkerSpeechBinding, type GalleryWorkerSpeechProof } from './gallery-close-look-worker-startup.ts'
 import { galleryModeratorDigest, prepareGalleryQuestionPlan, readGalleryReviewedAnswer } from './gallery-close-look-moderation.ts'
+import { readGalleryCanonicalCue } from './gallery-close-look-canonical-cues.ts'
+import { isCanonicalGalleryArtwork } from './gallery-close-look-grounded-answer.ts'
 
 // Internal adapter only; deliberately not registered as a Next.js route.
 // An isolated preview deployment must provision a distinct 32-byte random
 // occurrence key through its normal secret manager and independently wire
-// the current operator, roster, capacity and exact reviewed speech readers.
+// the current operator, roster and capacity readers. Speech comes from
+// committed canonical cues or the sealed protected moderation source.
 const PATH = '/api/internal/gallery/voice-speech'
 const HEX = /^[0-9a-f]{64}$/
 const MAX_BODY = 8192
@@ -23,10 +26,8 @@ export type GalleryBridgeConfig = ProtectedScope & Readonly<{
   origin: string; occurrenceKey: string; roomId: string; approvalRef: string; keyHex: string
 }>
 type StartupDeps = Parameters<typeof authorizeGalleryWorkerStartup>[2]
-type Reviewed = Omit<NonNullable<Awaited<ReturnType<SpeechDeps['readAuthorization']>>>,'worker'>
 type Deps = Omit<SpeechDeps,'readAuthorization'> & BookingDeps & Readonly<{
   readApproval: () => Promise<Approval | null>
-  readAuthorization: (cue:Cue) => Promise<Reviewed|null>
   // Configured by the protected deployment, not by worker requests.
   startup?: Pick<StartupDeps,'dispatchService'|'roomService'|'readAdmissions'|'readCapacity'> &
     Pick<Parameters<typeof authorizeGalleryWorkerStartup>[0],'agentName'|'agentDeployment'>
@@ -100,25 +101,17 @@ export async function handleGallerySpeechBridge(request: Request, config: Galler
     // Worker data supplies only the requested cue or preceding claim. It never
     // supplies the operator approval, provider receipt, roster or reviewed text.
     const protectedDeps = (p:GalleryWorkerSpeechProof):SpeechDeps => ({db:deps.db,now:deps.now,async readAuthorization(cue) {
-      if (cue==='question-1'||cue==='question-2') {
-        const bound=await readGalleryWorkerSpeechBinding(workerScope,p,workerDeps)
-        if(!bound||!bound.ready()||!fresh())return null
-        const answer=await readGalleryReviewedAnswer(bound,cue,deps.db)
-        if(!answer||!fresh())return null
-        const final=await readGalleryWorkerSpeechBinding(workerScope,p,workerDeps)
-        if(!final||!final.ready()||!fresh()||final.common.p_binding_sha256!==bound.common.p_binding_sha256||
-          final.receiptId!==bound.receiptId||galleryModeratorDigest(final.moderator)!==galleryModeratorDigest(bound.moderator))return null
-        return {...answer,booking:final.booking,cue,approvalRef:c.approvalRef,roomId:c.roomId,
-          workerVersion:c.workerVersion,receiptId:final.receiptId,worker:final.worker}
-      }
-      const reviewed = await deps.readAuthorization(cue)
-      if (!reviewed || !fresh()) return null
-      const read = {...reviewed,question:reviewed.question ? {...reviewed.question} : undefined}
       const bound=await readGalleryWorkerSpeechBinding(workerScope,p,workerDeps)
-      if (!bound || !bound.ready() || !fresh() || read.receiptId!==bound.receiptId ||
-          read.booking.eventId!==bound.booking.eventId || read.booking.startsAtMs!==bound.booking.startsAtMs ||
-          read.booking.approved!==true) return null
-      return {...read,booking:bound.booking,worker:bound.worker}
+      if(!bound||!bound.ready()||!fresh()||!isCanonicalGalleryArtwork(bound.approval))return null
+      const reviewed=cue==='question-1'||cue==='question-2'?await readGalleryReviewedAnswer(bound,cue,deps.db):null
+      const approvedSpeech=cue==='question-1'||cue==='question-2'?reviewed?.approvedSpeech:
+        await readGalleryCanonicalCue(bound,cue,deps.db,deps.now)
+      if(!approvedSpeech||!fresh())return null
+      const final=await readGalleryWorkerSpeechBinding(workerScope,p,workerDeps)
+      if(!final||!final.ready()||!fresh()||final.common.p_binding_sha256!==bound.common.p_binding_sha256||
+        final.receiptId!==bound.receiptId||galleryModeratorDigest(final.moderator)!==galleryModeratorDigest(bound.moderator))return null
+      return {approvedSpeech,question:reviewed?.question,booking:final.booking,cue,approvalRef:c.approvalRef,roomId:c.roomId,
+        workerVersion:c.workerVersion,receiptId:final.receiptId,worker:final.worker}
     }})
     let response: unknown
     if (exact(payload,['action','jobId']) && payload.action === 'join' && ref(payload.jobId)) {
@@ -134,7 +127,7 @@ export async function handleGallerySpeechBridge(request: Request, config: Galler
       if (!response) return held()
     } else if (exact(payload,['action','worker']) && payload.action==='questions' && proof(payload.worker)) {
       const bound=await readGalleryWorkerSpeechBinding(workerScope,payload.worker,workerDeps)
-      if (!bound || !bound.ready() || !fresh()) return held()
+      if (!bound || !bound.ready() || !fresh() || !isCanonicalGalleryArtwork(bound.approval)) return held()
       const inQuestions=()=>deps.now()>=bound.booking.startsAtMs+600000 && deps.now()<bound.booking.startsAtMs+840000
       if (!inQuestions()) return held()
       const plan=await prepareGalleryQuestionPlan(bound,deps.db)

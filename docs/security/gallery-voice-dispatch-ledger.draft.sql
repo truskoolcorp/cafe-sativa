@@ -931,3 +931,36 @@ begin
   return public.cs_consume_gallery_close_look_speech(p_occurrence_key,p_receipt_id,p_cue,p_claim_ref,p_speech_sha256,p_question_ref,p_question_sha256);
 end;
 $consume_bound$;
+
+-- Read an already sealed aggregate for the current authenticated moderator
+-- and confirmed worker. Never create a seal, reopen voting, return raw guest
+-- IDs or allow an unavailable/unfinished review to become a fallback.
+create function public.cs_read_gallery_worker_question_summary(p_occurrence_key text,p_receipt_id text,p_binding_sha256 text,
+  p_startup_ref uuid,p_participant_sid_sha256 text,p_track_sid_sha256 text,p_moderator_sha256 text)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $summary$
+declare now_ms bigint; starts_ms bigint; qs jsonb; plan jsonb; sealed_ms bigint; aggregate_counts jsonb;
+begin
+  now_ms:=public.cs_gallery_inbox_lock(p_occurrence_key,p_receipt_id,p_binding_sha256,p_startup_ref,
+    p_participant_sid_sha256,p_track_sid_sha256,false);
+  if now_ms is null then return null; end if;
+  starts_ms:=substring(p_occurrence_key from 38)::bigint;
+  if now_ms<starts_ms+600000 then return null; end if;
+  select s.questions into qs from public.cs_gallery_question_inbox_completions c
+    join public.cs_gallery_worker_question_reviews s on s.occurrence_key=c.occurrence_key
+      and s.review_ref=c.review_ref and s.moderator_sha256=c.moderator_sha256
+    where c.occurrence_key=p_occurrence_key and c.moderator_sha256=p_moderator_sha256
+      and c.completed_at_ms<=s.sealed_at_ms and s.sealed_at_ms<=now_ms;
+  if not found then return null; end if;
+  plan:=public.cs_read_gallery_worker_question_plan(p_occurrence_key,p_receipt_id,p_binding_sha256,p_startup_ref,
+    p_participant_sid_sha256,p_track_sid_sha256,qs);
+  if plan is null then return null; end if;
+  select sealed_at_ms,counts into sealed_ms,aggregate_counts from public.cs_gallery_close_look_ballot_seals
+    where occurrence_key=p_occurrence_key and sealed_at_ms>=starts_ms+600000 and sealed_at_ms<=now_ms;
+  if not found then return null; end if;
+  return jsonb_build_object('occurrenceKey',p_occurrence_key,'sealedAtMs',sealed_ms,
+    'questionCount',(plan->>'questionCount')::integer,'counts',aggregate_counts);
+end;
+$summary$;
+revoke all on function public.cs_read_gallery_worker_question_summary(text,text,text,uuid,text,text,text)
+  from public,anon,authenticated,service_role;
+grant execute on function public.cs_read_gallery_worker_question_summary(text,text,text,uuid,text,text,text) to service_role;

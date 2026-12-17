@@ -19,6 +19,13 @@ HEX = re.compile(r"[0-9a-f]{64}")
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 REF = re.compile(r"[\x21-\x7e]{1,256}")
 CUES = {"first-look", "guided-look", "second-look", "tally", "question-1", "question-2", "question-fallback", "close"}
+GALLERY_QA_AGENT_NAME = "cafe-sativa-zaria-gallery-qa"
+
+
+def is_gallery_qa_worker_target(agent, deployment):
+    return (agent == GALLERY_QA_AGENT_NAME and isinstance(deployment, str)
+            and deployment != "production"
+            and bool(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,20}[a-z0-9])?", deployment)))
 
 
 @dataclass(frozen=True)
@@ -104,12 +111,12 @@ class GallerySpeechBridgeClient:
         self._question_plan_attempted = False
         self._probe_attempted = False
 
-    async def probe(self):
+    async def probe(self, agent_name, agent_deployment):
         """Single signed read-only reachability challenge; never a join permit."""
-        if self._held or self._probe_attempted:
+        if self._held or self._probe_attempted or not is_gallery_qa_worker_target(agent_name, agent_deployment):
             return False
         self._probe_attempted = True
-        result = await self._request({"action": "probe"})
+        result = await self._request({"action": "probe", "agentName": agent_name, "agentDeployment": agent_deployment})
         return type(result) is dict and set(result) == {"reachable"} and result["reachable"] is True
 
     async def _request(self, payload):

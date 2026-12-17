@@ -1,6 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { reserveGallerySpeech, consumeGallerySpeech } from './gallery-close-look-speech.ts'
-import { galleryVoiceOccurrence } from './gallery-close-look-dispatch.ts'
+import { galleryVoiceOccurrence, isGalleryQAWorkerTarget } from './gallery-close-look-dispatch.ts'
 import { resolveProtectedGalleryCloseLookBooking } from './gallery-close-look-protected-booking.ts'
 import { authorizeGalleryWorkerStartup, readGalleryWorkerSpeechBinding, type GalleryWorkerSpeechProof } from './gallery-close-look-worker-startup.ts'
 import { galleryModeratorDigest, prepareGalleryQuestionPlan, prepareGalleryUnattendedQuestionPlan, readGalleryReviewedAnswer } from './gallery-close-look-moderation.ts'
@@ -97,8 +97,9 @@ export async function handleGallerySpeechBridge(request: Request, config: Galler
     // Authenticate the exact occurrence and deployment without touching a
     // booking, claim, provider or database. This is reachability only, not
     // operator approval, hosted evidence or permission to join the room.
-    if (exact(payload,['action']) && payload.action === 'probe') {
-      if (!fresh()) return held()
+    if (exact(payload,['action','agentName','agentDeployment']) && payload.action === 'probe') {
+      if (!isGalleryQAWorkerTarget(payload.agentName,payload.agentDeployment)||
+          payload.agentName!==deps.startup.agentName||payload.agentDeployment!==deps.startup.agentDeployment||!fresh()) return held()
       const output = JSON.stringify({reachable:true})
       const mac = createHmac('sha256',Buffer.from(c.keyHex,'hex'))
         .update(['cs-gallery-speech-response-v1',signature,sha(output)].join('\n')).digest('hex')

@@ -12,6 +12,14 @@ type Worker = { dispatch: (occurrence: Occurrence) => Promise<{ receiptId: strin
 const OPEN_CUE_MS = 120_000
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
 
+// Match the isolated worker's intentionally narrower naming policy. A named
+// deployment of the existing private concierge is not the Gallery worker.
+export const GALLERY_QA_AGENT_NAME='cafe-sativa-zaria-gallery-qa'
+export function isGalleryQAWorkerTarget(agent:unknown,deployment:unknown):deployment is string {
+  return agent===GALLERY_QA_AGENT_NAME&&typeof deployment==='string'&&deployment!=='production'&&
+    /^[a-z0-9](?:[a-z0-9-]{0,20}[a-z0-9])?$/.test(deployment)
+}
+
 export function galleryVoiceOccurrence(booking: GalleryVoiceBooking): Occurrence | null {
   if (booking.approved !== true || typeof booking.eventId !== 'string' || booking.eventId.length !== 36 ||
       !UUID.test(booking.eventId) || !Number.isSafeInteger(booking.startsAtMs) || booking.startsAtMs <= 0 ||

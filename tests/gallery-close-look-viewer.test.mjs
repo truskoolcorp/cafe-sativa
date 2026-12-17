@@ -5,16 +5,16 @@ import {createHash,webcrypto} from 'node:crypto'
 import {readGalleryAudiencePublicConfig,galleryAudienceDocument,galleryViewerHeaders} from '../lib/events/gallery-close-look-viewer.ts'
 import {GALLERY_VIEWER_CLIENT} from '../lib/events/gallery-close-look-viewer-client.ts'
 const env={VERCEL_ENV:'preview',VERCEL_PROJECT_ID:'prj_x7gIEqL9s0si4RwIOFYDHtZEq71w',
-  VERCEL_GIT_REPO_OWNER:'truskoolcorp',VERCEL_GIT_REPO_SLUG:'cafe-sativa',VERCEL_URL:'gallery-test.vercel.app',
+  VERCEL_GIT_REPO_OWNER:'truskoolcorp',VERCEL_GIT_REPO_SLUG:'cafe-sativa',VERCEL_URL:'virtual-cafe-sativa-abc123-glyph-protocol.vercel.app',
   VERCEL_DEPLOYMENT_ID:'dpl_test',VERCEL_GIT_COMMIT_SHA:'a'.repeat(40),CS_GALLERY_QA_ENABLED:'true',
   CS_GALLERY_QA_ADMISSION_ENABLED:'true',CS_GALLERY_QA_VIEWER_ENABLED:'true',
   CS_GALLERY_QA_DATABASE_REF:'abcdefghijklmnopqrst',CS_GALLERY_QA_DATABASE_URL:'https://abcdefghijklmnopqrst.supabase.co',
   CS_GALLERY_QA_SERVICE_ROLE_KEY:'service-private-fixture',CS_GALLERY_QA_LIVEKIT_URL:'wss://cafe-sativa-zaria-qa-fxp9gysz.livekit.cloud',
   CS_GALLERY_QA_LIVEKIT_API_KEY:'lk-private-key-fixture',CS_GALLERY_QA_LIVEKIT_API_SECRET:'lk-private-secret-fixture',
   CS_GALLERY_QA_BRIDGE_KEY_HEX:'f'.repeat(64),CS_GALLERY_QA_OCCURRENCE:'339fc640-80d0-472a-9d92-ea2d1bcd8f99-1797706800000',
-  CS_GALLERY_QA_APPROVAL_REF:'fixture',CS_GALLERY_QA_WORKER_VERSION:'worker-fixture',CS_GALLERY_QA_AGENT_NAME:'gallery-qa',
+  CS_GALLERY_QA_APPROVAL_REF:'fixture',CS_GALLERY_QA_WORKER_VERSION:'worker-fixture',CS_GALLERY_QA_AGENT_NAME:'cafe-sativa-zaria-gallery-qa',
   CS_GALLERY_QA_AGENT_DEPLOYMENT:'isolated',CS_GALLERY_QA_ANON_KEY:'sb_publishable_example_fixture_value'}
-const origin='https://gallery-test.vercel.app',config=readGalleryAudiencePublicConfig(env,origin)
+const origin='https://virtual-cafe-sativa-abc123-glyph-protocol.vercel.app',config=readGalleryAudiencePublicConfig(env,origin)
 test('protected viewer only exposes isolated publishable config, never private keys or normal layout',()=>{
   assert.deepEqual(Object.keys(config).sort(),['anonKey','databaseUrl','livekitUrl','origin'])
   for(const bad of [{VERCEL_ENV:'production'},{CS_GALLERY_QA_VIEWER_ENABLED:'false'},{CS_GALLERY_QA_ADMISSION_ENABLED:'false'},

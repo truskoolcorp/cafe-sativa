@@ -47,13 +47,22 @@ class Audio:
 
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
     async def test_probe_accepts_only_exact_true_response_and_never_retries(self):
+        target=("cafe-sativa-zaria-gallery-qa","isolated")
         for response,accepted in (({"reachable":True},True),({"reachable":1},False),
                 ({"reachable":True,"approval":True},False),(None,False)):
             client=GallerySpeechBridgeClient(CONFIG)
             client._request=AsyncMock(return_value=response)
-            self.assertIs(await client.probe(),accepted)
-            self.assertFalse(await client.probe())
-            client._request.assert_awaited_once_with({"action":"probe"})
+            self.assertIs(await client.probe(*target),accepted)
+            self.assertFalse(await client.probe(*target))
+            client._request.assert_awaited_once_with({"action":"probe","agentName":target[0],"agentDeployment":target[1]})
+
+    async def test_probe_wrong_agent_or_production_deployment_never_dials(self):
+        client=GallerySpeechBridgeClient(CONFIG)
+        client._request=AsyncMock()
+        for name,deployment in (("cafe-sativa-zaria","isolated"),("cafe-sativa-zaria-gallery-qa","production"),
+                ("cafe-sativa-zaria-gallery-qa",""),("cafe-sativa-zaria-gallery-qa","a"*23)):
+            self.assertFalse(await client.probe(name,deployment))
+        client._request.assert_not_awaited()
 
     async def attach_fixture(self, client, audio, confirmation=None):
         client._request=AsyncMock(side_effect=[{"startupRef":STARTUP},{"publish":True},

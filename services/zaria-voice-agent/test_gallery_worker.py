@@ -111,20 +111,20 @@ class WorkerTest(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ,ENV,clear=True), patch("gallery_worker.build_server") as build, \
                 patch("gallery_worker.GallerySpeechBridgeClient.probe",new_callable=AsyncMock,return_value=False) as probe:
             with self.assertRaisesRegex(WorkerHeld,"reachability held"): main(["start"])
-            probe.assert_awaited_once();build.assert_not_called()
+            probe.assert_awaited_once_with(AGENT_NAME,ENV["LIVEKIT_AGENT_DEPLOYMENT"]);build.assert_not_called()
 
     def test_probe_only_authenticates_never_constructs_sdk(self):
         with patch.dict(os.environ,ENV,clear=True), patch("gallery_worker.build_server") as build, \
                 patch("gallery_worker.GallerySpeechBridgeClient.probe",new_callable=AsyncMock,return_value=True) as probe, \
                 patch("builtins.print"):
             main(["probe"])
-            probe.assert_awaited_once();build.assert_not_called()
+            probe.assert_awaited_once_with(AGENT_NAME,ENV["LIVEKIT_AGENT_DEPLOYMENT"]);build.assert_not_called()
 
     def test_probe_exception_is_held_without_disclosing_provider_details(self):
         with patch.dict(os.environ,ENV,clear=True), patch("gallery_worker.build_server") as build, \
                 patch("gallery_worker.GallerySpeechBridgeClient.probe",new_callable=AsyncMock,side_effect=RuntimeError("private fixture")) as probe:
             with self.assertRaisesRegex(WorkerHeld,"^Protected Gallery bridge reachability held$"): main(["start"])
-            probe.assert_awaited_once();build.assert_not_called()
+            probe.assert_awaited_once_with(AGENT_NAME,ENV["LIVEKIT_AGENT_DEPLOYMENT"]);build.assert_not_called()
 
     async def test_real_sdk_construction_and_job_shape_no_registration(self):
         try:

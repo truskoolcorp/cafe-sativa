@@ -127,3 +127,67 @@ begin
   assert (select count(*) from public.cs_gallery_close_look_question_claims where occurrence_key=k)=1;
 end;
 $source$;
+
+-- Autonomous review, queue, and plan are one transaction; held text is
+-- accessible only via the protected moderator adapter, never a worker cue.
+do $autotest$
+declare
+  instant bigint:=floor(extract(epoch from clock_timestamp())*1000)::bigint;
+  k text:='339fc640-80d0-472a-9d92-ea2d1bcd8f61-'||(instant-610000);
+  manual text:='339fc640-80d0-472a-9d92-ea2d1bcd8f62-'||(instant-610000);
+  r text:='auto-test'; b text:=repeat('a',64); p text:=repeat('b',64); t text:=repeat('c',64);
+  h text:=repeat('d',64); m text:=repeat('e',64); a text:=repeat('f',64);
+  q uuid:='339fc640-80d0-472a-9d92-ea2d1bcd8f64';
+  q2 uuid:='339fc640-80d0-472a-9d92-ea2d1bcd8f65';
+  s uuid; ms uuid; key text; start_ms bigint; chosen jsonb; held jsonb; handoffs jsonb;
+begin
+  assert not has_function_privilege('anon','public.cs_prepare_gallery_unattended_question_review(text,text,text,uuid,text,text,text,text,jsonb)','EXECUTE');
+  assert not has_function_privilege('authenticated','public.cs_read_gallery_private_question_handoffs(text,text,text,uuid,text,text,text)','EXECUTE');
+  assert not has_function_privilege('authenticated','public.cs_acknowledge_gallery_private_question_handoff(text,text,text,uuid,text,text,text,uuid,text)','EXECUTE');
+  assert not has_table_privilege('service_role','public.cs_gallery_question_private_handoffs','SELECT');
+  foreach key in array array[k,manual] loop
+    start_ms:=substring(key from 38)::bigint;
+    insert into public.cs_gallery_voice_dispatches(occurrence_key,provider_receipt_id) values(key,r);
+    insert into public.cs_gallery_worker_startups(occurrence_key,provider_receipt_id,binding_sha256,claimed_at_ms,expires_at_ms,
+      published_permit_at_ms,participant_sid_sha256,track_confirmed_at_ms,track_sid_sha256)
+      values(key,r,b,start_ms+1,start_ms+120000,start_ms+2,p,start_ms+3,t);
+  end loop;
+  select startup_ref into s from public.cs_gallery_worker_startups where occurrence_key=k;
+  select startup_ref into ms from public.cs_gallery_worker_startups where occurrence_key=manual;
+  insert into public.cs_gallery_question_inbox(occurrence_key,question_ref,guest_sha256,question_text,question_sha256,accepted_at_ms)
+    values(k,q,b,'What instrument is shown?',h,instant-100000),(k,q2,p,'Private concern?',m,instant-100000);
+  chosen:=jsonb_build_object('ref',q,'sha',h,'decision','approved-for-room','answer','The published description identifies a brass saxophone.','answerSha',a);
+  held:=jsonb_build_object('ref',q2,'sha',m,'decision','held');
+  set local role service_role;
+  assert public.cs_prepare_gallery_unattended_question_review(k,r,b,s,p,t,m,'wrong',jsonb_build_array(chosen,held)) is null;
+  assert public.cs_prepare_gallery_unattended_question_review(k,r,b,s,p,t,m,'canonical-facts-v1',jsonb_build_array(chosen)) is null;
+  assert public.cs_prepare_gallery_unattended_question_review(k,r,b,s,p,t,m,'canonical-facts-v1',jsonb_build_array(chosen,held||jsonb_build_object('decision','rejected'))) is null;
+  assert public.cs_prepare_gallery_unattended_question_review(k,r,b,s,p,h,m,'canonical-facts-v1',jsonb_build_array(chosen,held)) is null;
+  assert public.cs_read_gallery_private_question_handoffs(k,r,b,s,p,t,m) is null;
+  assert public.cs_prepare_gallery_unattended_question_review(k,r,b,s,p,t,m,'canonical-facts-v1',jsonb_build_array(chosen,held))
+    = '{"compare":false,"questionCount":1}'::jsonb;
+  assert public.cs_prepare_gallery_unattended_question_review(k,r,b,s,p,t,m,'canonical-facts-v1',jsonb_build_array(chosen,held)) is null;
+  assert public.cs_read_gallery_private_question_handoffs(k,r,b,s,p,t,h) is null;
+  assert public.cs_read_gallery_private_question_handoffs(k,r,b,s,p,h,m) is null;
+  assert public.cs_read_gallery_private_question_handoffs(k,'wrong',b,s,p,t,m) is null;
+  handoffs:=public.cs_read_gallery_private_question_handoffs(k,r,b,s,p,t,m);
+  assert handoffs=jsonb_build_array(jsonb_build_object('ref',q2,'sha',m,'text','Private concern?','acknowledged',false));
+  assert public.cs_acknowledge_gallery_private_question_handoff(k,r,b,s,p,t,h,q2,m) is null;
+  assert public.cs_acknowledge_gallery_private_question_handoff(k,r,b,s,p,t,m,q2,h) is null;
+  assert public.cs_acknowledge_gallery_private_question_handoff(k,r,b,s,p,t,m,q,h) is null;
+  assert public.cs_acknowledge_gallery_private_question_handoff(k,r,b,s,p,t,m,q2,m)='acknowledged';
+  assert public.cs_acknowledge_gallery_private_question_handoff(k,r,b,s,p,t,m,q2,m)='already-acknowledged';
+  assert public.cs_read_gallery_private_question_handoffs(k,r,b,s,p,t,m)->0->>'acknowledged'='true';
+  assert public.cs_read_gallery_worker_question_answer(k,r,b,s,p,t,m,'question-1')->>'answer'=chosen->>'answer';
+  assert public.cs_read_gallery_worker_question_answer(k,r,b,s,p,t,m,'question-2') is null;
+  assert public.cs_complete_gallery_question_inbox(manual,r,b,ms,p,t,m,'[]') is not null;
+  assert public.cs_prepare_gallery_unattended_question_review(manual,r,b,ms,p,t,h,'canonical-facts-v1','[]') is null;
+  assert public.cs_prepare_gallery_unattended_question_review(manual,r,b,ms,p,t,m,'canonical-facts-v1','[]')
+    = '{"compare":false,"questionCount":0}'::jsonb;
+  assert public.cs_read_gallery_private_question_handoffs(manual,r,b,ms,p,t,m) is null;
+  reset role;
+  assert (select count(*) from public.cs_gallery_question_private_handoffs where occurrence_key=k)=1;
+  assert (select review_source from public.cs_gallery_question_inbox_completions where occurrence_key=k)='canonical-facts-v1';
+  assert (select review_source from public.cs_gallery_question_inbox_completions where occurrence_key=manual)='manual';
+end;
+$autotest$;

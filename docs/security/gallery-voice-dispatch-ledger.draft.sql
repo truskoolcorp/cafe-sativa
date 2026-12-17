@@ -964,3 +964,130 @@ $summary$;
 revoke all on function public.cs_read_gallery_worker_question_summary(text,text,text,uuid,text,text,text)
   from public,anon,authenticated,service_role;
 grant execute on function public.cs_read_gallery_worker_question_summary(text,text,text,uuid,text,text,text) to service_role;
+
+-- Protected opt-in only: an exact moderator binding and a complete,
+-- deterministic canonical review. No automatic rejection or raw speech.
+alter table public.cs_gallery_question_inbox_completions
+  add column review_source text not null default 'manual'
+  check(review_source in ('manual','canonical-facts-v1'));
+
+create table public.cs_gallery_question_private_handoffs (
+  occurrence_key text not null references public.cs_gallery_question_inbox_completions(occurrence_key),
+  question_ref uuid not null references public.cs_gallery_question_inbox(question_ref),
+  review_ref uuid not null references public.cs_gallery_question_inbox_completions(review_ref),
+  moderator_sha256 text not null check(moderator_sha256 ~ '^[0-9a-f]{64}$'),
+  queued_at_ms bigint not null,
+  acknowledged_at_ms bigint check(acknowledged_at_ms>=queued_at_ms),
+  primary key(occurrence_key,question_ref)
+);
+alter table public.cs_gallery_question_private_handoffs enable row level security;
+revoke all on table public.cs_gallery_question_private_handoffs from public,anon,authenticated,service_role;
+
+create function public.cs_prepare_gallery_unattended_question_review(p_occurrence_key text,p_receipt_id text,
+  p_binding_sha256 text,p_startup_ref uuid,p_participant_sid_sha256 text,p_track_sid_sha256 text,
+  p_moderator_sha256 text,p_policy text,p_decisions jsonb)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $auto$
+declare now_ms bigint; prior public.cs_gallery_question_inbox_completions%rowtype; review uuid; plan jsonb;
+begin
+  if p_policy is distinct from 'canonical-facts-v1' or p_moderator_sha256 is null
+    or p_moderator_sha256 !~ '^[0-9a-f]{64}$' or jsonb_typeof(p_decisions) is distinct from 'array'
+    then return null; end if;
+  if jsonb_array_length(p_decisions)>500 or exists(select 1 from jsonb_array_elements(p_decisions) q
+    where jsonb_typeof(q.value) is distinct from 'object' or coalesce(q.value->>'decision','') not in ('held','approved-for-room'))
+    then return null; end if;
+  now_ms:=public.cs_gallery_inbox_lock(p_occurrence_key,p_receipt_id,p_binding_sha256,p_startup_ref,
+    p_participant_sid_sha256,p_track_sid_sha256,false);
+  if now_ms is null or now_ms<substring(p_occurrence_key from 38)::bigint+600000 then return null; end if;
+  select * into prior from public.cs_gallery_question_inbox_completions where occurrence_key=p_occurrence_key;
+  if found then
+    if prior.moderator_sha256<>p_moderator_sha256 or prior.review_source<>'manual' then return null; end if;
+    return public.cs_prepare_gallery_worker_question_review(p_occurrence_key,p_receipt_id,p_binding_sha256,
+      p_startup_ref,p_participant_sid_sha256,p_track_sid_sha256,p_moderator_sha256);
+  end if;
+  review:=public.cs_complete_gallery_question_inbox(p_occurrence_key,p_receipt_id,p_binding_sha256,
+    p_startup_ref,p_participant_sid_sha256,p_track_sid_sha256,p_moderator_sha256,p_decisions);
+  if review is null then return null; end if;
+  update public.cs_gallery_question_inbox_completions set review_source='canonical-facts-v1'
+    where occurrence_key=p_occurrence_key and review_ref=review;
+  insert into public.cs_gallery_question_private_handoffs(occurrence_key,question_ref,review_ref,moderator_sha256,queued_at_ms)
+    select p_occurrence_key,i.question_ref,review,p_moderator_sha256,now_ms
+    from jsonb_array_elements(p_decisions) q join public.cs_gallery_question_inbox i
+      on i.occurrence_key=p_occurrence_key and i.question_ref::text=q.value->>'ref'
+    where q.value->>'decision'='held';
+  plan:=public.cs_prepare_gallery_worker_question_review(p_occurrence_key,p_receipt_id,p_binding_sha256,
+    p_startup_ref,p_participant_sid_sha256,p_track_sid_sha256,p_moderator_sha256);
+  -- Do not leave a partial completion or orphaned queue if sealing fails.
+  if plan is null then raise exception 'gallery autonomous review held'; end if;
+  return plan;
+end;
+$auto$;
+revoke all on function public.cs_prepare_gallery_unattended_question_review(text,text,text,uuid,text,text,text,text,jsonb)
+  from public,anon,authenticated,service_role;
+grant execute on function public.cs_prepare_gallery_unattended_question_review(text,text,text,uuid,text,text,text,text,jsonb)
+  to service_role;
+
+-- Scope is the actual confirmed track and exact accountable moderator.
+-- Pending records survive the cue; never send them to the worker.
+create function public.cs_gallery_private_handoff_lock(p_occurrence_key text,p_receipt_id text,
+  p_binding_sha256 text,p_startup_ref uuid,p_participant_sid_sha256 text,p_track_sid_sha256 text)
+returns bigint language plpgsql set search_path=pg_catalog as $handofflock$
+declare now_ms bigint; starts_ms bigint;
+begin
+  if p_occurrence_key is null or p_occurrence_key !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9]{1,16}$'
+    then return null; end if;
+  perform 1 from public.cs_gallery_voice_dispatches where occurrence_key=p_occurrence_key
+    and provider_receipt_id=p_receipt_id for update;
+  if not found or not public.cs_gallery_worker_has_track(p_occurrence_key,p_receipt_id,p_binding_sha256,
+    p_startup_ref,p_participant_sid_sha256,p_track_sid_sha256) then return null; end if;
+  now_ms:=floor(extract(epoch from clock_timestamp())*1000)::bigint;
+  starts_ms:=substring(p_occurrence_key from 38)::bigint;
+  if now_ms>=starts_ms+600000 and now_ms<starts_ms+900000 then return now_ms; end if;
+  return null;
+end;
+$handofflock$;
+revoke all on function public.cs_gallery_private_handoff_lock(text,text,text,uuid,text,text) from public,anon,authenticated,service_role;
+
+create function public.cs_read_gallery_private_question_handoffs(p_occurrence_key text,p_receipt_id text,
+  p_binding_sha256 text,p_startup_ref uuid,p_participant_sid_sha256 text,p_track_sid_sha256 text,p_moderator_sha256 text)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $handoffs$
+begin
+  if public.cs_gallery_private_handoff_lock(p_occurrence_key,p_receipt_id,p_binding_sha256,p_startup_ref,
+    p_participant_sid_sha256,p_track_sid_sha256) is null or not exists(
+      select 1 from public.cs_gallery_question_inbox_completions where occurrence_key=p_occurrence_key
+        and moderator_sha256=p_moderator_sha256 and review_source='canonical-facts-v1') then return null; end if;
+  return (select coalesce(jsonb_agg(jsonb_build_object('ref',i.question_ref,'sha',i.question_sha256,
+    'text',i.question_text,'acknowledged',h.acknowledged_at_ms is not null)
+    order by h.queued_at_ms,i.question_ref),'[]'::jsonb)
+    from public.cs_gallery_question_private_handoffs h join public.cs_gallery_question_inbox i
+      on i.occurrence_key=h.occurrence_key and i.question_ref=h.question_ref
+    where h.occurrence_key=p_occurrence_key and h.moderator_sha256=p_moderator_sha256);
+end;
+$handoffs$;
+revoke all on function public.cs_read_gallery_private_question_handoffs(text,text,text,uuid,text,text,text)
+  from public,anon,authenticated,service_role;
+grant execute on function public.cs_read_gallery_private_question_handoffs(text,text,text,uuid,text,text,text) to service_role;
+
+create function public.cs_acknowledge_gallery_private_question_handoff(p_occurrence_key text,p_receipt_id text,
+  p_binding_sha256 text,p_startup_ref uuid,p_participant_sid_sha256 text,p_track_sid_sha256 text,
+  p_moderator_sha256 text,p_question_ref uuid,p_question_sha256 text)
+returns text language plpgsql security definer set search_path=pg_catalog as $ack$
+declare now_ms bigint; previous bigint;
+begin
+  now_ms:=public.cs_gallery_private_handoff_lock(p_occurrence_key,p_receipt_id,p_binding_sha256,p_startup_ref,
+    p_participant_sid_sha256,p_track_sid_sha256);
+  if now_ms is null then return null; end if;
+  select h.acknowledged_at_ms into previous from public.cs_gallery_question_private_handoffs h
+    join public.cs_gallery_question_inbox i on i.occurrence_key=h.occurrence_key and i.question_ref=h.question_ref
+    where h.occurrence_key=p_occurrence_key and h.question_ref=p_question_ref
+      and h.moderator_sha256=p_moderator_sha256 and i.question_sha256=p_question_sha256;
+  if not found then return null; end if;
+  if previous is not null then return 'already-acknowledged'; end if;
+  update public.cs_gallery_question_private_handoffs set acknowledged_at_ms=now_ms
+    where occurrence_key=p_occurrence_key and question_ref=p_question_ref and moderator_sha256=p_moderator_sha256;
+  return 'acknowledged';
+end;
+$ack$;
+revoke all on function public.cs_acknowledge_gallery_private_question_handoff(text,text,text,uuid,text,text,text,uuid,text)
+  from public,anon,authenticated,service_role;
+grant execute on function public.cs_acknowledge_gallery_private_question_handoff(text,text,text,uuid,text,text,text,uuid,text)
+  to service_role;

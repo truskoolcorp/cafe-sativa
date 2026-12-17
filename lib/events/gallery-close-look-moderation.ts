@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { readGalleryWorkerSpeechBinding, type GalleryWorkerSpeechProof } from './gallery-close-look-worker-startup.ts'
-import { proposeGalleryGroundedAnswer } from './gallery-close-look-grounded-answer.ts'
+import { isCanonicalGalleryArtwork, proposeGalleryGroundedAnswer } from './gallery-close-look-grounded-answer.ts'
 
 type Scope = Parameters<typeof readGalleryWorkerSpeechBinding>[0]
 type WorkerDeps = Parameters<typeof readGalleryWorkerSpeechBinding>[2]
@@ -28,14 +28,16 @@ const args=(b:Bound)=>({...b.common,p_startup_ref:b.worker.startupRef,
 const phase=(b:Bound,now:number,guest:boolean)=>Number.isSafeInteger(now)&&
   now>=b.booking.startsAtMs+(guest?0:540000)&&now<b.booking.startsAtMs+(guest?540000:840000)
 
-async function staffOrGuest(scope:Scope,deps:Deps,role:'moderator'|'guest') {
+async function staffOrGuest(scope:Scope,deps:Deps,role:'moderator'|'guest',handoff=false) {
   const session=await deps.authenticate()
   if(!session||!textOk(session.accountRef,256)||!textOk(session.sessionRef,256))return null
   const actor={...session}
   const proof=await deps.readConfirmedWorker()
   if(!proof)return null
   const bound=await readGalleryWorkerSpeechBinding(scope,proof,deps)
-  if(!bound||!bound.ready()||!phase(bound,deps.now(),role==='guest'))return null
+  if(!bound||!bound.ready()||!(handoff?role==='moderator'&&Number.isSafeInteger(deps.now())&&
+    deps.now()>=bound.booking.startsAtMs+600000&&deps.now()<bound.approval.closesAtMs:
+    phase(bound,deps.now(),role==='guest')))return null
   const match=(p:{accountRef:string;sessionRef:string})=>p.accountRef===actor.accountRef&&p.sessionRef===actor.sessionRef
   if(role==='moderator'?!match(bound.moderator):!bound.guests.some(match))return null
   return {bound,actor}
@@ -60,7 +62,7 @@ export async function submitGalleryQuestion(scope:Scope,input:unknown,deps:Deps)
 
 // Server-only scoped moderator inbox. No guest identifiers, session refs, or
 // private handoff rationale are included. Do not log returned question text.
-async function readInbox(bound:Bound,deps:Deps):Promise<Array<{ref:string;sha:string;text:string}>|null> {
+async function readInbox(bound:Bound,deps:Pick<WorkerDeps,'db'|'now'>):Promise<Array<{ref:string;sha:string;text:string}>|null> {
   const {data,error}=await deps.db.rpc('cs_read_gallery_question_inbox',args(bound))
   if(error||!Array.isArray(data)||data.length>500||!bound.ready()||!phase(bound,deps.now(),false))return null
   const inbox:Array<{ref:string;sha:string;text:string}>=[]
@@ -70,8 +72,8 @@ async function readInbox(bound:Bound,deps:Deps):Promise<Array<{ref:string;sha:st
   }
   return new Set(inbox.map(q=>q.ref)).size===inbox.length?inbox:null
 }
-async function reconfirmModerator(scope:Scope,deps:Deps,auth:NonNullable<Awaited<ReturnType<typeof staffOrGuest>>>) {
-  const latest=await staffOrGuest(scope,deps,'moderator')
+async function reconfirmModerator(scope:Scope,deps:Deps,auth:NonNullable<Awaited<ReturnType<typeof staffOrGuest>>>,handoff=false) {
+  const latest=await staffOrGuest(scope,deps,'moderator',handoff)
   return latest&&galleryModeratorDigest(latest.actor)===galleryModeratorDigest(auth.actor)&&
     latest.bound.common.p_binding_sha256===auth.bound.common.p_binding_sha256?latest:null
 }
@@ -176,6 +178,73 @@ export async function prepareGalleryQuestionPlan(bound:Bound,db:WorkerDeps['db']
   if(error||!bound.ready()||!exact(data,['compare','questionCount'])||typeof data.compare!=='boolean'||
       typeof data.questionCount!=='number'||![0,1,2].includes(data.questionCount))return null
   return {compare:data.compare,questionCount:data.questionCount}
+}
+
+// Opt-in at startup, with an independently authenticated room moderator
+// available for accountability. The worker never supplies the review text.
+export async function prepareGalleryUnattendedQuestionPlan(bound:Bound,deps:Pick<WorkerDeps,'db'|'now'>,
+  recheck:()=>Promise<Bound|null>) {
+  try {
+    const moderator=galleryModeratorDigest(bound.moderator)
+    const eligible=(b:Bound)=>b.ready()&&isCanonicalGalleryArtwork(b.approval)&&
+      b.approval.unattendedQuestionPolicy==='canonical-facts-v1'&&
+      b.approval.unattendedModeratorSha256===moderator&&galleryModeratorDigest(b.moderator)===moderator&&
+      deps.now()>=b.booking.startsAtMs+600000&&deps.now()<b.booking.startsAtMs+840000
+    if(!eligible(bound))return null
+    const inbox=await readInbox(bound,deps)
+    if(!inbox)return null
+    const selected=new Set<string>()
+    const decisions=inbox.map(q=>{
+      const p=proposeGalleryGroundedAnswer(bound.approval,bound.common.p_binding_sha256,q)
+      if(p&&selected.size<2&&!selected.has(p.factId)&&textOk(p.answer,600)){
+        selected.add(p.factId)
+        return {ref:q.ref,sha:q.sha,decision:'approved-for-room',answer:p.answer,answerSha:digest(p.answer)}
+      }
+      return {ref:q.ref,sha:q.sha,decision:'held'}
+    })
+    const latest=await recheck()
+    if(!latest||!eligible(latest)||latest.receiptId!==bound.receiptId||
+      latest.common.p_binding_sha256!==bound.common.p_binding_sha256||
+      latest.worker.startupRef!==bound.worker.startupRef||
+      latest.worker.trackSidSha256!==bound.worker.trackSidSha256||
+      latest.worker.participantSidSha256!==bound.worker.participantSidSha256)return null
+    const {data,error}=await deps.db.rpc('cs_prepare_gallery_unattended_question_review',{
+      ...args(latest),p_moderator_sha256:moderator,p_policy:'canonical-facts-v1',p_decisions:decisions})
+    if(error||!eligible(latest)||!exact(data,['compare','questionCount'])||typeof data.compare!=='boolean'||
+      typeof data.questionCount!=='number'||![0,1,2].includes(data.questionCount))return null
+    return {compare:data.compare,questionCount:data.questionCount}
+  }catch{return null}
+}
+
+// Private, exact-session moderator access only. Acknowledgement confirms
+// receipt of a handoff, not its resolution or permission to speak it.
+export async function readGalleryPrivateQuestionHandoffs(scope:Scope,deps:Deps) {
+  try {
+    const auth=await staffOrGuest(scope,deps,'moderator',true)
+    if(!auth)return null
+    const {bound,actor}=auth
+    const {data,error}=await deps.db.rpc('cs_read_gallery_private_question_handoffs',{
+      ...args(bound),p_moderator_sha256:galleryModeratorDigest(actor)})
+    if(error||!Array.isArray(data)||data.length>500||!await reconfirmModerator(scope,deps,auth,true))return null
+    const seen=new Set<string>()
+    for(const q of data){
+      if(!exact(q,['ref','sha','text','acknowledged'])||!validRef(q.ref)||seen.has(q.ref)||!validSha(q.sha)||
+        !textOk(q.text,500)||digest(q.text)!==q.sha||typeof q.acknowledged!=='boolean')return null
+      seen.add(q.ref)
+    }
+    return data
+  }catch{return null}
+}
+export async function acknowledgeGalleryPrivateQuestionHandoff(scope:Scope,input:unknown,deps:Deps) {
+  try {
+    if(!exact(input,['ref','sha'])||!validRef(input.ref)||!validSha(input.sha))return null
+    const auth=await staffOrGuest(scope,deps,'moderator',true)
+    if(!auth)return null
+    const {bound,actor}=auth
+    const {data,error}=await deps.db.rpc('cs_acknowledge_gallery_private_question_handoff',{
+      ...args(bound),p_moderator_sha256:galleryModeratorDigest(actor),p_question_ref:input.ref,p_question_sha256:input.sha})
+    return !error&&['acknowledged','already-acknowledged'].includes(data)&&await reconfirmModerator(scope,deps,auth,true)?data:null
+  }catch{return null}
 }
 
 // Both reserve and consume reread the immutable selected answer after

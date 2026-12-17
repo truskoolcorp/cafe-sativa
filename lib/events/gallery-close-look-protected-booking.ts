@@ -30,6 +30,8 @@ type Approval = Readonly<{
   displayPath: string
   displaySha256: string
   approvedVoiceId: string
+  unattendedQuestionPolicy?: 'canonical-facts-v1'
+  unattendedModeratorSha256?: string
 }>
 type DisplayReadback = Readonly<{
   slug: string
@@ -81,6 +83,9 @@ export async function resolveProtectedGalleryCloseLookBooking(
 
     // Snapshot this immutable binding before awaiting any independent reads.
     const a = { ...approval }
+    if ((a.unattendedQuestionPolicy!==undefined || a.unattendedModeratorSha256!==undefined) &&
+        (a.unattendedQuestionPolicy!=='canonical-facts-v1' ||
+         typeof a.unattendedModeratorSha256!=='string' || !SHA.test(a.unattendedModeratorSha256))) return null
     const booking = { eventId: a.eventId, startsAtMs: a.startsAtMs, approved: true } as const
     const occurrence = galleryVoiceOccurrence(booking)
     if (!occurrence || occurrence.room !== a.providerRoomId ||

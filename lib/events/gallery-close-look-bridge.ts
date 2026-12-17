@@ -3,7 +3,7 @@ import { reserveGallerySpeech, consumeGallerySpeech } from './gallery-close-look
 import { galleryVoiceOccurrence } from './gallery-close-look-dispatch.ts'
 import { resolveProtectedGalleryCloseLookBooking } from './gallery-close-look-protected-booking.ts'
 import { authorizeGalleryWorkerStartup, readGalleryWorkerSpeechBinding, type GalleryWorkerSpeechProof } from './gallery-close-look-worker-startup.ts'
-import { galleryModeratorDigest, prepareGalleryQuestionPlan, readGalleryReviewedAnswer } from './gallery-close-look-moderation.ts'
+import { galleryModeratorDigest, prepareGalleryQuestionPlan, prepareGalleryUnattendedQuestionPlan, readGalleryReviewedAnswer } from './gallery-close-look-moderation.ts'
 import { readGalleryCanonicalCue } from './gallery-close-look-canonical-cues.ts'
 import { isCanonicalGalleryArtwork } from './gallery-close-look-grounded-answer.ts'
 
@@ -130,7 +130,11 @@ export async function handleGallerySpeechBridge(request: Request, config: Galler
       if (!bound || !bound.ready() || !fresh() || !isCanonicalGalleryArtwork(bound.approval)) return held()
       const inQuestions=()=>deps.now()>=bound.booking.startsAtMs+600000 && deps.now()<bound.booking.startsAtMs+840000
       if (!inQuestions()) return held()
-      const plan=await prepareGalleryQuestionPlan(bound,deps.db)
+      const worker=payload.worker
+      const plan=bound.approval.unattendedQuestionPolicy==='canonical-facts-v1'?
+        await prepareGalleryUnattendedQuestionPlan(bound,workerDeps,async()=>fresh()&&inQuestions()?
+          await readGalleryWorkerSpeechBinding(workerScope,worker,workerDeps):null):
+        await prepareGalleryQuestionPlan(bound,deps.db)
       if (!plan||!fresh()||!inQuestions()) return held()
       const final=await readGalleryWorkerSpeechBinding(workerScope,payload.worker,workerDeps)
       if (!final||!final.ready()||!fresh()||!inQuestions()||

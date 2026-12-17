@@ -28,6 +28,10 @@ jobs:
         env:
           NODE_PATH: ${{ runner.temp }}/persona-playwright/node_modules
         run: node tests/browser/persona/browser-qa.cjs
+      - name: Exercise Gallery native media clocks with separate isolated browser sessions
+        env:
+          NODE_PATH: ${{ runner.temp }}/persona-playwright/node_modules
+        run: node --experimental-strip-types tests/browser/gallery/native-playback-qa.mjs
       - name: Exercise Stage lobby ambience and timed house cue
         env:
           NODE_PATH: ${{ runner.temp }}/persona-playwright/node_modules

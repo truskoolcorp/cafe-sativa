@@ -2,6 +2,7 @@
 const nextConfig = {
   experimental: {
     outputFileTracingIncludes: {
+      '/internal/gallery/audience/sdk': ['./node_modules/livekit-client/dist/livekit-client.umd.js'],
       '/api/content/private-qa-worker': ['./node_modules/@ffmpeg-installer/linux-x64/ffmpeg','./node_modules/@ffprobe-installer/linux-x64/ffprobe'],
       '/api/internal/character-production/enrolled/qa': ['./node_modules/@ffmpeg-installer/linux-x64/ffmpeg','./node_modules/@ffprobe-installer/linux-x64/ffprobe'],
       '/api/content/pilot': ['./node_modules/@ffmpeg-installer/linux-x64/ffmpeg'],

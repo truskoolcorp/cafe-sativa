@@ -13,6 +13,21 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
   const activities=galleryConfig.interactionEnabled===true;
   let activityState=null,activityBusy=false,questionAttempted=false,voteAttempts=new Set(),handoffAttempts=new Set();
   let stateUntil=0,stateTimer=null,displayUrl=null,displaySha=null,displayController=null;
+  let audioBinding=null,audioUntil=0,audioTimer=null;
+  const hashId=async id=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(id)))),x=>x.toString(16).padStart(2,'0')).join('');
+  const hex=s=>typeof s==='string'&&/^[0-9a-f]{64}$/.test(s);
+  const sameAudio=(a,b)=>!!a&&!!b&&a.participantSha256===b.participantSha256&&a.trackSha256===b.trackSha256;
+  const verifiedAudio=()=>!!attached&&sameAudio(attached.binding,audioBinding)&&performance.now()<audioUntil;
+  function clearAudioLease(){audioUntil=0;clearTimeout(audioTimer);audioTimer=null;output()}
+  function applyAudioLease(r,started){
+    const b=r.audioBinding;
+    if(!b||Object.keys(b).length!==2||!hex(b.participantSha256)||!hex(b.trackSha256)||
+      !Number.isSafeInteger(r.audioValidForMs)||r.audioValidForMs<r.validForMs||r.audioValidForMs>25000||
+      started+r.audioValidForMs<=performance.now()||(audioBinding&&!sameAudio(audioBinding,b)))throw new Error('audio binding');
+    if(attached?.binding&&!sameAudio(attached.binding,b)){hold('Unverified host audio source. Playback held.');throw new Error('audio binding')}
+    audioBinding=b;audioUntil=started+r.audioValidForMs;clearTimeout(audioTimer);
+    audioTimer=setTimeout(()=>clearAudioLease(),Math.max(0,audioUntil-performance.now()));output();
+  }
   const artworkPath='/gallery/where-the-brass-meets-the-tide-display.webp';
   const prompts={'first-look':'First look — what catches your eye?', 'guided-look':'Guided look — follow the light from the brass toward the water.',
     'second-look':'Second look — compare what catches your eye now.', 'questions':'Questions — listen for the host’s responses.',
@@ -62,6 +77,7 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
       !Number.isSafeInteger(r.validForMs)||r.validForMs<=0||r.validForMs>25000)throw new Error('state');
     const until=started+r.validForMs;
     if(performance.now()>=until)throw new Error('state');
+    applyAudioLease(r,started);
     const url=await verifiedArtwork(r.artwork);
     if(stopped||!confirmed||generation!==epoch||performance.now()>=until){if(url!==displayUrl)URL.revokeObjectURL(url);throw new Error('state')}
     const previous=displayUrl;
@@ -139,7 +155,7 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
       else if(body.action==='handoff-read'&&!fresh())activityMsg('The private review window expired. Refresh available activities.');
       else apply(result);
     }catch{
-      if(!stopped&&generation===epoch){clearPresentation('Waiting for verified artwork and activity.');activityMsg(body.action==='state'?'Activities await verification.':'Activity unavailable or outcome unconfirmed. No automatic resubmission.');}
+      if(!stopped&&generation===epoch){clearAudioLease();clearPresentation('Waiting for verified artwork and activity.');activityMsg(body.action==='state'?'Activities await verification.':'Activity unavailable or outcome unconfirmed. No automatic resubmission.');}
     }finally{activityBusy=false;activityControls()}
   }
   if(activities){
@@ -170,7 +186,7 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
   }
   const output=()=>{
     if(attached){
-      attached.element.muted=!confirmed||ui.mute.checked||stopped;
+      attached.element.muted=!confirmed||!verifiedAudio()||ui.mute.checked||stopped;
       attached.element.volume=Number(ui.volume.value);
     }
   };
@@ -180,7 +196,7 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
   }
   function hold(message){
     if(stopped)return;
-    stopped=true;epoch++;confirmed=false;clearTimeout(heartbeat);clearTimeout(watchdog);output();detach();
+    stopped=true;epoch++;confirmed=false;clearTimeout(heartbeat);clearTimeout(watchdog);clearAudioLease();detach();
     if(activities){displayController?.abort();clearPresentation('Activities closed.');el('question-text').value='';activityMsg('Activities closed.');}
     const current=room;room=null;joining=false;
     if(current)void current.disconnect().catch(()=>{});
@@ -200,7 +216,7 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
       if(stopped||generation!==epoch)return;
       if(answer.confirmed!==true)throw new Error('held');
       confirmed=true;output();refreshControls();scheduleProof();
-      msg(room.canPlaybackAudio?'Attendance verified. Listening for the host.':'Attendance verified. Select Enable sound to listen.');
+      msg(room.canPlaybackAudio?'Attendance verified. Waiting for verified host audio.':'Attendance verified. Select Enable sound to listen.');
       // Only read state again after fresh attendance; never replay a mutation.
       if(activities&&!activityBusy)void interact({action:'state'});
     }catch{if(!stopped&&generation===epoch)hold('Attendance could not be verified. Audio stopped.')}
@@ -228,12 +244,22 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
       if(stopped||generation!==epoch)return;
       if(typeof result.token!=='string'||result.token.length>8192)throw new Error('held');
       const current=new lk.Room();room=current;
-      current.on(lk.RoomEvent.TrackSubscribed,(track,publication)=>{
+      current.on(lk.RoomEvent.TrackSubscribed,(track,publication,participant)=>{
         if(stopped||room!==current||track.kind!==lk.Track.Kind.Audio||publication.trackName!=='cafe-sativa-zaria-gallery-event')return;
         if(attached&&attached.track!==track){hold('Conflicting host audio; playback held.');return}
         if(attached)return;
+        if(!/^PA_[A-Za-z0-9_-]{1,125}$/.test(participant?.sid??'')||!/^TR_[A-Za-z0-9_-]{1,125}$/.test(publication.trackSid??'')){hold('Unverified host audio source. Playback held.');return}
         const element=document.createElement('audio');element.autoplay=true;element.muted=true;ui.audio.append(element);
-        attached={track,element};try{track.attach(element);output()}catch{hold('Host audio unavailable.')}
+        const candidate={track,element,binding:null};attached=candidate;
+        try{track.attach(element);output()}catch{hold('Host audio unavailable.');return}
+        // Pinned SDK v2.22.4 RoomEvent.TrackSubscribed supplies track,
+        // publication.trackSid and remote participant.sid. Hash exactly like the server.
+        void Promise.all([hashId(participant.sid),hashId(publication.trackSid)]).then(([participantSha256,trackSha256])=>{
+          if(stopped||attached!==candidate||room!==current)return;
+          candidate.binding={participantSha256,trackSha256};
+          if(audioBinding&&!sameAudio(candidate.binding,audioBinding)){hold('Unverified host audio source. Playback held.');return}
+          output();if(activities&&confirmed&&!activityBusy&&!verifiedAudio())void interact({action:'state'});
+        }).catch(()=>{if(!stopped&&attached===candidate)hold('Host audio verification unavailable.')});
       });
       current.on(lk.RoomEvent.TrackUnsubscribed,track=>{if(attached?.track===track)detach()});
       current.on(lk.RoomEvent.Reconnecting,()=>hold('Connection interrupted. No new ticket will be requested.'));
@@ -249,7 +275,7 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
     if(!room||!confirmed||stopped)return;
     const current=room;
     // Browser autoplay policy requires this in the click handler.
-    void current.startAudio().then(()=>{if(current===room&&!stopped){output();msg('Attendance verified. Listening for the host.')}})
+    void current.startAudio().then(()=>{if(current===room&&!stopped){output();msg(verifiedAudio()?'Attendance verified. Listening for the host.':'Attendance verified. Waiting for verified host audio.')}})
       .catch(()=>{if(current===room&&!stopped)msg('Sound blocked by the browser. Select Enable sound again.')});
   });
   ui.mute.addEventListener('change',output);ui.volume.addEventListener('input',output);

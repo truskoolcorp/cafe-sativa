@@ -103,7 +103,7 @@ function fixture(){
         if(consumed)return{data:false,error:null};consumed=true;return{data:true,error:null}}}}
   let planResult=null,reviewSealed=false,afterPlan=null,answerResult=null,inboxResult=[],lastArgs=null,summaryResult=null,afterSummary=null
   let autoDecisions=null,handoffs=[],autoError=false
-  const audience=['moderator','guest1','guest2'].map(identity=>({identity,sid:'sid-'+identity,state:2,permission:{canSubscribe:true}}))
+  const audience=['moderator','guest1','guest2'].map(identity=>({identity,sid:'sid-'+identity,state:2,permission:{canSubscribe:true,canPublish:false,canPublishData:false},tracks:[]}))
   deps.startup={agentName:'zaria-gallery-qa',agentDeployment:'isolated',
     dispatchService:{async listDispatch(room){assert.equal(room,ROOM);return [{id:'receipt-one',room:ROOM,agentName:'zaria-gallery-qa',deployment:'isolated',
       state:{deletedAt:0n,jobs:[{id:job,dispatchId:'receipt-one',agentName:'zaria-gallery-qa',type:0,room:{name:ROOM,sid:'room-sid'},enableRecording:false,

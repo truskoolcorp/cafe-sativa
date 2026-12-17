@@ -32,18 +32,18 @@ test('private handoff belongs to moderator only; exact text hash and shape requi
   for(const bad of [{...q,sha:'f'.repeat(64)},{...q,guest:account}])assert.equal((await fixture({role:'moderator',result:[bad]}).send({action:'handoff-read'})).status,404)
 })
 test('state returns canonical display and bounded phase, never internal fields or staff controls',async()=>{
-  const state={role:'guest',round:'first',questionOpen:true,handoffOpen:false,elapsedMs:1000,validForMs:24000}
-  assert.deepEqual(await (await fixture({result:state}).send({action:'state'})).json(),{role:'guest',round:'first',questionOpen:true,handoffOpen:false,phase:'first-look',validForMs:24000,artwork})
-  for(const result of [{...state,handoffOpen:true},{...state,receiptId:'internal'},{...state,elapsedMs:119999},{...state,validForMs:25001},{...state,elapsedMs:900000}])assert.equal((await fixture({result}).send({action:'state'})).status,404)
+  const state={role:'guest',round:'first',questionOpen:true,handoffOpen:false,elapsedMs:1000,validForMs:24000,audioValidForMs:25000}
+  assert.deepEqual(await (await fixture({result:state}).send({action:'state'})).json(),{role:'guest',round:'first',questionOpen:true,handoffOpen:false,phase:'first-look',validForMs:24000,audioValidForMs:25000,artwork,audioBinding:{participantSha256:'b'.repeat(64),trackSha256:'c'.repeat(64)}})
+  for(const result of [{...state,handoffOpen:true},{...state,receiptId:'internal'},{...state,elapsedMs:119999},{...state,validForMs:25001},{...state,elapsedMs:900000},{...state,audioValidForMs:23000},{...state,audioValidForMs:25001}])assert.equal((await fixture({result}).send({action:'state'})).status,404)
   for(const display of [{...artwork,path:'/gallery/private-master.webp'},{...artwork,path:'https://foreign.invalid/x.webp'},{...artwork,sha256:'invalid'}])
     assert.equal((await fixture({result:state,display}).send({action:'state'})).status,404)
 })
 test('phase boundaries keep intake, second vote and moderator handoff independent',async()=>{
   const states=[[120000,'guided-look',null,true,false],[360000,'second-look','second',true,false],[540000,'second-look','second',false,false],[600000,'questions',null,false,false],[840000,'close',null,false,false]]
   for(const [elapsedMs,phase,round,questionOpen,handoffOpen] of states){
-    const result={role:'guest',elapsedMs,round,questionOpen,handoffOpen,validForMs:1000}
+    const result={role:'guest',elapsedMs,round,questionOpen,handoffOpen,validForMs:1000,audioValidForMs:25000}
     assert.equal((await (await fixture({result}).send({action:'state'})).json()).phase,phase)
   }
-  const result={role:'moderator',elapsedMs:600000,round:null,questionOpen:false,handoffOpen:true,validForMs:1000}
+  const result={role:'moderator',elapsedMs:600000,round:null,questionOpen:false,handoffOpen:true,validForMs:1000,audioValidForMs:25000}
   assert.equal((await (await fixture({role:'moderator',result}).send({action:'state'})).json()).handoffOpen,true)
 })

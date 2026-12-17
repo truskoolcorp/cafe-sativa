@@ -29,6 +29,7 @@ begin
   assert view_state->>'round'='first';
   assert (view_state->>'elapsedMs')::bigint between 30000 and 119999;
   assert (view_state->>'validForMs')::bigint between 1 and 25000;
+  assert (view_state->>'audioValidForMs')::bigint between (view_state->>'validForMs')::bigint and 25000;
   assert (view_state->>'validForMs')::bigint <= 120000-(view_state->>'elapsedMs')::bigint;
   assert public.cs_gallery_runtime_interaction_access(scope,'vote',u,s,t+600000,proof||'{"sid":"PA_wrong"}',vote) is null;
   assert public.cs_gallery_runtime_interaction_access(scope,'vote',u,u,t+600000,proof,vote) is null;

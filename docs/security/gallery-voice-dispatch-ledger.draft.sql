@@ -721,3 +721,213 @@ begin
   return public.cs_consume_gallery_close_look_speech(p_occurrence_key,p_receipt_id,p_cue,p_claim_ref,p_speech_sha256,p_question_ref,p_question_sha256);
 end;
 $consume_bound$;
+
+-- Protected disposable rehearsal only. Raw question text lives in a private
+-- inbox, never in a worker claim or public feed. One submission per account.
+create table public.cs_gallery_question_inbox (
+  occurrence_key text not null references public.cs_gallery_worker_startups(occurrence_key),
+  question_ref uuid not null unique default gen_random_uuid(),
+  guest_sha256 text not null check(guest_sha256 ~ '^[0-9a-f]{64}$'),
+  question_text text not null check(char_length(question_text) between 1 and 500),
+  question_sha256 text not null check(question_sha256 ~ '^[0-9a-f]{64}$'),
+  accepted_at_ms bigint not null,
+  primary key(occurrence_key,guest_sha256)
+);
+alter table public.cs_gallery_question_inbox enable row level security;
+revoke all on table public.cs_gallery_question_inbox from public,anon,authenticated,service_role;
+
+create table public.cs_gallery_question_inbox_completions (
+  occurrence_key text primary key references public.cs_gallery_worker_startups(occurrence_key),
+  review_ref uuid not null unique default gen_random_uuid(),
+  moderator_sha256 text not null check(moderator_sha256 ~ '^[0-9a-f]{64}$'),
+  completed_at_ms bigint not null,
+  selected jsonb not null check(jsonb_typeof(selected)='array' and jsonb_array_length(selected)<=2)
+);
+alter table public.cs_gallery_question_inbox_completions enable row level security;
+revoke all on table public.cs_gallery_question_inbox_completions from public,anon,authenticated,service_role;
+
+-- Caller must establish actual protected session, room role and track. Lock
+-- the immutable occurrence before checking DB clock, serializing all writes.
+create function public.cs_gallery_inbox_lock(p_occurrence_key text,p_receipt_id text,p_binding_sha256 text,
+  p_startup_ref uuid,p_participant_sid_sha256 text,p_track_sid_sha256 text,p_intake boolean)
+returns bigint language plpgsql set search_path=pg_catalog as $lock$
+declare now_ms bigint; starts_ms bigint;
+begin
+  if p_occurrence_key is null or p_occurrence_key !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9]{1,16}$'
+    then return null; end if;
+  perform 1 from public.cs_gallery_voice_dispatches where occurrence_key=p_occurrence_key
+    and provider_receipt_id=p_receipt_id for update;
+  if not found or not public.cs_gallery_worker_has_track(p_occurrence_key,p_receipt_id,p_binding_sha256,
+    p_startup_ref,p_participant_sid_sha256,p_track_sid_sha256) then return null; end if;
+  now_ms:=floor(extract(epoch from clock_timestamp())*1000)::bigint;
+  starts_ms:=substring(p_occurrence_key from 38)::bigint;
+  if p_intake and now_ms>=starts_ms and now_ms<starts_ms+540000 then return now_ms; end if;
+  if not p_intake and now_ms>=starts_ms+540000 and now_ms<starts_ms+840000 then return now_ms; end if;
+  return null;
+end;
+$lock$;
+revoke all on function public.cs_gallery_inbox_lock(text,text,text,uuid,text,text,boolean) from public,anon,authenticated,service_role;
+
+create function public.cs_record_gallery_question_submission(p_occurrence_key text,p_receipt_id text,p_binding_sha256 text,
+  p_startup_ref uuid,p_participant_sid_sha256 text,p_track_sid_sha256 text,p_guest_sha256 text,
+  p_question_text text,p_question_sha256 text)
+returns text language plpgsql security definer set search_path=pg_catalog as $submit$
+declare now_ms bigint; prior public.cs_gallery_question_inbox%rowtype;
+begin
+  if p_guest_sha256 is null or p_guest_sha256 !~ '^[0-9a-f]{64}$' or p_question_sha256 is null
+    or p_question_sha256 !~ '^[0-9a-f]{64}$' or p_question_text is null
+    or char_length(p_question_text) not between 1 and 500 or btrim(p_question_text)<>p_question_text
+    or p_question_text ~ '[[:cntrl:]]' then return null; end if;
+  now_ms:=public.cs_gallery_inbox_lock(p_occurrence_key,p_receipt_id,p_binding_sha256,p_startup_ref,
+    p_participant_sid_sha256,p_track_sid_sha256,true);
+  if now_ms is null then return 'closed'; end if;
+  select * into prior from public.cs_gallery_question_inbox where occurrence_key=p_occurrence_key and guest_sha256=p_guest_sha256;
+  if found then
+    if prior.question_text=p_question_text and prior.question_sha256=p_question_sha256 then return 'already-recorded'; end if;
+    return 'conflict';
+  end if;
+  if (select count(*) from public.cs_gallery_question_inbox where occurrence_key=p_occurrence_key)>=500 then return 'closed'; end if;
+  insert into public.cs_gallery_question_inbox(occurrence_key,guest_sha256,question_text,question_sha256,accepted_at_ms)
+    values(p_occurrence_key,p_guest_sha256,p_question_text,p_question_sha256,now_ms);
+  return 'accepted';
+end;
+$submit$;
+revoke all on function public.cs_record_gallery_question_submission(text,text,text,uuid,text,text,text,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.cs_record_gallery_question_submission(text,text,text,uuid,text,text,text,text,text) to service_role;
+
+create function public.cs_read_gallery_question_inbox(p_occurrence_key text,p_receipt_id text,p_binding_sha256 text,
+  p_startup_ref uuid,p_participant_sid_sha256 text,p_track_sid_sha256 text)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $inbox$
+begin
+  if public.cs_gallery_inbox_lock(p_occurrence_key,p_receipt_id,p_binding_sha256,p_startup_ref,
+    p_participant_sid_sha256,p_track_sid_sha256,false) is null then return null; end if;
+  return (select coalesce(jsonb_agg(jsonb_build_object('ref',question_ref,'sha',question_sha256,'text',question_text)
+    order by accepted_at_ms,question_ref),'[]'::jsonb) from public.cs_gallery_question_inbox where occurrence_key=p_occurrence_key);
+end;
+$inbox$;
+revoke all on function public.cs_read_gallery_question_inbox(text,text,text,uuid,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.cs_read_gallery_question_inbox(text,text,text,uuid,text,text) to service_role;
+
+-- A complete decision names every submitted question exactly once. Held
+-- sensitive/private matters are never presented to the worker. Only up to
+-- two room-approved answers survive in the immutable completion record.
+create function public.cs_complete_gallery_question_inbox(p_occurrence_key text,p_receipt_id text,p_binding_sha256 text,
+  p_startup_ref uuid,p_participant_sid_sha256 text,p_track_sid_sha256 text,p_moderator_sha256 text,p_decisions jsonb)
+returns uuid language plpgsql security definer set search_path=pg_catalog as $complete$
+declare now_ms bigint; q jsonb; chosen jsonb:='[]'::jsonb; result uuid;
+begin
+  if p_moderator_sha256 is null or p_moderator_sha256 !~ '^[0-9a-f]{64}$'
+    or jsonb_typeof(p_decisions) is distinct from 'array' then return null; end if;
+  if jsonb_array_length(p_decisions)>500 then return null; end if;
+  now_ms:=public.cs_gallery_inbox_lock(p_occurrence_key,p_receipt_id,p_binding_sha256,p_startup_ref,
+    p_participant_sid_sha256,p_track_sid_sha256,false);
+  if now_ms is null or exists(select 1 from public.cs_gallery_question_inbox_completions where occurrence_key=p_occurrence_key)
+    or exists(select 1 from public.cs_gallery_worker_question_reviews where occurrence_key=p_occurrence_key)
+    or (select count(*) from public.cs_gallery_question_inbox where occurrence_key=p_occurrence_key)<>jsonb_array_length(p_decisions)
+    or (select count(distinct value->>'ref') from jsonb_array_elements(p_decisions))<>jsonb_array_length(p_decisions) then return null; end if;
+  for q in select value from jsonb_array_elements(p_decisions) loop
+    if jsonb_typeof(q) is distinct from 'object' or not exists(select 1 from public.cs_gallery_question_inbox
+      where occurrence_key=p_occurrence_key and question_ref::text=q->>'ref' and question_sha256=q->>'sha')
+      then return null; end if;
+    if q->>'decision'='approved-for-room' then
+      if (select count(*) from jsonb_object_keys(q))<>5 or jsonb_typeof(q->'answer') is distinct from 'string'
+        or char_length(q->>'answer') not between 1 and 600 or btrim(q->>'answer')<>q->>'answer'
+        or q->>'answer' ~ '[[:cntrl:]]' or jsonb_typeof(q->'answerSha') is distinct from 'string'
+        or q->>'answerSha' !~ '^[0-9a-f]{64}$' or jsonb_array_length(chosen)>=2 then return null; end if;
+      chosen:=chosen||jsonb_build_array(jsonb_build_object('ref',q->>'ref','sha',q->>'sha','answer',q->>'answer','answerSha',q->>'answerSha'));
+    elsif q->>'decision' in ('held','rejected') then
+      if (select count(*) from jsonb_object_keys(q))<>3 then return null; end if;
+    else return null; end if;
+  end loop;
+  insert into public.cs_gallery_question_inbox_completions(occurrence_key,moderator_sha256,completed_at_ms,selected)
+    values(p_occurrence_key,p_moderator_sha256,now_ms,chosen) returning review_ref into result;
+  return result;
+end;
+$complete$;
+revoke all on function public.cs_complete_gallery_question_inbox(text,text,text,uuid,text,text,text,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.cs_complete_gallery_question_inbox(text,text,text,uuid,text,text,text,jsonb) to service_role;
+
+-- Only the durable inbox completion can now authorize the worker's plan.
+-- Legacy primitive is owner-only; service callers cannot synthesize emptiness.
+revoke execute on function public.cs_seal_gallery_worker_question_review(text,text,text,uuid,text,text,jsonb,uuid,text,bigint) from service_role;
+create function public.cs_prepare_gallery_worker_question_review(p_occurrence_key text,p_receipt_id text,p_binding_sha256 text,
+  p_startup_ref uuid,p_participant_sid_sha256 text,p_track_sid_sha256 text,p_moderator_sha256 text)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $prepare$
+declare now_ms bigint; source public.cs_gallery_question_inbox_completions%rowtype; qs jsonb;
+begin
+  now_ms:=public.cs_gallery_inbox_lock(p_occurrence_key,p_receipt_id,p_binding_sha256,p_startup_ref,
+    p_participant_sid_sha256,p_track_sid_sha256,false);
+  if now_ms is null or now_ms<substring(p_occurrence_key from 38)::bigint+600000 then return null; end if;
+  select * into source from public.cs_gallery_question_inbox_completions where occurrence_key=p_occurrence_key
+    and moderator_sha256=p_moderator_sha256 and completed_at_ms<=now_ms;
+  if not found then return null; end if;
+  select coalesce(jsonb_agg(jsonb_build_object('ref',q.value->>'ref','sha',q.value->>'sha') order by q.ord),'[]'::jsonb)
+    into qs from jsonb_array_elements(source.selected) with ordinality as q(value,ord);
+  return public.cs_seal_gallery_worker_question_review(p_occurrence_key,p_receipt_id,p_binding_sha256,
+    p_startup_ref,p_participant_sid_sha256,p_track_sid_sha256,qs,source.review_ref,p_moderator_sha256,now_ms);
+end;
+$prepare$;
+revoke all on function public.cs_prepare_gallery_worker_question_review(text,text,text,uuid,text,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.cs_prepare_gallery_worker_question_review(text,text,text,uuid,text,text,text) to service_role;
+
+create function public.cs_read_gallery_worker_question_answer(p_occurrence_key text,p_receipt_id text,p_binding_sha256 text,
+  p_startup_ref uuid,p_participant_sid_sha256 text,p_track_sid_sha256 text,p_moderator_sha256 text,p_cue text)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $answer$
+declare now_ms bigint; selected jsonb;
+begin
+  if p_cue is null or p_cue not in ('question-1','question-2') then return null; end if;
+  now_ms:=public.cs_gallery_inbox_lock(p_occurrence_key,p_receipt_id,p_binding_sha256,p_startup_ref,
+    p_participant_sid_sha256,p_track_sid_sha256,false);
+  if now_ms is null or now_ms<substring(p_occurrence_key from 38)::bigint+600000 then return null; end if;
+  select c.selected->(case when p_cue='question-1' then 0 else 1 end) into selected
+    from public.cs_gallery_question_inbox_completions c join public.cs_gallery_worker_question_reviews s
+    on s.occurrence_key=c.occurrence_key and s.review_ref=c.review_ref and s.moderator_sha256=c.moderator_sha256
+    where c.occurrence_key=p_occurrence_key and c.moderator_sha256=p_moderator_sha256;
+  if not found or selected is null then return null; end if;
+  if not public.cs_gallery_worker_review_allows(p_occurrence_key,p_receipt_id,p_binding_sha256,
+    p_startup_ref,p_participant_sid_sha256,p_track_sid_sha256,p_cue,(selected->>'ref')::uuid,selected->>'sha')
+    then return null; end if;
+  return selected;
+end;
+$answer$;
+revoke all on function public.cs_read_gallery_worker_question_answer(text,text,text,uuid,text,text,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.cs_read_gallery_worker_question_answer(text,text,text,uuid,text,text,text,text) to service_role;
+
+-- A different approved-looking utterance cannot bypass the source reader.
+create or replace function public.cs_claim_gallery_worker_speech(p_occurrence_key text,p_receipt_id text,p_cue text,p_speech_sha256 text,
+  p_question_ref uuid,p_question_sha256 text,p_startup_ref uuid,p_binding_sha256 text,p_participant_sid_sha256 text,p_track_sid_sha256 text)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $reserve$
+begin
+  perform 1 from public.cs_gallery_voice_dispatches where occurrence_key=p_occurrence_key and provider_receipt_id=p_receipt_id for update;
+  if not found then return null; end if;
+  if not public.cs_gallery_worker_has_track(p_occurrence_key,p_receipt_id,p_binding_sha256,p_startup_ref,p_participant_sid_sha256,p_track_sid_sha256) then return null; end if;
+  if not public.cs_gallery_worker_review_allows(p_occurrence_key,p_receipt_id,p_binding_sha256,p_startup_ref,
+    p_participant_sid_sha256,p_track_sid_sha256,p_cue,p_question_ref,p_question_sha256) then return null; end if;
+  if p_cue in ('question-1','question-2') and not exists(
+    select 1 from public.cs_gallery_question_inbox_completions c
+    join public.cs_gallery_worker_question_reviews s on s.occurrence_key=c.occurrence_key and s.review_ref=c.review_ref
+    where c.occurrence_key=p_occurrence_key and
+      c.selected->(case when p_cue='question-1' then 0 else 1 end)->>'answerSha'=p_speech_sha256
+  ) then return null; end if;
+  return public.cs_claim_gallery_close_look_speech(p_occurrence_key,p_receipt_id,p_cue,p_speech_sha256,p_question_ref,p_question_sha256);
+end;
+$reserve$;
+
+create or replace function public.cs_consume_gallery_worker_speech(p_occurrence_key text,p_receipt_id text,p_cue text,p_claim_ref uuid,p_speech_sha256 text,
+  p_question_ref uuid,p_question_sha256 text,p_startup_ref uuid,p_binding_sha256 text,p_participant_sid_sha256 text,p_track_sid_sha256 text)
+returns boolean language plpgsql security definer set search_path=pg_catalog as $consume_bound$
+begin
+  perform 1 from public.cs_gallery_voice_dispatches where occurrence_key=p_occurrence_key and provider_receipt_id=p_receipt_id for update;
+  if not found then return false; end if;
+  if not public.cs_gallery_worker_has_track(p_occurrence_key,p_receipt_id,p_binding_sha256,p_startup_ref,p_participant_sid_sha256,p_track_sid_sha256) then return false; end if;
+  if not public.cs_gallery_worker_review_allows(p_occurrence_key,p_receipt_id,p_binding_sha256,p_startup_ref,
+    p_participant_sid_sha256,p_track_sid_sha256,p_cue,p_question_ref,p_question_sha256) then return false; end if;
+  if p_cue in ('question-1','question-2') and not exists(
+    select 1 from public.cs_gallery_question_inbox_completions c
+    join public.cs_gallery_worker_question_reviews s on s.occurrence_key=c.occurrence_key and s.review_ref=c.review_ref
+    where c.occurrence_key=p_occurrence_key and
+      c.selected->(case when p_cue='question-1' then 0 else 1 end)->>'answerSha'=p_speech_sha256
+  ) then return false; end if;
+  return public.cs_consume_gallery_close_look_speech(p_occurrence_key,p_receipt_id,p_cue,p_claim_ref,p_speech_sha256,p_question_ref,p_question_sha256);
+end;
+$consume_bound$;

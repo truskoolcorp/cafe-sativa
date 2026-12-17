@@ -1091,3 +1091,101 @@ revoke all on function public.cs_acknowledge_gallery_private_question_handoff(te
   from public,anon,authenticated,service_role;
 grant execute on function public.cs_acknowledge_gallery_private_question_handoff(text,text,text,uuid,text,text,text,uuid,text)
   to service_role;
+
+-- Protected runtime input records. These are operator-provisioned only in
+-- the separately authorized isolated database, never generated from a
+-- request, worker claim, copied production secret, or schedule.
+create table public.cs_gallery_runtime_approvals (
+  approval_ref text primary key,
+  occurrence_key text not null unique,
+  room_id text not null,
+  database_ref text not null check(database_ref ~ '^[a-z0-9]{20}$' and database_ref<>'nwfxvhqbjtfvoopcadff'),
+  deployment_id text not null,
+  site_commit text not null check(site_commit ~ '^[0-9a-f]{40}$'),
+  worker_version text not null,
+  agent_name text not null,
+  agent_deployment text not null check(agent_deployment<>'production'),
+  approval jsonb not null check(jsonb_typeof(approval)='object'),
+  valid_until_ms bigint not null,
+  revoked_at_ms bigint
+);
+create table public.cs_gallery_runtime_readbacks (
+  approval_ref text not null references public.cs_gallery_runtime_approvals(approval_ref),
+  kind text not null check(kind in ('display','voice','capacity')),
+  evidence_ref text not null check(length(btrim(evidence_ref)) between 1 and 256),
+  payload jsonb not null check(jsonb_typeof(payload)='object'),
+  verified_at_ms bigint not null,
+  valid_until_ms bigint not null check(valid_until_ms>verified_at_ms),
+  revoked_at_ms bigint,
+  primary key(approval_ref,kind)
+);
+create table public.cs_gallery_runtime_admissions (
+  approval_ref text not null references public.cs_gallery_runtime_approvals(approval_ref),
+  account_id uuid not null,
+  session_id uuid not null,
+  provider_identity text not null,
+  provider_sid text not null,
+  role text not null check(role in ('guest','moderator')),
+  authorized_from_ms bigint not null,
+  authorized_until_ms bigint not null check(authorized_until_ms>authorized_from_ms),
+  -- Separate authenticated admission workflow verifies the real session and
+  -- provider identity/SID. A stale token or copied account row is not enough.
+  session_verified_at_ms bigint not null,
+  session_verified_until_ms bigint not null check(session_verified_until_ms>session_verified_at_ms),
+  revoked_at_ms bigint,
+  primary key(approval_ref,account_id),
+  unique(approval_ref,session_id),
+  unique(approval_ref,provider_identity),
+  unique(approval_ref,provider_sid)
+);
+alter table public.cs_gallery_runtime_approvals enable row level security;
+alter table public.cs_gallery_runtime_readbacks enable row level security;
+alter table public.cs_gallery_runtime_admissions enable row level security;
+revoke all on table public.cs_gallery_runtime_approvals,public.cs_gallery_runtime_readbacks,public.cs_gallery_runtime_admissions
+  from public,anon,authenticated,service_role;
+
+-- Fresh source read, scoped to one exact deployment and worker. The auth
+-- schema is only used on the isolated Supabase database. Service callers
+-- cannot create or extend an approval, capacity proof, or admission here.
+create function public.cs_read_gallery_protected_runtime(p_approval_ref text,p_occurrence_key text,p_room_id text,
+  p_database_ref text,p_deployment_id text,p_site_commit text,p_worker_version text,p_agent_name text,p_agent_deployment text)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $runtime$
+declare now_ms bigint:=floor(extract(epoch from clock_timestamp())*1000)::bigint;
+  control public.cs_gallery_runtime_approvals%rowtype;
+  d jsonb; v jsonb; c jsonb; admissions jsonb;
+begin
+  if p_database_ref is null or p_database_ref='nwfxvhqbjtfvoopcadff' then return null; end if;
+  select * into control from public.cs_gallery_runtime_approvals
+    where approval_ref=p_approval_ref and occurrence_key=p_occurrence_key and room_id=p_room_id
+      and database_ref=p_database_ref and deployment_id=p_deployment_id and site_commit=p_site_commit
+      and worker_version=p_worker_version and agent_name=p_agent_name and agent_deployment=p_agent_deployment
+      and revoked_at_ms is null and valid_until_ms>now_ms;
+  if not found then return null; end if;
+  select payload into d from public.cs_gallery_runtime_readbacks
+    where approval_ref=p_approval_ref and kind='display' and revoked_at_ms is null and verified_at_ms<=now_ms and valid_until_ms>now_ms;
+  select payload into v from public.cs_gallery_runtime_readbacks
+    where approval_ref=p_approval_ref and kind='voice' and revoked_at_ms is null and verified_at_ms<=now_ms and valid_until_ms>now_ms;
+  select payload into c from public.cs_gallery_runtime_readbacks
+    where approval_ref=p_approval_ref and kind='capacity' and revoked_at_ms is null and verified_at_ms<=now_ms and valid_until_ms>now_ms;
+  if d is null or v is null or c is null then return null; end if;
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'approvalRef',a.approval_ref,'occurrenceKey',control.occurrence_key,'roomId',control.room_id,
+    'providerIdentity',a.provider_identity,'providerSid',a.provider_sid,'accountRef',a.account_id,
+    'sessionRef',a.session_id,'role',a.role,'authenticated',true,'verifiedAtMs',now_ms,
+    'authorizedFromMs',a.authorized_from_ms,'authorizedUntilMs',a.authorized_until_ms)
+    order by a.account_id),'[]'::jsonb) into admissions
+    from public.cs_gallery_runtime_admissions a
+    join auth.sessions s on s.id=a.session_id and s.user_id=a.account_id
+    join auth.users u on u.id=a.account_id
+    where a.approval_ref=p_approval_ref and a.revoked_at_ms is null
+      and a.authorized_from_ms<=now_ms and a.authorized_until_ms>now_ms
+      and a.session_verified_at_ms<=now_ms and a.session_verified_until_ms>now_ms
+      and (s.not_after is null or s.not_after>clock_timestamp())
+      and (u.banned_until is null or u.banned_until<=clock_timestamp());
+  if jsonb_array_length(admissions)>500 then return null; end if;
+  return jsonb_build_object('approval',control.approval,'display',d,'voice',v,'capacity',c,'admissions',admissions);
+end;
+$runtime$;
+revoke all on function public.cs_read_gallery_protected_runtime(text,text,text,text,text,text,text,text,text)
+  from public,anon,authenticated,service_role;
+grant execute on function public.cs_read_gallery_protected_runtime(text,text,text,text,text,text,text,text,text) to service_role;

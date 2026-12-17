@@ -27,13 +27,15 @@ const cutoffs=[120000,360000,540000,600000,840000,900000]
 export function galleryPresentationState(input:unknown,role:'guest'|'moderator',artwork:GalleryVerifiedDisplay){
   if(!input||typeof input!=='object'||Array.isArray(input)||!validGalleryPresentationArtwork(artwork))return null
   const v=input as Record<string,unknown>
-  if(Object.keys(v).length!==6||v.role!==role||typeof v.elapsedMs!=='number'||!Number.isSafeInteger(v.elapsedMs)||
-    v.elapsedMs<0||v.elapsedMs>=900000||typeof v.validForMs!=='number'||!Number.isSafeInteger(v.validForMs)||v.validForMs<=0)return null
+  if(Object.keys(v).length!==7||v.role!==role||typeof v.elapsedMs!=='number'||!Number.isSafeInteger(v.elapsedMs)||
+    v.elapsedMs<0||v.elapsedMs>=900000||typeof v.validForMs!=='number'||!Number.isSafeInteger(v.validForMs)||v.validForMs<=0||
+    typeof v.audioValidForMs!=='number'||!Number.isSafeInteger(v.audioValidForMs)||v.audioValidForMs<v.validForMs||
+    v.audioValidForMs>Math.min(25000,900000-v.elapsedMs))return null
   const elapsed=v.elapsedMs, next=cutoffs.find(t=>t>elapsed)
   if(next===undefined||v.validForMs>Math.min(25000,next-elapsed))return null
   const phase=closeLookState(0,elapsed)
   if(!('vote' in phase))return null
   const round=role==='guest'?phase.vote:null,questionOpen=role==='guest'&&elapsed<540000,handoffOpen=role==='moderator'&&elapsed>=600000
   if(v.round!==round||v.questionOpen!==questionOpen||v.handoffOpen!==handoffOpen)return null
-  return {role,round,questionOpen,handoffOpen,phase:phase.phase,validForMs:v.validForMs,artwork}
+  return {role,round,questionOpen,handoffOpen,phase:phase.phase,validForMs:v.validForMs,audioValidForMs:v.audioValidForMs,artwork}
 }

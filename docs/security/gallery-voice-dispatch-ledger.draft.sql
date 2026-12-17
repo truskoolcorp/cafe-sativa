@@ -1427,7 +1427,8 @@ begin
   if p_action='state' then return jsonb_build_object('role',a.role,
     'round',case when a.role='guest' and elapsed<120000 then 'first' when a.role='guest' and elapsed>=360000 and elapsed<600000 then 'second' else null end,
     'questionOpen',a.role='guest' and elapsed<540000,'handoffOpen',a.role='moderator' and elapsed>=600000,
-    'elapsedMs',elapsed,'validForMs',least(25000,a.session_verified_until_ms-n,p_jwt_exp_ms-n,
+    'elapsedMs',elapsed,'audioValidForMs',least(25000,a.session_verified_until_ms-n,p_jwt_exp_ms-n,900000-elapsed),
+    'validForMs',least(25000,a.session_verified_until_ms-n,p_jwt_exp_ms-n,
       case when elapsed<120000 then 120000-elapsed when elapsed<360000 then 360000-elapsed
         when elapsed<540000 then 540000-elapsed when elapsed<600000 then 600000-elapsed
         when elapsed<840000 then 840000-elapsed else 900000-elapsed end)); end if;

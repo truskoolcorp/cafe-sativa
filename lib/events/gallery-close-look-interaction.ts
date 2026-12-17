@@ -57,7 +57,9 @@ export async function handleGalleryInteraction(req:Request,config:GalleryBridgeC
     const result=await deps.access(action,actor,proof,body)
     if(action==='state'){
       const presentation=galleryPresentationState(result,proof.role,artwork)
-      return presentation?reply(presentation):held()
+      // The sealed provider SID digests authorize only this host publication.
+      // No raw provider identity, dispatch or startup receipt leaves the server.
+      return presentation?reply({...presentation,audioBinding:{participantSha256:proof.participantSidSha256,trackSha256:proof.trackSidSha256}}):held()
     }
     if(action==='handoff-read'){
       if(!Array.isArray(result)||result.length>500||!result.every(q=>exact(q,['ref','sha','text','acknowledged'])&&match(q.ref,uuid)&&

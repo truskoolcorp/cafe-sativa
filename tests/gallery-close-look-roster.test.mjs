@@ -9,7 +9,7 @@ const run = galleryVoiceOccurrence(booking)
 const approval = { approvalRef: 'approval-test', eventId: booking.eventId, providerRoomId: run.room,
   startsAtMs: start, doorsAtMs: start - 300000, closesAtMs: start + 900000,
   databaseRef: 'isolated-db-test', deploymentId: 'deployment-test', workerVersion: 'worker-test', siteCommit: 'commit-test' }
-const roster = ['mod', 'one', 'two'].map(id => ({ identity: id, sid: 'sid-' + id, state: 2, permission: { canSubscribe: true }, metadata: 'untrusted' }))
+const roster = ['mod', 'one', 'two'].map(id => ({ identity: id, sid: 'sid-' + id, state: 2, permission: { canSubscribe: true, canPublish: false, canPublishData: false }, tracks: [], metadata: 'untrusted' }))
 const admissions = roster.map(({ identity, sid }) => ({
   approvalRef: approval.approvalRef, occurrenceKey: run.key, roomId: run.room,
   providerIdentity: identity, providerSid: sid, accountRef: 'account-' + identity, sessionRef: 'session-' + identity,
@@ -68,5 +68,15 @@ test('does not treat a slow lookup or missing exact included capacity as ready',
   for (const c of [null, { ...capacity, workerVersion: 'old' }, { ...capacity, occurrenceKey: 'different' },
       { ...capacity, noAdditionalSpend: false }, { ...capacity, reservedUntilMs: approval.closesAtMs }]) {
     assert.equal(await read(booking, approval, setup({ capacityAt: () => c }).deps), null)
+  }
+})
+
+
+test('any audience publication or publish permission holds both roster observations', async () => {
+  for (const change of [{permission:{canSubscribe:true}}, {permission:{canSubscribe:true,canPublish:true,canPublishData:false}},
+    {permission:{canSubscribe:true,canPublish:false,canPublishData:true}}, {tracks:[{sid:'TR_rogue'}]}, {tracks:undefined}]) {
+    const bad = roster.map((p,i)=>i===1?{...p,...change}:p)
+    assert.equal(await read(booking,approval,setup({rosterAt:()=>bad}).deps),null)
+    assert.equal(await read(booking,approval,setup({rosterAt:n=>n===1?roster:bad}).deps),null)
   }
 })

@@ -83,7 +83,8 @@ export async function readProtectedGalleryRoomReadiness(
           }
           seenWorker = true; sids.add(p.sid); continue
         }
-        if (p.permission?.canSubscribe !== true) return null
+        if (p.permission?.canSubscribe !== true || p.permission.canPublish !== false ||
+            p.permission.canPublishData !== false || !Array.isArray(p.tracks) || p.tracks.length !== 0) return null
         ids.set(p.identity, p.sid)
         sids.add(p.sid)
       }
@@ -143,4 +144,3 @@ export async function readProtectedGalleryRoomReadiness(
     return null
   }
 }
-

@@ -33,7 +33,10 @@ test('protected viewer only exposes isolated publishable config, never private k
 })
 const artBytes=new TextEncoder().encode('RIFFxxxxWEBPsynthetic-not-an-image'),artSha=createHash('sha256').update(artBytes).digest('hex')
 const artwork={path:'/gallery/where-the-brass-meets-the-tide-display.webp',sha256:artSha,title:'Where the Brass Meets the Tide',credit:'Café Sativa Studio',description:'A brass saxophone at an open window, with the last light of sunset on the water.'}
-const firstState={role:'guest',round:'first',questionOpen:true,handoffOpen:false,phase:'first-look',validForMs:25000,artwork}
+const digestId=id=>createHash('sha256').update(JSON.stringify(id)).digest('hex')
+const publication={trackName:'cafe-sativa-zaria-gallery-event',trackSid:'TR_verified'},participant={sid:'PA_verified'}
+const audioBinding={participantSha256:digestId(participant.sid),trackSha256:digestId(publication.trackSid)}
+const firstState={role:'guest',round:'first',questionOpen:true,handoffOpen:false,phase:'first-look',validForMs:25000,audioValidForMs:25000,artwork,audioBinding}
 function fixture({deny=false,activities=false,tamper=false}={}){
   const nodes=new Map(),calls=[],timers=new Map(),revoked=[];let timer=0,room,monotonic=0,state=firstState
   const node=id=>{if(!nodes.has(id))nodes.set(id,{value:id==='volume'?'0.8':'',checked:false,events:{},children:[],
@@ -45,7 +48,7 @@ function fixture({deny=false,activities=false,tamper=false}={}){
     async disconnect(){calls.push(['disconnect'])}async startAudio(){this.canPlaybackAudio=true;calls.push(['startAudio'])}}
   const lk={Room,RoomEvent:Object.fromEntries(['TrackSubscribed','TrackUnsubscribed','Reconnecting','Disconnected','AudioPlaybackStatusChanged'].map(k=>[k,k])),Track:{Kind:{Audio:'audio'}}}
   const context={galleryConfig:activities?{...config,interactionEnabled:true}:config,location:{origin,protocol:'https:'},document:{getElementById:node,createElement:()=>node('track')},
-    window:{LivekitClient:lk,addEventListener(){}},Date,AbortController,atob,performance:{now:()=>monotonic},crypto:webcrypto,Blob,
+    window:{LivekitClient:lk,addEventListener(){}},Date,AbortController,atob,performance:{now:()=>monotonic},crypto:webcrypto,Blob,TextEncoder,
     URL:{createObjectURL:()=>{calls.push(['object-url']);return 'blob:verified-artwork'},revokeObjectURL:u=>revoked.push(u)},
     setTimeout:(fn,ms)=>{timers.set(++timer,{fn,ms});return timer},clearTimeout:id=>timers.delete(id),
     fetch:async(url,options)=>{const body=options.body?JSON.parse(options.body):null;calls.push([url,body,options.credentials]);
@@ -65,8 +68,8 @@ test('sign in, single join, verified shared audio, user gesture and reconnect ho
   assert.equal(f.node('join').disabled,true);assert.equal(f.node('enable-audio').disabled,false)
   const track={kind:'audio',attach(e){this.element=e},detach(){this.detached=true}}
   f.room().events.TrackSubscribed(track,{trackName:'unrelated'});assert.equal(track.element,undefined)
-  f.room().events.TrackSubscribed(track,{trackName:'cafe-sativa-zaria-gallery-event'})
-  assert.equal(track.element.muted,false)
+  f.room().events.TrackSubscribed(track,publication,participant)
+  assert.equal(track.element.muted,true)
   f.node('mute').checked=true;f.node('mute').events.change();assert.equal(track.element.muted,true)
   await f.node('enable-audio').events.click();assert.ok(f.calls.some(x=>x[0]==='startAudio'))
   f.room().events.Reconnecting();assert.ok(track.detached);assert.ok(f.calls.some(x=>x[0]==='disconnect'))
@@ -77,7 +80,7 @@ test('failed provider attendance shuts down the viewer without second ticket',as
   assert.match(f.node('status').textContent,/could not be verified/)
   assert.ok(f.calls.some(x=>x[0]==='disconnect'));await f.join();assert.equal(f.calls.filter(x=>x[1]?.action==='join').length,1)
 })
-const settle=async()=>{for(let i=0;i<20;i++)await new Promise(resolve=>setImmediate(resolve))}
+const settle=async()=>{for(let i=0;i<10;i++)await new Promise(resolve=>setTimeout(resolve,2))}
 test('verified artwork and phase unlock automatically; one vote per round and fresh state only',async()=>{
   const f=fixture({activities:true});await f.sign();assert.ok(!f.calls.some(x=>x[0]===artwork.path));await f.join();await settle()
   assert.equal(f.node('artwork-image').src,'blob:verified-artwork');assert.equal(f.node('approved-artwork').hidden,false)
@@ -88,7 +91,7 @@ test('verified artwork and phase unlock automatically; one vote per round and fr
   const heartbeat=[...f.timers.values()].find(x=>x.ms===15000);heartbeat.fn();await settle()
   assert.match(f.node('phase-prompt').textContent,/Second look/);assert.equal(f.node('vote-fields').disabled,false)
   assert.equal(f.calls.filter(x=>x[0]===artwork.path).length,1)
-  f.setTime(40001);[...f.timers.values()].find(x=>x.ms===25000).fn();assert.equal(f.node('vote-fields').disabled,true)
+  f.setTime(40001);for(const t of [...f.timers.values()].filter(x=>x.ms===25000))t.fn();assert.equal(f.node('vote-fields').disabled,true)
   assert.equal(f.node('approved-artwork').hidden,true);assert.deepEqual(f.revoked,['blob:verified-artwork'])
   f.room().events.Disconnected();assert.equal(f.node('handoff-section').hidden,true)
 })
@@ -97,4 +100,19 @@ test('substituted WebP bytes never become visible or unlock activities',async()=
   assert.equal(f.node('approved-artwork').hidden,true);assert.equal(f.node('vote-fields').disabled,true)
   assert.ok(!f.calls.some(x=>x[0]==='object-url'));assert.equal(f.node('artwork-image').src,undefined)
   f.node('vote-submit').events.click();assert.ok(!f.calls.some(x=>x[1]?.action==='vote'))
+})
+test('only the sealed participant and track can become audible; lease expiry mutes and gesture never bypasses',async()=>{
+  const f=fixture({activities:true});await f.sign();await f.join();await settle()
+  const track={kind:'audio',attach(e){this.element=e},detach(){this.detached=true}}
+  f.room().events.TrackSubscribed(track,publication,participant);assert.equal(track.element.muted,true);await settle()
+  assert.equal(track.element.muted,false)
+  f.node('mute').checked=true;f.node('mute').events.change();assert.equal(track.element.muted,true)
+  f.node('mute').checked=false;f.node('mute').events.change();assert.equal(track.element.muted,false)
+  f.setTime(25001);for(const t of [...f.timers.values()].filter(x=>x.ms===25000))t.fn();await settle()
+  // A stale response may not restore the old lease; the callback must obtain a fresh server state.
+  f.setTime(50002);f.node('volume').events.input();assert.equal(track.element.muted,true)
+  for(const [p,s] of [[{...publication,trackSid:'TR_rogue'},participant],[publication,{sid:'PA_rogue'}]]){
+    const bad=fixture({activities:true});await bad.sign();await bad.join();await settle();const rogue={kind:'audio',attach(e){this.element=e},detach(){this.detached=true}}
+    bad.room().events.TrackSubscribed(rogue,p,s);assert.equal(rogue.element.muted,true);await settle();assert.ok(rogue.detached);assert.ok(bad.calls.some(x=>x[0]==='disconnect'))
+  }
 })

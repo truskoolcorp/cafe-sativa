@@ -1,0 +1,69 @@
+import { createHash } from 'node:crypto'
+import type { GalleryBridgeConfig } from './gallery-close-look-bridge.ts'
+
+const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+const sha=/^[0-9a-f]{64}$/
+const digest=(s:string)=>createHash('sha256').update(s,'utf8').digest('hex')
+const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)
+const exact=(v:unknown,k:string[]):v is Record<string,unknown>=>object(v)&&Object.keys(v).length===k.length&&k.every(x=>Object.hasOwn(v,x))
+const match=(v:unknown,re:RegExp):v is string=>typeof v==='string'&&re.test(v)
+export type GalleryInteractionProof={identity:string;sid:string;role:'guest'|'moderator';roomSid:string;receiptId:string;
+  startupRef:string;bindingSha256:string;participantSidSha256:string;trackSidSha256:string}
+type Actor={account:string;session:string;expiry:number}
+type Action='context'|'state'|'vote'|'question'|'handoff-read'|'handoff-ack'
+type Deps={now:()=>number;verifyUser:(jwt:string)=>Promise<string|null>;
+  access:(action:Action,actor:Actor,proof:GalleryInteractionProof|null,input:Record<string,unknown>)=>Promise<unknown>;
+  verifyBinding:(actor:Actor,proof:GalleryInteractionProof)=>Promise<boolean>}
+const held=()=>new Response(null,{status:404,headers:{'Cache-Control':'private, no-store'}})
+const reply=(data:unknown)=>Response.json(data,{headers:{'Cache-Control':'private, no-store'}})
+const textOk=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&v.length<=500&&v.trim()===v&&!/[\x00-\x1f\x7f]/.test(v)
+
+function proofOk(v:unknown):v is GalleryInteractionProof {
+  return exact(v,['identity','sid','role','roomSid','receiptId','startupRef','bindingSha256','participantSidSha256','trackSidSha256'])&&
+    match(v.identity,/^[A-Za-z0-9_-]{1,128}$/)&&match(v.sid,/^PA_[A-Za-z0-9_-]{1,125}$/)&&
+    (v.role==='guest'||v.role==='moderator')&&match(v.roomSid,/^RM_[A-Za-z0-9_-]{1,125}$/)&&
+    match(v.receiptId,/^[\x21-\x7e]{1,256}$/)&&match(v.startupRef,uuid)&&match(v.bindingSha256,sha)&&
+    match(v.participantSidSha256,sha)&&match(v.trackSidSha256,sha)
+}
+
+export async function handleGalleryInteraction(req:Request,config:GalleryBridgeConfig,deps:Deps):Promise<Response>{
+  try{
+    if(config.environment!=='preview'||!config.enabled||req.method!=='POST'||req.url!==config.origin+'/api/internal/gallery/audience-interaction'||
+      req.headers.get('origin')!==config.origin||req.headers.get('content-type')?.split(';')[0]!=='application/json')return held()
+    const bearer=req.headers.get('authorization')?.match(/^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/)
+    if(!bearer||bearer[1].length>8192)return held()
+    const account=await deps.verifyUser(bearer[1]);if(!match(account,uuid))return held()
+    const claims=JSON.parse(Buffer.from(bearer[1].split('.')[1],'base64url').toString('utf8'))
+    const expiry=claims.exp*1000,session=claims.session_id
+    if(claims.sub!==account||claims.role!=='authenticated'||claims.aud!=='authenticated'||claims.iss!==config.databaseUrl+'/auth/v1'||
+      !match(session,uuid)||!Number.isSafeInteger(claims.exp)||!Number.isSafeInteger(expiry)||expiry<=deps.now())return held()
+    const reader=req.body?.getReader();if(!reader)return held()
+    const decoder=new TextDecoder('utf-8',{fatal:true});let raw='',size=0
+    try{for(;;){const {value,done}=await reader.read();if(done)break;size+=value.length;if(size>4096){await reader.cancel();return held()}
+      raw+=decoder.decode(value,{stream:true})}raw+=decoder.decode()}finally{reader.releaseLock()}
+    const body:unknown=JSON.parse(raw);if(!object(body))return held()
+    const action=body.action
+    if(action==='vote'){if(!exact(body,['action','round','choice'])||!['first','second'].includes(String(body.round))||
+      !['saxophone','sunset','something-else'].includes(String(body.choice))||typeof body.choice!=='string'||typeof body.round!=='string')return held()}
+    else if(action==='question'){if(!exact(body,['action','text'])||!textOk(body.text))return held()}
+    else if(action==='handoff-ack'){if(!exact(body,['action','ref','sha'])||!match(body.ref,uuid)||!match(body.sha,sha))return held()}
+    else if((action!=='state'&&action!=='handoff-read')||!exact(body,['action']))return held()
+    const actor={account,session,expiry}, proof=await deps.access('context',actor,null,{})
+    if(!proofOk(proof)||((action==='vote'||action==='question')&&proof.role!=='guest')||
+      ((action==='handoff-read'||action==='handoff-ack')&&proof.role!=='moderator')||!await deps.verifyBinding(actor,proof)||expiry<=deps.now())return held()
+    const result=await deps.access(action,actor,proof,body)
+    if(action==='state'){
+      if(!exact(result,['role','round','questionOpen','handoffOpen'])||result.role!==proof.role||
+        ![null,'first','second'].includes(result.round as null|'first'|'second')||typeof result.questionOpen!=='boolean'||typeof result.handoffOpen!=='boolean'||
+        (proof.role==='guest'&&result.handoffOpen)||(proof.role==='moderator'&&(result.round!==null||result.questionOpen)))return held()
+      return reply(result)
+    }
+    if(action==='handoff-read'){
+      if(!Array.isArray(result)||result.length>500||!result.every(q=>exact(q,['ref','sha','text','acknowledged'])&&match(q.ref,uuid)&&
+        match(q.sha,sha)&&textOk(q.text)&&digest(q.text)===q.sha&&typeof q.acknowledged==='boolean'))return held()
+      return reply({handoffs:result})
+    }
+    return exact(result,['status'])&&typeof result.status==='string'&&
+      (action==='handoff-ack'?['acknowledged','already-acknowledged']:['accepted','already-recorded','conflict','closed','invalid']).includes(result.status)?reply(result):held()
+  }catch{return held()}
+}

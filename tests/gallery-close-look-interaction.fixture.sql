@@ -4,7 +4,7 @@ declare t bigint:=floor(extract(epoch from clock_timestamp())*1000)::bigint;
   starts bigint:=t-30000; closes bigint:=starts+900000;
   a text:='interaction-fixture'; k text:='339fc640-80d0-472a-9d92-ea2d1bcd8f81-'||starts; room text:='cs-gallery-close-look-'||k;
   u uuid:='339fc640-80d0-472a-9d92-ea2d1bcd8f81'; s uuid:='339fc640-80d0-472a-9d92-ea2d1bcd8f82';
-  scope jsonb; proof jsonb; vote jsonb:='{"round":"first","choice":"saxophone"}';
+  scope jsonb; proof jsonb; view_state jsonb; vote jsonb:='{"round":"first","choice":"saxophone"}';
 begin
   scope:=jsonb_build_object('approvalRef',a,'occurrenceKey',k,'roomId',room,'databaseRef','abcdefghijklmnopqrst',
     'deploymentId','dpl_fixture','siteCommit',repeat('a',40),'workerVersion','worker','agentName','agent','agentDeployment','isolated');
@@ -25,7 +25,11 @@ begin
   set local role service_role;
   proof:=public.cs_gallery_runtime_interaction_access(scope,'context',u,s,t+600000,null,'{}');
   assert proof->>'role'='guest';
-  assert public.cs_gallery_runtime_interaction_access(scope,'state',u,s,t+600000,proof,'{}')->>'round'='first';
+  view_state:=public.cs_gallery_runtime_interaction_access(scope,'state',u,s,t+600000,proof,'{}');
+  assert view_state->>'round'='first';
+  assert (view_state->>'elapsedMs')::bigint between 30000 and 119999;
+  assert (view_state->>'validForMs')::bigint between 1 and 25000;
+  assert (view_state->>'validForMs')::bigint <= 120000-(view_state->>'elapsedMs')::bigint;
   assert public.cs_gallery_runtime_interaction_access(scope,'vote',u,s,t+600000,proof||'{"sid":"PA_wrong"}',vote) is null;
   assert public.cs_gallery_runtime_interaction_access(scope,'vote',u,u,t+600000,proof,vote) is null;
   assert public.cs_gallery_runtime_interaction_access(scope,'vote',u,s,t+600000,proof,vote)->>'status'='accepted';

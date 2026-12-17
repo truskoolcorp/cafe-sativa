@@ -12,16 +12,77 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
   let session=null,room=null,attached=null,heartbeat=null,watchdog=null,confirmed=false,joining=false,attempted=false,stopped=false,epoch=0,renewing=null;
   const activities=galleryConfig.interactionEnabled===true;
   let activityState=null,activityBusy=false,questionAttempted=false,voteAttempts=new Set(),handoffAttempts=new Set();
+  let stateUntil=0,stateTimer=null,displayUrl=null,displaySha=null,displayController=null;
+  const artworkPath='/gallery/where-the-brass-meets-the-tide-display.webp';
+  const prompts={'first-look':'First look — what catches your eye?', 'guided-look':'Guided look — follow the light from the brass toward the water.',
+    'second-look':'Second look — compare what catches your eye now.', 'questions':'Questions — listen for the host’s responses.',
+    'close':'Closing — one last look before the room closes.'};
+  const fresh=()=>!!activityState&&performance.now()<stateUntil;
   const activityMsg=s=>{if(activities)el('activity-status').textContent=s};
   function activityControls(){
     if(!activities)return;
-    const available=confirmed&&!stopped&&!activityBusy;
+    const active=confirmed&&!stopped,available=active&&!activityBusy;
     el('activity-refresh').disabled=!available;
-    const guest=available&&activityState?.role==='guest',moderator=available&&activityState?.role==='moderator';
-    el('vote-fields').hidden=!(guest&&activityState.round);el('vote-fields').disabled=!guest||!activityState.round||voteAttempts.has(activityState.round);
+    const guest=active&&fresh()&&activityState?.role==='guest',moderator=active&&fresh()&&activityState?.role==='moderator';
+    el('vote-fields').hidden=!(guest&&activityState.round);el('vote-fields').disabled=!available||!guest||!activityState.round||voteAttempts.has(activityState.round);
     el('vote-round').textContent=activityState?.round==='first'?'First look vote':'Second look vote';
-    el('question-fields').hidden=!(guest&&activityState.questionOpen);el('question-fields').disabled=!guest||!activityState.questionOpen||questionAttempted;
-    el('handoff-section').hidden=!(moderator&&activityState.handoffOpen);el('handoff-read').disabled=!moderator||!activityState.handoffOpen;
+    el('question-fields').hidden=!(guest&&activityState.questionOpen);el('question-fields').disabled=!available||!guest||!activityState.questionOpen||questionAttempted;
+    el('handoff-section').hidden=!(moderator&&activityState.handoffOpen);el('handoff-read').disabled=!available||!moderator||!activityState.handoffOpen;
+  }
+  function clearPresentation(message){
+    if(!activities)return;
+    activityState=null;stateUntil=0;clearTimeout(stateTimer);stateTimer=null;
+    el('handoff-list').replaceChildren();el('approved-artwork').hidden=true;el('artwork-image').removeAttribute('src');
+    if(displayUrl)URL.revokeObjectURL(displayUrl);displayUrl=null;displaySha=null;
+    el('phase-prompt').textContent=message;activityControls();
+  }
+  async function verifiedArtwork(a){
+    if(!a||a.path!==artworkPath||!(/^[0-9a-f]{64}$/).test(a.sha256)||a.title!=='Where the Brass Meets the Tide'||
+      a.credit!=='Café Sativa Studio'||a.description!=='A brass saxophone at an open window, with the last light of sunset on the water.')throw new Error('display');
+    if(displayUrl&&displaySha===a.sha256)return displayUrl;
+    const controller=new AbortController();displayController=controller;
+    const timer=setTimeout(()=>controller.abort(),8000),limit=8*1024*1024;
+    try{
+      const res=await fetch(artworkPath,{cache:'no-store',credentials:'same-origin',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal});
+      if(!res.ok||res.headers.get('content-type')?.split(';')[0]!=='image/webp'||Number(res.headers.get('content-length'))>limit||!res.body)throw new Error('display');
+      const reader=res.body.getReader(),chunks=[];let size=0;
+      try{for(;;){const {value,done}=await reader.read();if(done)break;size+=value.length;if(size>limit){await reader.cancel();throw new Error('display')}chunks.push(value)}}finally{reader.releaseLock()}
+      if(size<12)throw new Error('display');const bytes=new Uint8Array(size);let offset=0;
+      for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length}
+      if(String.fromCharCode(...bytes.subarray(0,4))!=='RIFF'||String.fromCharCode(...bytes.subarray(8,12))!=='WEBP')throw new Error('display');
+      const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+      if(actual!==a.sha256)throw new Error('display');
+      return URL.createObjectURL(new Blob([bytes],{type:'image/webp'}));
+    }finally{clearTimeout(timer);if(displayController===controller)displayController=null}
+  }
+  async function applyPresentation(r,generation,started){
+    if(!r||!Object.hasOwn(prompts,r.phase)||!['guest','moderator'].includes(r.role)||
+      ![null,'first','second'].includes(r.round)||typeof r.questionOpen!=='boolean'||typeof r.handoffOpen!=='boolean'||
+      (r.role==='guest'&&r.handoffOpen)||(r.role==='moderator'&&(r.round!==null||r.questionOpen))||
+      !Number.isSafeInteger(r.validForMs)||r.validForMs<=0||r.validForMs>25000)throw new Error('state');
+    const until=started+r.validForMs;
+    if(performance.now()>=until)throw new Error('state');
+    const url=await verifiedArtwork(r.artwork);
+    if(stopped||!confirmed||generation!==epoch||performance.now()>=until){if(url!==displayUrl)URL.revokeObjectURL(url);throw new Error('state')}
+    const previous=displayUrl;
+    if(url!==previous){
+      // Decode verified bytes before revealing the figure or enabling votes.
+      el('approved-artwork').hidden=true;const img=el('artwork-image');img.src=url;
+      try{await img.decode()}catch{URL.revokeObjectURL(url);throw new Error('display')}
+      if(stopped||!confirmed||generation!==epoch||performance.now()>=until){URL.revokeObjectURL(url);throw new Error('state')}
+      if(previous&&previous!==url)URL.revokeObjectURL(previous);
+      displayUrl=url;displaySha=r.artwork.sha256;
+    }
+    const previousState=activityState;
+    if(!previousState||previousState.role!==r.role||!r.handoffOpen)el('handoff-list').replaceChildren();
+    el('artwork-image').alt=r.artwork.description;el('artwork-title').textContent=r.artwork.title;el('artwork-credit').textContent=r.artwork.credit;
+    el('approved-artwork').hidden=false;el('phase-prompt').textContent=prompts[r.phase];
+    activityState=r;stateUntil=until;clearTimeout(stateTimer);stateTimer=setTimeout(()=>{
+      if(activityState===r){clearPresentation('Waiting for the next verified activity.');
+        // Phase-edge refresh is read-only; a failed request waits for the next
+        // attendance heartbeat rather than looping or resubmitting a vote.
+        if(confirmed&&!stopped&&!activityBusy)void interact({action:'state'});}
+    },Math.max(0,until-performance.now()));
   }
   const msg=value=>{ui.status.textContent=value};
   const refreshControls=()=>{
@@ -68,36 +129,38 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
   };
   const admission=async action=>post('/api/internal/gallery/audience-admission',{Authorization:'Bearer '+await renew()},{action});
   async function interact(body,apply){
-    if(!activities||!confirmed||stopped||activityBusy)return;
+    if(!activities||!confirmed||stopped||activityBusy||(body.action!=='state'&&!fresh()))return;
     const generation=epoch;activityBusy=true;activityControls();
     try{
+      const started=performance.now();
       const result=await post('/api/internal/gallery/audience-interaction',{Authorization:'Bearer '+await renew()},body);
-      if(stopped||!confirmed||generation!==epoch)return;apply(result);
+      if(stopped||!confirmed||generation!==epoch)return;
+      if(body.action==='state')await applyPresentation(result,generation,started);
+      else if(body.action==='handoff-read'&&!fresh())activityMsg('The private review window expired. Refresh available activities.');
+      else apply(result);
     }catch{
-      if(!stopped&&generation===epoch){activityState=null;el('handoff-list').replaceChildren();activityMsg('Activity unavailable or outcome unconfirmed. No automatic resubmission.');}
+      if(!stopped&&generation===epoch){clearPresentation('Waiting for verified artwork and activity.');activityMsg(body.action==='state'?'Activities await verification.':'Activity unavailable or outcome unconfirmed. No automatic resubmission.');}
     }finally{activityBusy=false;activityControls()}
   }
   if(activities){
-    el('activity-refresh').addEventListener('click',()=>void interact({action:'state'},r=>{
-      activityState=r;el('handoff-list').replaceChildren();activityMsg('Available activities updated.');
-    }));
+    el('activity-refresh').addEventListener('click',()=>void interact({action:'state'}));
     el('vote-submit').addEventListener('click',()=>{
-      const round=activityState?.round;if(!confirmed||stopped||activityBusy||activityState?.role!=='guest'||!round||voteAttempts.has(round))return;
+      const round=activityState?.round;if(!confirmed||stopped||activityBusy||!fresh()||activityState?.role!=='guest'||!round||voteAttempts.has(round))return;
       voteAttempts.add(round);void interact({action:'vote',round,choice:el('vote-choice').value},r=>activityMsg('Vote: '+r.status));
     });
     el('question-submit').addEventListener('click',()=>{
-      const text=el('question-text').value.trim();if(!text||!confirmed||stopped||activityBusy||activityState?.role!=='guest'||!activityState.questionOpen||questionAttempted)return;
+      const text=el('question-text').value.trim();if(!text||!confirmed||stopped||activityBusy||!fresh()||activityState?.role!=='guest'||!activityState.questionOpen||questionAttempted)return;
       questionAttempted=true;el('question-text').value='';void interact({action:'question',text},r=>activityMsg('Question: '+r.status));
     });
     el('handoff-read').addEventListener('click',()=>{
-      if(activityState?.role!=='moderator'||!activityState.handoffOpen)return;
+      if(!fresh()||activityState?.role!=='moderator'||!activityState.handoffOpen)return;
       void interact({action:'handoff-read'},r=>{
         const list=el('handoff-list');list.replaceChildren();
         for(const q of r.handoffs){
           const row=document.createElement('div'),label=document.createElement('p'),ack=document.createElement('button');
           label.textContent=q.text;ack.textContent=q.acknowledged?'Acknowledged':'Acknowledge private handoff';ack.disabled=q.acknowledged||handoffAttempts.has(q.ref);
           ack.addEventListener('click',()=>{
-            if(ack.disabled||activityBusy||stopped||!confirmed)return;ack.disabled=true;handoffAttempts.add(q.ref);
+            if(ack.disabled||activityBusy||stopped||!confirmed||!fresh())return;ack.disabled=true;handoffAttempts.add(q.ref);
             void interact({action:'handoff-ack',ref:q.ref,sha:q.sha},answer=>{ack.textContent=answer.status;activityMsg('Handoff: '+answer.status)});
           });row.append(label,ack);list.append(row);
         }
@@ -118,7 +181,7 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
   function hold(message){
     if(stopped)return;
     stopped=true;epoch++;confirmed=false;clearTimeout(heartbeat);clearTimeout(watchdog);output();detach();
-    if(activities){activityState=null;el('question-text').value='';el('handoff-list').replaceChildren();activityMsg('Activities closed.');}
+    if(activities){displayController?.abort();clearPresentation('Activities closed.');el('question-text').value='';activityMsg('Activities closed.');}
     const current=room;room=null;joining=false;
     if(current)void current.disconnect().catch(()=>{});
     msg(message);refreshControls();
@@ -138,6 +201,8 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
       if(answer.confirmed!==true)throw new Error('held');
       confirmed=true;output();refreshControls();scheduleProof();
       msg(room.canPlaybackAudio?'Attendance verified. Listening for the host.':'Attendance verified. Select Enable sound to listen.');
+      // Only read state again after fresh attendance; never replay a mutation.
+      if(activities&&!activityBusy)void interact({action:'state'});
     }catch{if(!stopped&&generation===epoch)hold('Attendance could not be verified. Audio stopped.')}
   }
   ui.login.addEventListener('submit',async e=>{

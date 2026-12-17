@@ -178,7 +178,8 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
   // This is local playback eligibility, not evidence of hearing narration.
   // Only the two isolated guest sessions may contribute a fresh observation.
   const eligibleOpening=()=>activities&&confirmed&&!stopped&&fresh()&&activityState?.role==='guest'&&activityState.phase==='first-look'&&
-    verifiedAudio()&&room?.canPlaybackAudio===true&&!ui.mute.checked&&Number(ui.volume.value)>0&&Number(ui.volume.value)<=1;
+    verifiedAudio()&&!!attached.element&&!attached.element.muted&&!attached.element.error&&!attached.element.ended&&
+    room?.canPlaybackAudio===true&&!ui.mute.checked&&Number(ui.volume.value)>0&&Number(ui.volume.value)<=1;
   function scheduleAudioReceipt(delay=0){
     if(!eligibleOpening()){clearTimeout(receiptTimer);receiptTimer=null;return}
     if(receiptBusy||receiptTimer!==null)return;
@@ -219,11 +220,34 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
       });
     });
   }
+  // The pinned SDK's Track.attach and Room.startAudio can themselves unmute
+  // attached elements. A muted flag alone is not an authorization boundary.
+  // Never register a candidate sink before its lease, or leave an SDK sink
+  // attached after authorization, user mute or volume has been withdrawn.
+  function releaseElement(candidate){
+    const element=candidate?.element;if(!element)return;
+    candidate.element=null;element.muted=true;element.volume=0;
+    try{candidate.track.detach(element)}catch{}
+    // Even if a late SDK play promise resolves, this sink has no media.
+    try{element.pause()}catch{}
+    try{element.srcObject=null}catch{}element.remove();
+  }
   const output=()=>{
     const verified=verifiedAudio(),volume=Number(ui.volume.value);
-    if(attached){
-      attached.element.muted=!confirmed||!verified||ui.mute.checked||stopped||room?.canPlaybackAudio!==true;
-      attached.element.volume=Number.isFinite(volume)&&volume>=0&&volume<=1?volume:0;
+    const permitted=confirmed&&verified&&!ui.mute.checked&&!stopped&&volume>0&&volume<=1;
+    if(attached&&!permitted)releaseElement(attached);
+    if(attached&&permitted){
+      const candidate=attached;
+      if(!candidate.element){
+        const element=document.createElement('audio');element.autoplay=true;element.muted=true;element.volume=volume;
+        candidate.element=element;ui.audio.append(element);
+        const failed=()=>{if(attached===candidate&&candidate.element===element)hold('Host audio unavailable. Playback held.')};
+        element.addEventListener('error',failed);element.addEventListener('ended',failed);
+        try{candidate.track.attach(element)}catch{failed();return}
+      }
+      if(stopped||attached!==candidate||!candidate.element)return;
+      candidate.element.muted=room?.canPlaybackAudio!==true;
+      candidate.element.volume=volume;
     }
     if(!confirmed||stopped)return;
     if(verified){openingVerified=true;clearTimeout(openingTimer);openingTimer=null}
@@ -235,7 +259,7 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
   };
   function detach(){
     const current=attached;attached=null;
-    if(current){try{current.track.detach(current.element)}catch{}current.element.remove()}output();
+    releaseElement(current);output();
   }
   function hold(message){
     if(stopped)return;
@@ -291,9 +315,8 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
         if(attached&&attached.track!==track){hold('Conflicting host audio; playback held.');return}
         if(attached)return;
         if(!/^PA_[A-Za-z0-9_-]{1,125}$/.test(participant?.sid??'')||!/^TR_[A-Za-z0-9_-]{1,125}$/.test(publication.trackSid??'')){hold('Unverified host audio source. Playback held.');return}
-        const element=document.createElement('audio');element.autoplay=true;element.muted=true;ui.audio.append(element);
-        const candidate={track,element,binding:null};attached=candidate;
-        try{track.attach(element);output()}catch{hold('Host audio unavailable.');return}
+        const candidate={track,element:null,binding:null};attached=candidate;
+        output();
         // Pinned SDK v2.22.4 RoomEvent.TrackSubscribed supplies track,
         // publication.trackSid and remote participant.sid. Hash exactly like the server.
         void Promise.all([hashId(participant.sid),hashId(publication.trackSid)]).then(([participantSha256,trackSha256])=>{
@@ -317,8 +340,9 @@ export const GALLERY_VIEWER_CLIENT=String.raw`
     if(!room||!confirmed||stopped)return;
     const current=room;
     // Browser autoplay policy requires this in the click handler.
-    void current.startAudio().then(()=>{if(current===room&&!stopped)output()})
-      .catch(()=>{if(current===room&&!stopped)msg('Sound blocked by the browser. Select Enable sound again.')});
+    const pending=current.startAudio();output();
+    void pending.then(()=>{if(current===room&&!stopped)output()})
+      .catch(()=>{if(current===room&&!stopped){output();msg('Sound blocked by the browser. Select Enable sound again.')}});
   });
   ui.mute.addEventListener('change',output);ui.volume.addEventListener('input',output);
   ui.leave.addEventListener('click',async()=>{

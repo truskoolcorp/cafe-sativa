@@ -37,6 +37,7 @@ class WorkerTest(unittest.IsolatedAsyncioTestCase):
             {"LIVEKIT_URL":"wss://other.livekit.cloud"},{"LIVEKIT_AGENT_DEPLOYMENT":""},
             {"LIVEKIT_AGENT_DEPLOYMENT":"production","CS_GALLERY_QA_AGENT_DEPLOYMENT":"production"},
             {"LIVEKIT_AGENT_DEPLOYMENT":"other"},{"CS_GALLERY_QA_AGENT_NAME":"cafe-sativa-zaria"},
+            {"LIVEKIT_AGENT_DEPLOYMENT":"a"*23,"CS_GALLERY_QA_AGENT_DEPLOYMENT":"a"*23},
             {"LIVEKIT_AGENT_NAME_OVERRIDE":"other"},{"LIVEKIT_AGENT_NAME":"other"},{"LIVEKIT_TOKEN":"other"},
             {"LIVEKIT_API_SECRET":""},{"CS_GALLERY_QA_ELEVENLABS_KEY":"","CS_ZARIA_ELEVENLABS_KEY":"old"},
             {"CS_GALLERY_QA_DATABASE_REF":"nwfxvhqbjtfvoopcadff"},{"CS_GALLERY_QA_PREVIEW_ORIGIN":"https://www.cafe-sativa.com"},

@@ -41,7 +41,8 @@ class WorkerSettings:
                     or env.get("CS_GALLERY_QA_WORKER_ENV") != "protected-preview"
                     or env.get("LIVEKIT_URL") != QA_URL
                     or env.get("CS_GALLERY_QA_AGENT_NAME") != AGENT_NAME
-                    or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", deployment)
+                    # Cloud deployment names are at most 22 characters.
+                    or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,20}[a-z0-9])?", deployment)
                     or deployment == "production"
                     or deployment != env.get("LIVEKIT_AGENT_DEPLOYMENT")
                     or any(env.get(n) not in (None, "", AGENT_NAME) for n in

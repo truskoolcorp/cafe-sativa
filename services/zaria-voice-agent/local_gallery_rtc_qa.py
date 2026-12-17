@@ -26,11 +26,15 @@ def listener(room):
     future=asyncio.get_running_loop().create_future()
     tasks=set()
     subscribed=asyncio.Event()
+    quiet=asyncio.Event()
     async def consume(track, sid):
         stream=rtc.AudioStream(track=track,sample_rate=SAMPLE_RATE,num_channels=1)
         try:
             async for event in stream:
-                if max((abs(x) for x in event.frame.data),default=0)>250:
+                level=max((abs(x) for x in event.frame.data),default=0)
+                if level<=250 and len(event.frame.data)>0:
+                    quiet.set()
+                if level>250:
                     if not future.done(): future.set_result(sid)
                     break
         finally:
@@ -42,7 +46,7 @@ def listener(room):
             t=asyncio.create_task(consume(track,pub.sid))
             tasks.add(t)
             t.add_done_callback(tasks.discard)
-    return future,tasks,subscribed
+    return future,tasks,subscribed,quiet
 
 async def verify():
     now=lambda:int(time.time()*1000)
@@ -50,8 +54,8 @@ async def verify():
     key="339fc640-80d0-472a-9d92-ea2d1bcd8f99-"+str(start)
     room=ROOM_PREFIX+key
     host,g1,g2=rtc.Room(),rtc.Room(),rtc.Room()
-    f1,t1,s1=listener(g1)
-    f2,t2,s2=listener(g2)
+    f1,t1,s1,_=listener(g1)
+    f2,t2,s2,_=listener(g2)
     incoming=[]
     @host.on("track_subscribed")
     def on_inbound(*args): incoming.append(True)
@@ -97,8 +101,8 @@ async def verify_bound_bridge(deny_consume=False):
     key="339fc640-80d0-472a-9d92-ea2d1bcd8f98-"+str(start)
     room=ROOM_PREFIX+key
     host,g1,g2,mod=rtc.Room(),rtc.Room(),rtc.Room(),rtc.Room()
-    f1,t1,s1=listener(g1)
-    f2,t2,s2=listener(g2)
+    f1,t1,s1,q1=listener(g1)
+    f2,t2,s2,q2=listener(g2)
     config=BridgeConfig("https://gallery-fixture.vercel.app","fixture-preview","a"*40,
         "abcdefghijklmnopqrst",key,room,"fixture-worker","fixture-approval","ab"*32)
     client=GallerySpeechBridgeClient(config)
@@ -165,6 +169,11 @@ async def verify_bound_bridge(deny_consume=False):
                 elif action=="opening-ready":
                     assert proof==expected and s1.is_set() and s2.is_set()
                     assert not dials and not f1.done() and not f2.done()
+                    # By the second read, independent local subscribers must
+                    # have received quiet PCM without starting the synth lane.
+                    if ops.count(action)==1:
+                        await asyncio.wait_for(asyncio.gather(q1.wait(),q2.wait()),timeout=2)
+                        assert not dials and not f1.done() and not f2.done()
                     # Exercise the worker's read-only wait for a second
                     # observation. These are simulated browser receipts;
                     # the actual subscriptions and PCM below are real RTC.

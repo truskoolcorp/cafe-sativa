@@ -155,12 +155,22 @@ test('opening readiness observes only an eligible signed-in guest with sound ena
   f.room().events.TrackSubscribed(track,publication,participant);await settle()
   assert.equal([...f.timers.values()].filter(t=>t.ms===0).length,0)
   f.node('enable-audio').events.click();await settle()
-  const t=[...f.timers].find(([,t])=>t.ms===0);assert.ok(t);f.timers.delete(t[0]);await t[1].fn();await settle()
+  const run=async ms=>{const t=[...f.timers].find(([,t])=>t.ms===ms);assert.ok(t);f.timers.delete(t[0]);await t[1].fn();await settle()}
+  // The SDK flag/attachment alone must not count. Nor may a paused sink,
+  // a stalled media clock, or a sample from a discarded sink count.
+  await run(0);assert.equal(f.calls.filter(x=>x[1]?.action==='audio-ready').length,0)
+  track.element.paused=true;track.element.readyState=2;track.element.currentTime=0;
+  f.setTime(250);await run(250);assert.equal(f.calls.filter(x=>x[1]?.action==='audio-ready').length,0)
+  track.element.paused=false;f.setTime(500);await run(250);
+  f.setTime(750);await run(250);assert.equal(f.calls.filter(x=>x[1]?.action==='audio-ready').length,0)
+  track.element.currentTime=.25;f.setTime(1000);await run(250)
   assert.deepEqual(f.calls.filter(x=>x[1]?.action==='audio-ready').map(x=>x[1]),[{action:'audio-ready',...audioBinding}])
   f.node('mute').checked=true;f.node('mute').events.change();assert.equal([...f.timers.values()].filter(t=>t.ms===5000).length,0)
   f.node('mute').checked=false;f.node('mute').events.change();const again=[...f.timers].find(([,t])=>t.ms===0);assert.ok(again)
+  await run(0);assert.equal(f.calls.filter(x=>x[1]?.action==='audio-ready').length,1)
+  const pending=[...f.timers].find(([,v])=>v.ms===250);assert.ok(pending)
   f.room().events.Disconnected();assert.equal([...f.timers.values()].filter(t=>t.ms===0).length,0)
-  await again[1].fn();assert.equal(f.calls.filter(x=>x[1]?.action==='audio-ready').length,1)
+  await pending[1].fn();assert.equal(f.calls.filter(x=>x[1]?.action==='audio-ready').length,1)
 })
 test('SDK unmuting cannot expose an unsealed or withdrawn sink; terminal media error holds',async()=>{
   const f=fixture({activities:true,stateHeld:true});await f.sign();await f.join();await settle()

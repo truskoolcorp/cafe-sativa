@@ -367,6 +367,11 @@ class GallerySpeechBridgeClient:
                 for _ in range(20):
                     if not audio._transport_current() or not audio.start_ms <= audio.now_ms() < audio.start_ms+90000:
                         return False
+                    # Occupy only the already authorized track with zero PCM.
+                    # This avoids a circular dependency between media-clock
+                    # progress and the first paid synthesis permit.
+                    if not await audio.prime_opening():
+                        return False
                     result = await self._request({"action":"opening-ready","worker":dict(self._worker_proof)})
                     if type(result) is not dict or set(result) != {"ready"} or type(result["ready"]) is not bool:
                         return False

@@ -1335,7 +1335,9 @@ begin
   policy_ok:=exists(select 1 from public.cs_gallery_runtime_room_policy p where p.approval_ref=c.approval_ref
     and p.revoked_at_ms is null and p.verified_at_ms<=n and p.valid_until_ms>greatest(n,closes)
     and p.auto_create_enabled=false and p.explicit_dispatch_required=true);
-  source_ok:=c.valid_until_ms>closes and not closing_due and (select count(*) from public.cs_gallery_runtime_readbacks r
+  source_ok:=c.valid_until_ms>closes and not closing_due
+    and coalesce(c.approval->>'doorsAtMs','')=doors::text and coalesce(c.approval->>'startsAtMs','')=starts::text
+    and coalesce(c.approval->>'closesAtMs','')=closes::text and (select count(*) from public.cs_gallery_runtime_readbacks r
     where r.approval_ref=c.approval_ref and r.revoked_at_ms is null and r.verified_at_ms<=n and r.valid_until_ms>n)=3;
   closing_due:=closing_due or (l.claim_ref is not null and (not policy_ok or not source_ok));
   if p_action='claim-open' then
@@ -1378,3 +1380,6 @@ end;
 $lifecycle_admission$;
 revoke all on function public.cs_gallery_runtime_lifecycle_admission_access(jsonb,text,uuid,uuid,bigint,text) from public,anon,authenticated,service_role;
 grant execute on function public.cs_gallery_runtime_lifecycle_admission_access(jsonb,text,uuid,uuid,bigint,text) to service_role;
+-- The bare primitive is intentionally owner-internal after this wrapper is
+-- installed; service callers cannot bypass the live room and policy gate.
+revoke execute on function public.cs_gallery_runtime_admission_access(jsonb,text,uuid,uuid,bigint,text) from service_role;

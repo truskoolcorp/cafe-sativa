@@ -101,6 +101,18 @@ export async function tickGalleryRoomLifecycle(scope:GalleryRoomScope,deps:Depen
 }
 
 export const GALLERY_LIFECYCLE_PATH='/api/internal/gallery/room-lifecycle'
+const LIFECYCLE_STATUS=new Set(['held','not-opened','foreign-room-held','closed','close-reconcile','provider-policy-held','waiting','open-reconcile','room-open','room-held','reconcile','outside-opening','submitted','already-submitted'])
+// A deployment-protection response, proxy page, stale response or unrelated
+// successful request must not count as a lifecycle receipt. Bind the small
+// server result to the authenticated request signature, not just HTTP 200.
+export function galleryLifecycleResponse(req:Request,key:string,status:string){
+  if(!LIFECYCLE_STATUS.has(status)||! /^[0-9a-f]{64}$/.test(key))return new Response(null,{status:404,headers:{'Cache-Control':'no-store'}})
+  const requestSignature=req.headers.get('x-cs-gallery-signature')??''
+  if(!/^[0-9a-f]{64}$/.test(requestSignature))return new Response(null,{status:404,headers:{'Cache-Control':'no-store'}})
+  const body=JSON.stringify({status})
+  const mac=createHmac('sha256',Buffer.from(key,'hex')).update(['cs-gallery-lifecycle-response-v1',requestSignature,createHash('sha256').update(body).digest('hex')].join('\n')).digest('hex')
+  return new Response(body,{headers:{'Content-Type':'application/json','Cache-Control':'no-store','x-cs-gallery-response':mac}})
+}
 export async function authenticateGalleryLifecycleTick(req:Request,c:GalleryBridgeConfig,key:string,now:()=>number){
   try{
     if(c.environment!=='preview'||!c.enabled||!/^https:\/\/[a-z0-9-]+\.vercel\.app$/.test(c.origin)||

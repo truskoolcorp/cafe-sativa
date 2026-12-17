@@ -1,0 +1,40 @@
+# Disabled until the separately approved protected environment exists.
+# No PR, public event, cron, push or deployment event can start this runner.
+name: Gallery protected occurrence caller
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gallery-protected-occurrence-caller
+  cancel-in-progress: false
+
+jobs:
+  caller:
+    if: github.repository == 'truskoolcorp/cafe-sativa'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    environment: gallery-protected-qa
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Run one approved protected occurrence
+        env:
+          CS_GALLERY_QA_TICK_ENABLED: ${{ vars.CS_GALLERY_QA_TICK_ENABLED }}
+          CS_GALLERY_QA_TICK_ORIGIN: ${{ vars.CS_GALLERY_QA_TICK_ORIGIN }}
+          CS_GALLERY_QA_TICK_DEPLOYMENT_ID: ${{ vars.CS_GALLERY_QA_TICK_DEPLOYMENT_ID }}
+          CS_GALLERY_QA_TICK_SITE_COMMIT: ${{ vars.CS_GALLERY_QA_TICK_SITE_COMMIT }}
+          CS_GALLERY_QA_TICK_DATABASE_REF: ${{ vars.CS_GALLERY_QA_TICK_DATABASE_REF }}
+          CS_GALLERY_QA_TICK_OCCURRENCE: ${{ vars.CS_GALLERY_QA_TICK_OCCURRENCE }}
+          CS_GALLERY_QA_TICK_WORKER_VERSION: ${{ vars.CS_GALLERY_QA_TICK_WORKER_VERSION }}
+          CS_GALLERY_QA_TICK_APPROVAL_REF: ${{ vars.CS_GALLERY_QA_TICK_APPROVAL_REF }}
+          CS_GALLERY_QA_TICK_DOORS_MS: ${{ vars.CS_GALLERY_QA_TICK_DOORS_MS }}
+          CS_GALLERY_QA_TICK_KEY_HEX: ${{ secrets.CS_GALLERY_QA_TICK_KEY_HEX }}
+          CS_GALLERY_QA_TICK_PROTECTION_SECRET: ${{ secrets.CS_GALLERY_QA_TICK_PROTECTION_SECRET }}
+        run: node scripts/gallery-lifecycle-runner.mjs

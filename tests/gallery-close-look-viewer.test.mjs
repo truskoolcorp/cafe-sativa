@@ -1,0 +1,72 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import vm from 'node:vm'
+import {readGalleryAudiencePublicConfig,galleryAudienceDocument,galleryViewerHeaders} from '../lib/events/gallery-close-look-viewer.ts'
+import {GALLERY_VIEWER_CLIENT} from '../lib/events/gallery-close-look-viewer-client.ts'
+const env={VERCEL_ENV:'preview',VERCEL_PROJECT_ID:'prj_x7gIEqL9s0si4RwIOFYDHtZEq71w',
+  VERCEL_GIT_REPO_OWNER:'truskoolcorp',VERCEL_GIT_REPO_SLUG:'cafe-sativa',VERCEL_URL:'gallery-test.vercel.app',
+  VERCEL_DEPLOYMENT_ID:'dpl_test',VERCEL_GIT_COMMIT_SHA:'a'.repeat(40),CS_GALLERY_QA_ENABLED:'true',
+  CS_GALLERY_QA_ADMISSION_ENABLED:'true',CS_GALLERY_QA_VIEWER_ENABLED:'true',
+  CS_GALLERY_QA_DATABASE_REF:'abcdefghijklmnopqrst',CS_GALLERY_QA_DATABASE_URL:'https://abcdefghijklmnopqrst.supabase.co',
+  CS_GALLERY_QA_SERVICE_ROLE_KEY:'service-private-fixture',CS_GALLERY_QA_LIVEKIT_URL:'wss://cafe-sativa-zaria-qa-fxp9gysz.livekit.cloud',
+  CS_GALLERY_QA_LIVEKIT_API_KEY:'lk-private-key-fixture',CS_GALLERY_QA_LIVEKIT_API_SECRET:'lk-private-secret-fixture',
+  CS_GALLERY_QA_BRIDGE_KEY_HEX:'f'.repeat(64),CS_GALLERY_QA_OCCURRENCE:'339fc640-80d0-472a-9d92-ea2d1bcd8f99-1797706800000',
+  CS_GALLERY_QA_APPROVAL_REF:'fixture',CS_GALLERY_QA_WORKER_VERSION:'worker-fixture',CS_GALLERY_QA_AGENT_NAME:'gallery-qa',
+  CS_GALLERY_QA_AGENT_DEPLOYMENT:'isolated',CS_GALLERY_QA_ANON_KEY:'sb_publishable_example_fixture_value'}
+const origin='https://gallery-test.vercel.app',config=readGalleryAudiencePublicConfig(env,origin)
+test('protected viewer only exposes isolated publishable config, never private keys or normal layout',()=>{
+  assert.deepEqual(Object.keys(config).sort(),['anonKey','databaseUrl','livekitUrl','origin'])
+  for(const bad of [{VERCEL_ENV:'production'},{CS_GALLERY_QA_VIEWER_ENABLED:'false'},{CS_GALLERY_QA_ADMISSION_ENABLED:'false'},
+    {CS_GALLERY_QA_ANON_KEY:env.CS_GALLERY_QA_SERVICE_ROLE_KEY},{CS_GALLERY_QA_ANON_KEY:'sb_secret_private_fixture_value'},
+    {CS_GALLERY_QA_ANON_KEY:'e30.'+Buffer.from(JSON.stringify({role:'service_role',ref:env.CS_GALLERY_QA_DATABASE_REF})).toString('base64url')+'.sig'},
+    {CS_GALLERY_QA_ANON_KEY:undefined,NEXT_PUBLIC_SUPABASE_ANON_KEY:env.CS_GALLERY_QA_ANON_KEY}])
+    assert.equal(readGalleryAudiencePublicConfig({...env,...bad},origin),null)
+  assert.equal(readGalleryAudiencePublicConfig(env,'https://other.vercel.app'),null)
+  const html=galleryAudienceDocument('fixtureNonce',config,GALLERY_VIEWER_CLIENT)
+  for(const secret of [env.CS_GALLERY_QA_SERVICE_ROLE_KEY,env.CS_GALLERY_QA_LIVEKIT_API_SECRET,env.CS_GALLERY_QA_BRIDGE_KEY_HEX,'tracker.metricool.com'])assert.ok(!html.includes(secret))
+  assert.match(html,/src="\/internal\/gallery\/audience\/sdk"/)
+  const headers=galleryViewerHeaders('fixtureNonce',config)
+  assert.match(headers['Content-Security-Policy'],/frame-ancestors 'none'/)
+  assert.match(headers['Content-Security-Policy'],/form-action 'none'/)
+  assert.match(headers['Cache-Control'],/no-store/)
+})
+function fixture({deny=false}={}){
+  const nodes=new Map(),calls=[],timers=new Map();let timer=0,room
+  const node=id=>{if(!nodes.has(id))nodes.set(id,{value:id==='volume'?'0.8':'',checked:false,events:{},children:[],
+    addEventListener(k,f){this.events[k]=f},append(x){this.children.push(x)},remove(){this.removed=true}});return nodes.get(id)}
+  const token='e30.'+Buffer.from(JSON.stringify({iss:config.databaseUrl+'/auth/v1',role:'authenticated',aud:'authenticated',
+    sub:'339fc640-80d0-472a-9d92-ea2d1bcd8f51',session_id:'339fc640-80d0-472a-9d92-ea2d1bcd8f52',exp:Math.floor(Date.now()/1000)+600})).toString('base64url')+'.sig'
+  class Room{constructor(){room=this;this.events={};this.canPlaybackAudio=false}
+    on(k,f){this.events[k]=f;return this}async connect(url,token){calls.push(['connect',url,token])}
+    async disconnect(){calls.push(['disconnect'])}async startAudio(){this.canPlaybackAudio=true;calls.push(['startAudio'])}}
+  const lk={Room,RoomEvent:Object.fromEntries(['TrackSubscribed','TrackUnsubscribed','Reconnecting','Disconnected','AudioPlaybackStatusChanged'].map(k=>[k,k])),Track:{Kind:{Audio:'audio'}}}
+  const context={galleryConfig:config,location:{origin,protocol:'https:'},document:{getElementById:node,createElement:()=>node('track')},
+    window:{LivekitClient:lk,addEventListener(){}},Date,AbortController,atob,
+    setTimeout:(fn,ms)=>{timers.set(++timer,{fn,ms});return timer},clearTimeout:id=>timers.delete(id),
+    fetch:async(url,options)=>{const body=options.body?JSON.parse(options.body):null;calls.push([url,body,options.credentials]);
+      return {ok:!(deny&&body?.action==='confirm'),json:async()=>url.includes('/token?')?{access_token:token,refresh_token:'fixture-refresh'}:
+        body?.action==='join'?{token:'fixture-ticket'}:{confirmed:true}}}}
+  vm.runInNewContext(GALLERY_VIEWER_CLIENT,context)
+  node('email').value='fixture@example.invalid';node('password').value='fixture-pass'
+  return {node,calls,timers,room:()=>room,sign:()=>node('login').events.submit({preventDefault(){}}),join:()=>node('join').events.click()}
+}
+test('sign in, single join, verified shared audio, user gesture and reconnect hold',async()=>{
+  const f=fixture();await f.sign();assert.equal(f.node('password').value,'');assert.equal(f.node('join').disabled,false)
+  await f.join()
+  assert.ok(f.calls.some(x=>x[0]==='/api/internal/gallery/audience-admission'&&x[1].action==='join'&&x[2]==='same-origin'))
+  assert.ok(f.calls.some(x=>x[0]==='/api/internal/gallery/audience-admission'&&x[1].action==='confirm'))
+  assert.equal(f.node('join').disabled,true);assert.equal(f.node('enable-audio').disabled,false)
+  const track={kind:'audio',attach(e){this.element=e},detach(){this.detached=true}}
+  f.room().events.TrackSubscribed(track,{trackName:'unrelated'});assert.equal(track.element,undefined)
+  f.room().events.TrackSubscribed(track,{trackName:'cafe-sativa-zaria-gallery-event'})
+  assert.equal(track.element.muted,false)
+  f.node('mute').checked=true;f.node('mute').events.change();assert.equal(track.element.muted,true)
+  await f.node('enable-audio').events.click();assert.ok(f.calls.some(x=>x[0]==='startAudio'))
+  f.room().events.Reconnecting();assert.ok(track.detached);assert.ok(f.calls.some(x=>x[0]==='disconnect'))
+  await f.join();assert.equal(f.calls.filter(x=>x[1]?.action==='join').length,1)
+})
+test('failed provider attendance shuts down the viewer without second ticket',async()=>{
+  const f=fixture({deny:true});await f.sign();await f.join();assert.equal(f.node('enable-audio').disabled,true)
+  assert.match(f.node('status').textContent,/could not be verified/)
+  assert.ok(f.calls.some(x=>x[0]==='disconnect'));await f.join();assert.equal(f.calls.filter(x=>x[1]?.action==='join').length,1)
+})

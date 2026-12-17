@@ -1388,6 +1388,23 @@ revoke execute on function public.cs_gallery_runtime_admission_access(jsonb,text
 -- Audience interaction boundary. No direct browser RPC, new authorization,
 -- room, worker, approval, or provider mutation. The route independently
 -- observes the actual room and sealed worker before passing its proof here.
+-- Protected playback-eligibility observations are not hosted hearing receipts.
+-- No browser role or service-role direct table access; current state is bounded
+-- to the exact admission, room incarnation and confirmed worker publication.
+create table public.cs_gallery_opening_audio_observations (
+  approval_ref text not null,
+  account_id uuid not null,
+  session_id uuid not null,
+  proof jsonb not null,
+  observed_at_ms bigint not null,
+  valid_until_ms bigint not null check(valid_until_ms>observed_at_ms and valid_until_ms<=observed_at_ms+15000),
+  primary key(approval_ref,account_id),
+  foreign key(approval_ref,account_id) references public.cs_gallery_runtime_admissions(approval_ref,account_id)
+);
+alter table public.cs_gallery_opening_audio_observations enable row level security;
+revoke all on table public.cs_gallery_opening_audio_observations from public,anon,authenticated,service_role;
+
+
 create function public.cs_gallery_runtime_interaction_access(p_scope jsonb,p_action text,p_account uuid,
   p_session uuid,p_jwt_exp_ms bigint,p_proof jsonb,p_input jsonb)
 returns jsonb language plpgsql security definer set search_path=pg_catalog as $interaction$
@@ -1395,7 +1412,7 @@ declare state jsonb; a public.cs_gallery_runtime_admissions%rowtype;
   w public.cs_gallery_worker_startups%rowtype; n bigint; elapsed bigint; o text; result text;
   guest_sha text; moderator_sha text; q text; proof jsonb;
 begin
-  if p_action is null or p_action not in ('context','state','vote','question','handoff-read','handoff-ack') then return null; end if;
+  if p_action is null or p_action not in ('context','state','vote','question','handoff-read','handoff-ack','audio-ready') then return null; end if;
   -- Approval/lifecycle lock also serializes revocation and close claims.
   state:=public.cs_gallery_runtime_room_lifecycle_access(p_scope,'read',null);
   if state is null or state->>'roomSid' is null or state->>'policyVerified' is distinct from 'true'
@@ -1432,6 +1449,15 @@ begin
       case when elapsed<120000 then 120000-elapsed when elapsed<360000 then 360000-elapsed
         when elapsed<540000 then 540000-elapsed when elapsed<600000 then 600000-elapsed
         when elapsed<840000 then 840000-elapsed else 900000-elapsed end)); end if;
+  if p_action='audio-ready' then
+    if a.role<>'guest' or elapsed>=120000 or p_input->>'participantSha256' is distinct from w.participant_sid_sha256
+      or p_input->>'trackSha256' is distinct from w.track_sid_sha256 then return null; end if;
+    insert into public.cs_gallery_opening_audio_observations(approval_ref,account_id,session_id,proof,observed_at_ms,valid_until_ms)
+      values(a.approval_ref,a.account_id,a.session_id,proof,n,least(n+15000,a.session_verified_until_ms,p_jwt_exp_ms,(state->>'startsAtMs')::bigint+120000))
+      on conflict (approval_ref,account_id) do update set session_id=excluded.session_id,proof=excluded.proof,
+        observed_at_ms=excluded.observed_at_ms,valid_until_ms=excluded.valid_until_ms;
+    return jsonb_build_object('status','observed');
+  end if;
   if p_action='vote' and a.role='guest' then
     result:=public.cs_record_gallery_close_look_ballot(o,p_account,p_input->>'round',p_input->>'choice');
   elsif p_action='question' and a.role='guest' then
@@ -1497,3 +1523,47 @@ returns jsonb language sql stable security definer set search_path=pg_catalog as
 $closed_evidence$;
 revoke all on function public.cs_read_gallery_closed_ledger_evidence(jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.cs_read_gallery_closed_ledger_evidence(jsonb) to service_role;
+
+-- Insert this function after the interaction and startup definitions. The
+-- lifecycle lock serializes the actual check and first-look reserve/consume
+-- with fresh observations, revocation and closure in one transaction.
+create function public.cs_gallery_runtime_opening_speech(p_scope jsonb,p_action text,p_args jsonb)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $opening$
+declare state jsonb; n bigint; a text; o text; receipt text; binding text; startup uuid; participant text; track text;
+  ready_count integer;
+begin
+  if p_action is null or p_action not in ('read','reserve','consume') or p_args is null then return null; end if;
+  state:=public.cs_gallery_runtime_room_lifecycle_access(p_scope,'read',null);
+  if state is null or state->>'roomSid' is null or state->>'policyVerified' is distinct from 'true'
+    or state->>'mustClose' is distinct from 'false' or state->>'closing' is distinct from 'false'
+    or state->>'closed' is distinct from 'false' then return null; end if;
+  a:=p_scope->>'approvalRef'; o:=p_scope->>'occurrenceKey'; receipt:=p_args->>'p_receipt_id'; binding:=p_args->>'p_binding_sha256';
+  startup:=(p_args->>'p_startup_ref')::uuid; participant:=p_args->>'p_participant_sid_sha256'; track:=p_args->>'p_track_sid_sha256';
+  perform 1 from public.cs_gallery_voice_dispatches where occurrence_key=o and provider_receipt_id=receipt for update;
+  if not found then return null; end if;
+  n:=floor(extract(epoch from clock_timestamp())*1000)::bigint;
+  if p_args->>'p_occurrence_key' is distinct from o or n<(state->>'startsAtMs')::bigint
+    or n>=(state->>'startsAtMs')::bigint+120000 or (p_action<>'read' and p_args->>'p_cue' is distinct from 'first-look')
+    or not coalesce(public.cs_gallery_worker_has_track(o,receipt,binding,startup,participant,track),false) then return null; end if;
+  select count(*) into ready_count from public.cs_gallery_opening_audio_observations b
+    join public.cs_gallery_runtime_admissions g on g.approval_ref=b.approval_ref and g.account_id=b.account_id and g.session_id=b.session_id
+    join auth.sessions s on s.id=g.session_id and s.user_id=g.account_id
+    join auth.users u on u.id=g.account_id
+    where b.approval_ref=a and g.role='guest' and g.revoked_at_ms is null and g.authorized_from_ms<=n
+      and g.authorized_until_ms>(state->>'closesAtMs')::bigint and g.session_verified_at_ms<=n and g.session_verified_until_ms>n+2000
+      and g.token_claimed_at_ms is not null and g.token_claimed_at_ms<=g.session_verified_at_ms
+      and (s.not_after is null or s.not_after>clock_timestamp()) and (u.banned_until is null or u.banned_until<=clock_timestamp())
+      and b.observed_at_ms<=n and b.valid_until_ms>n+2000 and b.proof->>'role'='guest'
+      and b.proof->>'sid'=g.provider_sid and b.proof->>'identity'=g.provider_identity and b.proof->>'roomSid'=state->>'roomSid'
+      and b.proof->>'receiptId'=receipt and b.proof->>'startupRef'=startup::text and b.proof->>'bindingSha256'=binding
+      and b.proof->>'participantSidSha256'=participant and b.proof->>'trackSidSha256'=track;
+  if p_action='read' then return to_jsonb(ready_count=2); end if;
+  if ready_count<>2 then return null; end if;
+  if p_action='reserve' then return public.cs_claim_gallery_worker_speech(o,receipt,'first-look',p_args->>'p_speech_sha256',
+    null,null,startup,binding,participant,track); end if;
+  return to_jsonb(public.cs_consume_gallery_worker_speech(o,receipt,'first-look',(p_args->>'p_claim_ref')::uuid,
+    p_args->>'p_speech_sha256',null,null,startup,binding,participant,track));
+end;
+$opening$;
+revoke all on function public.cs_gallery_runtime_opening_speech(jsonb,text,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.cs_gallery_runtime_opening_speech(jsonb,text,jsonb) to service_role;

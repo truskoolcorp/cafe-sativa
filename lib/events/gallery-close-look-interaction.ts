@@ -11,7 +11,7 @@ const match=(v:unknown,re:RegExp):v is string=>typeof v==='string'&&re.test(v)
 export type GalleryInteractionProof={identity:string;sid:string;role:'guest'|'moderator';roomSid:string;receiptId:string;
   startupRef:string;bindingSha256:string;participantSidSha256:string;trackSidSha256:string}
 type Actor={account:string;session:string;expiry:number}
-type Action='context'|'state'|'vote'|'question'|'handoff-read'|'handoff-ack'
+type Action='context'|'state'|'vote'|'question'|'handoff-read'|'handoff-ack'|'audio-ready'
 type Deps={now:()=>number;verifyUser:(jwt:string)=>Promise<string|null>;
   access:(action:Action,actor:Actor,proof:GalleryInteractionProof|null,input:Record<string,unknown>)=>Promise<unknown>;
   verifyBinding:(actor:Actor,proof:GalleryInteractionProof)=>Promise<GalleryVerifiedDisplay|null>}
@@ -48,9 +48,11 @@ export async function handleGalleryInteraction(req:Request,config:GalleryBridgeC
       !['saxophone','sunset','something-else'].includes(String(body.choice))||typeof body.choice!=='string'||typeof body.round!=='string')return held()}
     else if(action==='question'){if(!exact(body,['action','text'])||!textOk(body.text))return held()}
     else if(action==='handoff-ack'){if(!exact(body,['action','ref','sha'])||!match(body.ref,uuid)||!match(body.sha,sha))return held()}
+    else if(action==='audio-ready'){if(!exact(body,['action','participantSha256','trackSha256'])||!match(body.participantSha256,sha)||!match(body.trackSha256,sha))return held()}
     else if((action!=='state'&&action!=='handoff-read')||!exact(body,['action']))return held()
     const actor={account,session,expiry}, proof=await deps.access('context',actor,null,{})
-    if(!proofOk(proof)||((action==='vote'||action==='question')&&proof.role!=='guest')||
+    if(!proofOk(proof)||((action==='vote'||action==='question'||action==='audio-ready')&&proof.role!=='guest')||
+      (action==='audio-ready'&&(body.participantSha256!==proof.participantSidSha256||body.trackSha256!==proof.trackSidSha256))||
       ((action==='handoff-read'||action==='handoff-ack')&&proof.role!=='moderator'))return held()
     const artwork=await deps.verifyBinding(actor,proof)
     if(!validGalleryPresentationArtwork(artwork)||expiry<=deps.now())return held()
@@ -66,6 +68,7 @@ export async function handleGalleryInteraction(req:Request,config:GalleryBridgeC
         match(q.sha,sha)&&textOk(q.text)&&digest(q.text)===q.sha&&typeof q.acknowledged==='boolean'))return held()
       return reply({handoffs:result})
     }
+    if(action==='audio-ready')return exact(result,['status'])&&result.status==='observed'?reply(result):held()
     return exact(result,['status'])&&typeof result.status==='string'&&
       (action==='handoff-ack'?['acknowledged','already-acknowledged']:['accepted','already-recorded','conflict','closed','invalid']).includes(result.status)?reply(result):held()
   }catch{return held()}

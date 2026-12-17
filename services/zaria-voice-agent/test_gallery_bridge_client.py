@@ -18,6 +18,9 @@ PROOF = {"jobId":"assigned","startupRef":STARTUP,"participantSid":"joined-sid","
 
 class Audio:
     occurrence_key = KEY
+    start_ms = START
+    def now_ms(self): return START
+    def _transport_current(self): return not self.closed
     def __init__(self):
         self.closed = False
         self.calls = 0
@@ -100,36 +103,52 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
     async def test_reserve_then_consumes_exact_claim_before_synthesis_boundary(self):
         client, audio = GallerySpeechBridgeClient(CONFIG), Audio()
         await self.attach_fixture(client,audio)
-        client._request = AsyncMock(side_effect=[PACKET,{"consumed":True}])
+        client._request = AsyncMock(side_effect=[{"ready":True},PACKET,{"consumed":True}])
         self.assertEqual(await client.speak_cue(audio,"first-look",connect=None,key="fixture"),"local-playout")
         self.assertEqual(audio.consumes,1)
-        self.assertEqual(client._request.await_count,2)
-        self.assertEqual(client._request.await_args_list[0].args[0],{"action":"reserve","cue":"first-look","worker":PROOF})
-        self.assertEqual(client._request.await_args_list[1].args[0]["claim"]["claimRef"],CLAIM.claim_ref)
-        self.assertEqual(client._request.await_args_list[1].args[0]["worker"],PROOF)
+        self.assertEqual(client._request.await_count,3)
+        self.assertEqual(client._request.await_args_list[0].args[0],{"action":"opening-ready","worker":PROOF})
+        self.assertEqual(client._request.await_args_list[1].args[0],{"action":"reserve","cue":"first-look","worker":PROOF})
+        self.assertEqual(client._request.await_args_list[2].args[0]["claim"]["claimRef"],CLAIM.claim_ref)
+        self.assertEqual(client._request.await_args_list[2].args[0]["worker"],PROOF)
         self.assertEqual(await client.speak_cue(audio,"first-look",connect=None,key="fixture"),"held")
         self.assertFalse(await client.consume(CLAIM,PACKET["speech"]))
-        self.assertEqual(client._request.await_count,2)
+        self.assertEqual(client._request.await_count,3)
 
     async def test_ambiguous_reserve_stops_without_consume_or_retry(self):
         client, audio = GallerySpeechBridgeClient(CONFIG), Audio()
         await self.attach_fixture(client,audio)
-        client._request = AsyncMock(return_value=None)
+        client._request = AsyncMock(side_effect=[{"ready":True},None])
         self.assertEqual(await client.speak_cue(audio,"first-look",connect=None,key="fixture"),"held")
         self.assertTrue(audio.closed)
         self.assertEqual(audio.calls,0)
         self.assertEqual(await client.speak_cue(audio,"guided-look",connect=None,key="fixture"),"held")
-        self.assertEqual(client._request.await_count,1)
+        self.assertEqual(client._request.await_count,2)
 
     async def test_non_boolean_or_ambiguous_consume_stops_speaking_lane(self):
         for bad in (None,{"consumed":"true"},{"consumed":True,"extra":True}):
             client, audio = GallerySpeechBridgeClient(CONFIG), Audio()
             await self.attach_fixture(client,audio)
-            client._request = AsyncMock(side_effect=[PACKET,bad])
+            client._request = AsyncMock(side_effect=[{"ready":True},PACKET,bad])
             self.assertEqual(await client.speak_cue(audio,"first-look",connect=None,key="fixture"),"held")
             self.assertTrue(audio.closed)
             self.assertEqual(audio.consumes,0)
-            self.assertEqual(client._request.await_count,2)
+            self.assertEqual(client._request.await_count,3)
+
+    async def test_opening_waits_read_only_then_reserves_once(self):
+        client,audio=GallerySpeechBridgeClient(CONFIG),Audio()
+        await self.attach_fixture(client,audio)
+        client._request=AsyncMock(side_effect=[{"ready":False},{"ready":True},PACKET,{"consumed":True}])
+        with patch('gallery_bridge_client.asyncio.sleep',new=AsyncMock()):
+            self.assertEqual(await client.speak_cue(audio,'first-look',connect=None,key='fixture'),'local-playout')
+        self.assertEqual([c.args[0]['action'] for c in client._request.await_args_list],['opening-ready','opening-ready','reserve','consume'])
+        held,audio=GallerySpeechBridgeClient(CONFIG),Audio()
+        await self.attach_fixture(held,audio)
+        held._request=AsyncMock(return_value={"ready":False})
+        with patch('gallery_bridge_client.asyncio.sleep',new=AsyncMock()):
+            self.assertEqual(await held.speak_cue(audio,'first-look',connect=None,key='fixture'),'held')
+        self.assertEqual(held._request.await_count,20)
+        self.assertTrue(all(c.args[0]['action']=='opening-ready' for c in held._request.await_args_list))
 
     async def test_competing_cues_and_cancellation_do_not_restart_lane(self):
         client, audio = GallerySpeechBridgeClient(CONFIG), Audio()

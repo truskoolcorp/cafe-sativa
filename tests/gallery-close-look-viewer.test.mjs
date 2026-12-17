@@ -148,3 +148,16 @@ test('rejected canonical display does not release audio even when browser sound 
   assert.equal(track.element.muted,true);assert.equal(f.node('approved-artwork').hidden,true)
   f.room().events.Disconnected();assert.equal([...f.timers.values()].filter(t=>t.ms===3000).length,0)
 })
+test('opening readiness observes only an eligible signed-in guest with sound enabled and the sealed track',async()=>{
+  const f=fixture({activities:true});await f.sign();await f.join();await settle()
+  const track={kind:'audio',attach(e){this.element=e},detach(){this.detached=true}}
+  f.room().events.TrackSubscribed(track,publication,participant);await settle()
+  assert.equal([...f.timers.values()].filter(t=>t.ms===0).length,0)
+  f.node('enable-audio').events.click();await settle()
+  const t=[...f.timers].find(([,t])=>t.ms===0);assert.ok(t);f.timers.delete(t[0]);await t[1].fn();await settle()
+  assert.deepEqual(f.calls.filter(x=>x[1]?.action==='audio-ready').map(x=>x[1]),[{action:'audio-ready',...audioBinding}])
+  f.node('mute').checked=true;f.node('mute').events.change();assert.equal([...f.timers.values()].filter(t=>t.ms===5000).length,0)
+  f.node('mute').checked=false;f.node('mute').events.change();const again=[...f.timers].find(([,t])=>t.ms===0);assert.ok(again)
+  f.room().events.Disconnected();assert.equal([...f.timers.values()].filter(t=>t.ms===0).length,0)
+  await again[1].fn();assert.equal(f.calls.filter(x=>x[1]?.action==='audio-ready').length,1)
+})

@@ -186,13 +186,14 @@ def build_server():
     # Official named RTC session and restricted worker permissions. No AgentSession,
     # inbound listener, text publication, room deletion or automatic dispatch.
     # https://docs.livekit.io/agents/server/options/
-    from livekit.agents import AgentServer, WorkerPermissions, ServerType
+    from livekit.agents import AgentServer, WorkerPermissions
     from livekit.protocol import models
     server = AgentServer(ws_url=QA_URL, permissions=WorkerPermissions(can_publish=True,
         can_subscribe=False, can_publish_data=False, can_update_metadata=False,
         can_publish_sources=[models.TrackSource.MICROPHONE], hidden=False),
         num_idle_processes=0, max_retry=1, drain_timeout=5, shutdown_process_timeout=8)
-    server.rtc_session(agent_name=AGENT_NAME, type=ServerType.ROOM, on_request=request_fnc)(entrypoint)
+    # rtc_session defaults to ROOM in the pinned SDK.
+    server.rtc_session(agent_name=AGENT_NAME, on_request=request_fnc)(entrypoint)
     return server
 
 

@@ -13,7 +13,8 @@ export function readGalleryAudiencePublicConfig(e:Env,origin:string){
       publicKey=claims.role==='anon'&&claims.ref===t.config.approvedDatabaseRef
     }catch{return null}
   }
-  return publicKey?{origin,databaseUrl:t.config.databaseUrl,anonKey:key,livekitUrl:t.lkUrl}:null
+  return publicKey?{origin,databaseUrl:t.config.databaseUrl,anonKey:key,livekitUrl:t.lkUrl,
+    ...(e.CS_GALLERY_QA_INTERACTION_ENABLED==='true'&&e.CS_GALLERY_QA_LIFECYCLE_ENABLED==='true'?{interactionEnabled:true}:{})}:null
 }
 export const galleryViewerHeaders=(nonce:string,config:NonNullable<ReturnType<typeof readGalleryAudiencePublicConfig>>)=>({
   'Cache-Control':'private, no-store, max-age=0',
@@ -39,6 +40,15 @@ export function galleryAudienceDocument(nonce:string,config:NonNullable<ReturnTy
   <button id="join" disabled>Join protected room</button><button id="enable-audio" disabled>Enable sound</button><button id="leave" disabled>Leave and sign out</button>
   <label for="volume">Host volume</label><input id="volume" type="range" min="0" max="1" step="0.05" value="0.8">
   <label><input id="mute" type="checkbox"> Mute host audio</label><div id="audio"></div>
+  ${config.interactionEnabled?`<section aria-label="Protected activities"><h2>Gallery activities</h2>
+  <p id="activity-status" role="status" aria-live="polite">Activities unlock only during verified room participation.</p>
+  <button id="activity-refresh" disabled>Check available activities</button>
+  <fieldset id="vote-fields" disabled hidden><legend id="vote-round">Vote</legend><label for="vote-choice">Choose one</label>
+  <select id="vote-choice"><option value="saxophone">Saxophone</option><option value="sunset">Sunset</option><option value="something-else">Something else</option></select>
+  <button id="vote-submit" type="button">Submit vote</button></fieldset>
+  <fieldset id="question-fields" disabled hidden><legend>Ask the host</legend><label for="question-text">One question, up to 500 characters</label>
+  <input id="question-text" type="text" maxlength="500" autocomplete="off"><button id="question-submit" type="button">Send question</button></fieldset>
+  <section id="handoff-section" hidden><h3>Private moderator handoffs</h3><button id="handoff-read" disabled>Read assigned handoffs</button><div id="handoff-list"></div></section></section>`:''}
   <p><small>Attendance is verified independently by the protected server. If admission or verification fails, the room holds safely. No automatic second ticket is requested.</small></p></main>
   <script nonce="${nonce}" src="/internal/gallery/audience/sdk"></script><script nonce="${nonce}">const galleryConfig=${json};\n${script}</script></body></html>`
 }

@@ -1383,3 +1383,68 @@ grant execute on function public.cs_gallery_runtime_lifecycle_admission_access(j
 -- The bare primitive is intentionally owner-internal after this wrapper is
 -- installed; service callers cannot bypass the live room and policy gate.
 revoke execute on function public.cs_gallery_runtime_admission_access(jsonb,text,uuid,uuid,bigint,text) from service_role;
+
+
+-- Audience interaction boundary. No direct browser RPC, new authorization,
+-- room, worker, approval, or provider mutation. The route independently
+-- observes the actual room and sealed worker before passing its proof here.
+create function public.cs_gallery_runtime_interaction_access(p_scope jsonb,p_action text,p_account uuid,
+  p_session uuid,p_jwt_exp_ms bigint,p_proof jsonb,p_input jsonb)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $interaction$
+declare state jsonb; a public.cs_gallery_runtime_admissions%rowtype;
+  w public.cs_gallery_worker_startups%rowtype; n bigint; elapsed bigint; o text; result text;
+  guest_sha text; moderator_sha text; q text; proof jsonb;
+begin
+  if p_action is null or p_action not in ('context','state','vote','question','handoff-read','handoff-ack') then return null; end if;
+  -- Approval/lifecycle lock also serializes revocation and close claims.
+  state:=public.cs_gallery_runtime_room_lifecycle_access(p_scope,'read',null);
+  if state is null or state->>'roomSid' is null or state->>'policyVerified' is distinct from 'true'
+    or state->>'mustClose' is distinct from 'false' or state->>'closing' is distinct from 'false'
+    or state->>'closed' is distinct from 'false' then return null; end if;
+  if public.cs_gallery_runtime_admission_access(p_scope,'read',p_account,p_session,p_jwt_exp_ms,null) is null then return null; end if;
+  select * into a from public.cs_gallery_runtime_admissions where approval_ref=p_scope->>'approvalRef'
+    and account_id=p_account and session_id=p_session and revoked_at_ms is null for update;
+  if not found then return null; end if;
+  o:=p_scope->>'occurrenceKey';
+  perform 1 from public.cs_gallery_voice_dispatches where occurrence_key=o and provider_receipt_id is not null for update;
+  if not found then return null; end if;
+  select * into w from public.cs_gallery_worker_startups where occurrence_key=o and track_confirmed_at_ms is not null
+    and published_permit_at_ms is not null and provider_receipt_id=(select provider_receipt_id from public.cs_gallery_voice_dispatches where occurrence_key=o);
+  if not found then return null; end if;
+  n:=floor(extract(epoch from clock_timestamp())*1000)::bigint;
+  elapsed:=n-(state->>'startsAtMs')::bigint;
+  if elapsed<0 or n>=(state->>'closesAtMs')::bigint or n>=p_jwt_exp_ms or a.provider_sid is null
+    or a.session_verified_at_ms is null or a.session_verified_at_ms>n
+    or a.session_verified_until_ms is null or a.session_verified_until_ms<=n or a.token_claimed_at_ms is null
+    or a.token_claimed_at_ms>a.session_verified_at_ms then return null; end if;
+  if not exists(select 1 from auth.sessions s join auth.users u on u.id=s.user_id where s.id=p_session and s.user_id=p_account
+    and (s.not_after is null or s.not_after>clock_timestamp()) and (u.banned_until is null or u.banned_until<=clock_timestamp())) then return null; end if;
+  proof:=jsonb_build_object('identity',a.provider_identity,'sid',a.provider_sid,'role',a.role,
+    'roomSid',state->>'roomSid','receiptId',w.provider_receipt_id,'startupRef',w.startup_ref,
+    'bindingSha256',w.binding_sha256,'participantSidSha256',w.participant_sid_sha256,'trackSidSha256',w.track_sid_sha256);
+  if p_action='context' then return proof; end if;
+  if p_proof is distinct from proof then return null; end if;
+  if p_action='state' then return jsonb_build_object('role',a.role,
+    'round',case when a.role='guest' and elapsed<120000 then 'first' when a.role='guest' and elapsed>=360000 and elapsed<600000 then 'second' else null end,
+    'questionOpen',a.role='guest' and elapsed<540000,'handoffOpen',a.role='moderator' and elapsed>=600000); end if;
+  if p_action='vote' and a.role='guest' then
+    result:=public.cs_record_gallery_close_look_ballot(o,p_account,p_input->>'round',p_input->>'choice');
+  elsif p_action='question' and a.role='guest' then
+    q:=p_input->>'text';
+    guest_sha:=encode(sha256(convert_to(to_json(p_account::text)::text,'UTF8')),'hex');
+    result:=public.cs_record_gallery_question_submission(o,w.provider_receipt_id,w.binding_sha256,w.startup_ref,
+      w.participant_sid_sha256,w.track_sid_sha256,guest_sha,q,encode(sha256(convert_to(q,'UTF8')),'hex'));
+  elsif p_action in ('handoff-read','handoff-ack') and a.role='moderator' then
+    moderator_sha:=encode(sha256(convert_to('['||to_json(p_account::text)::text||','||to_json(p_session::text)::text||']','UTF8')),'hex');
+    if p_action='handoff-read' then return public.cs_read_gallery_private_question_handoffs(o,w.provider_receipt_id,w.binding_sha256,
+      w.startup_ref,w.participant_sid_sha256,w.track_sid_sha256,moderator_sha); end if;
+    if coalesce(p_input->>'ref','') !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' or coalesce(p_input->>'sha','') !~ '^[0-9a-f]{64}$' then return null; end if;
+    result:=public.cs_acknowledge_gallery_private_question_handoff(o,w.provider_receipt_id,w.binding_sha256,w.startup_ref,
+      w.participant_sid_sha256,w.track_sid_sha256,moderator_sha,(p_input->>'ref')::uuid,p_input->>'sha');
+  else return null; end if;
+  return case when result is null then null else jsonb_build_object('status',result) end;
+end;
+$interaction$;
+revoke all on function public.cs_gallery_runtime_interaction_access(jsonb,text,uuid,uuid,bigint,jsonb,jsonb)
+  from public,anon,authenticated,service_role;
+grant execute on function public.cs_gallery_runtime_interaction_access(jsonb,text,uuid,uuid,bigint,jsonb,jsonb) to service_role;

@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
 import {createHash} from 'node:crypto'
 import {handleGallerySpeechBridge} from '../lib/events/gallery-close-look-bridge.ts'
+import {submitGalleryQuestion,readGalleryModerationInbox,completeGalleryModeration} from '../lib/events/gallery-close-look-moderation.ts'
 
 const START=1797706800000, ID='339fc640-80d0-472a-9d92-ea2d1bcd8f99', KEY=ID+'-'+START
 const CLAIM='339fc640-80d0-472a-9d92-ea2d1bcd8f94', ROOM='cs-gallery-close-look-'+KEY
@@ -48,14 +49,13 @@ function fixture(){
       roomId:ROOM,workerVersion:config.workerVersion,receiptId:'receipt-one',approvedSpeech:speech}),
     db:{from(table){reads++;return{select(){return{eq(){return{async maybeSingle(){return{data:table==='events'?row:{provider_receipt_id:currentReceipt},error:null}}}}}}}},
       async rpc(name,args){rpcCalls++;
-        if(name==='cs_seal_gallery_worker_question_review') {
+        if(name==='cs_prepare_gallery_worker_question_review') {
           if(!confirmedTrack||startupBinding!==args.p_binding_sha256||args.p_startup_ref!==CLAIM||args.p_participant_sid_sha256!==digest(WORKER.participantSid)||args.p_track_sid_sha256!==confirmedTrack)return{data:null,error:null}
           assert.equal(args.p_moderator_sha256,digest(['account-moderator','session-moderator']))
-          assert.equal(args.p_review_ref,CLAIM)
-          assert.equal(args.p_reviewed_at_ms,reviewAt)
-          assert(args.p_questions.every(q=>Object.keys(q).sort().join(',')==='ref,sha'))
+          assert.equal(Object.keys(args).length,7)
           if(reviewSealed)return{data:null,error:null}
           reviewSealed=true
+          if(afterPlan)afterPlan()
           return {data:planResult,error:null}
         }
         if(name==='cs_claim_gallery_worker_startup') {
@@ -69,11 +69,15 @@ function fixture(){
           confirmedTrack=args.p_track_sid_sha256;return{data:true,error:null}
         }
         if(!confirmedTrack||startupBinding!==args.p_binding_sha256||args.p_startup_ref!==CLAIM||args.p_participant_sid_sha256!==digest(WORKER.participantSid)||args.p_track_sid_sha256!==confirmedTrack)return{data:null,error:null}
+        if(name==='cs_read_gallery_worker_question_answer')return{data:reviewSealed?answerResult:null,error:null}
+        if(name==='cs_record_gallery_question_submission'){lastArgs=args;return{data:'accepted',error:null}}
+        if(name==='cs_read_gallery_question_inbox'){lastArgs=args;return{data:inboxResult,error:null}}
+        if(name==='cs_complete_gallery_question_inbox'){lastArgs=args;return{data:CLAIM,error:null}}
         if(name==='cs_claim_gallery_worker_speech'){
         if(reserved)return{data:null,error:null};reserved=true;
-        return{data:{occurrenceKey:KEY,cue:args.p_cue,claimRef:CLAIM,speechSha256:args.p_speech_sha256,expiresAtMs:START+(args.p_cue==='guided-look'?360000:120000)},error:null}}
+        return{data:{occurrenceKey:KEY,cue:args.p_cue,claimRef:CLAIM,speechSha256:args.p_speech_sha256,expiresAtMs:START+(args.p_cue==='guided-look'?360000:args.p_cue.startsWith('question-')?840000:120000)},error:null}}
         if(consumed)return{data:false,error:null};consumed=true;return{data:true,error:null}}}}
-  let planResult={compare:false,questionCount:0},reviewSealed=false
+  let planResult=null,reviewSealed=false,afterPlan=null,answerResult=null,inboxResult=[],lastArgs=null
   const audience=['moderator','guest1','guest2'].map(identity=>({identity,sid:'sid-'+identity,state:2,permission:{canSubscribe:true}}))
   deps.startup={agentName:'zaria-gallery-qa',agentDeployment:'isolated',
     dispatchService:{async listDispatch(room){assert.equal(room,ROOM);return [{id:'receipt-one',room:ROOM,agentName:'zaria-gallery-qa',deployment:'isolated',
@@ -87,7 +91,7 @@ function fixture(){
     async readCapacity(){return{reservationRef:capacityRef,occurrenceKey:KEY,workerVersion:config.workerVersion,reservedUntilMs:approval.closesAtMs+1,withinExistingAllowance:true,noAdditionalSpend:true}}}
   return {deps,get reads(){return reads},get rpcCalls(){return rpcCalls},setTime(v){now=v},revoke(){revoked=true},changeReceipt(){currentReceipt='other'},row,
     join(){joined=true},changeJob(){job='job-two'},changeSid(){workerSid='wrong-sid'},changeCapacity(){capacityRef='capacity-two'},publishTrack(){tracks=[{}]},
-    setTracks(v){tracks=v},setMissingMod(){missingMod=true},setPlan(v){planResult=v}}
+    setTracks(v){tracks=v},setMissingMod(){missingMod=true},setPlan(v){planResult=v},setAfterPlan(v){afterPlan=v},setAnswer(v){answerResult=v},setInbox(v){inboxResult=v},get lastArgs(){return lastArgs}}
 }
 async function start(f,{confirm=true}={}) {
   assert.equal((await handleGallerySpeechBridge(request(signed({action:'join',jobId:WORKER.jobId})),config,f.deps)).status,200)
@@ -225,17 +229,17 @@ test('the same confirmed worker and track can consume a later valid cue after th
 })
 
 const reviewAt=START+600010
-const reviewed=(questions=[])=>({occurrenceKey:KEY,roomId:ROOM,approvalRef:config.approvalRef,receiptId:'receipt-one',
-  verifiedAtMs:reviewAt,complete:true,reviewRef:CLAIM,moderatorAccountRef:'account-moderator',
-  moderatorSessionRef:'session-moderator',questions})
-const reviewedQuestion=(ref,text)=>({ref,text,decision:'approved-for-room',reviewedTextSha256:createHash('sha256').update(text).digest('hex')})
-const q1=reviewedQuestion('339fc640-80d0-472a-9d92-ea2d1bcd8f91','What inspired the brass?')
-const q2=reviewedQuestion('339fc640-80d0-472a-9d92-ea2d1bcd8f92','What inspired the sunset?')
-test('signed question phase returns only ordered cue names, not audience text or counts',async()=>{
-  for(const [questions,compare,cues] of [[[],false,['question-fallback']],[[],true,['tally','question-fallback']],
-    [[q1],false,['question-1']],[[q1,q2],true,['tally','question-1','question-2']]]){
-    const f=fixture();await start(f);f.setTime(reviewAt);f.setPlan({compare,questionCount:questions.length})
-    f.deps.readQuestionReview=async()=>reviewed(questions)
+const hash=text=>createHash('sha256').update(text).digest('hex')
+const question={ref:'339fc640-80d0-472a-9d92-ea2d1bcd8f91',text:'What inspired the brass?'}
+const q1={...question,sha:hash(question.text)}
+const approved={ref:q1.ref,sha:q1.sha,answer:'Notice how the brass catches the last light.',answerSha:hash('Notice how the brass catches the last light.')}
+const scoped=(f,role='moderator')=>({scope:{...config,agentName:f.deps.startup.agentName,agentDeployment:f.deps.startup.agentDeployment},
+  deps:{...f.deps,...f.deps.startup,authenticate:async()=>({accountRef:'account-'+role,sessionRef:'session-'+role}),
+    readConfirmedWorker:async()=>WORKER}})
+test('server-backed question plan only yields cue names, never raw questions or review data',async()=>{
+  for(const [count,compare,cues] of [[0,false,['question-fallback']],[0,true,['tally','question-fallback']],
+    [1,false,['question-1']],[2,true,['tally','question-1','question-2']]]){
+    const f=fixture();await start(f);f.setTime(reviewAt);f.setPlan({compare,questionCount:count})
     const req=signed({action:'questions',worker:WORKER},config,reviewAt)
     const result=await handleGallerySpeechBridge(request(req),config,f.deps)
     assert.equal(result.status,200);assert.deepEqual(await verified(result,req.headers['x-cs-gallery-signature']),{cues})
@@ -243,31 +247,59 @@ test('signed question phase returns only ordered cue names, not audience text or
     assert.equal((await handleGallerySpeechBridge(request(req),config,f.deps)).status,404)
   }
 })
-test('question plan holds missing, incomplete, stale, mismatched, unsealed, duplicate or revoked decisions',async()=>{
-  for(const [read,result] of [[null,{compare:false,questionCount:0}],
-    [{...reviewed(),complete:false},{compare:false,questionCount:0}],
-    [{...reviewed(),verifiedAtMs:reviewAt-30001},{compare:false,questionCount:0}],
-    [{...reviewed(),receiptId:'other'},{compare:false,questionCount:0}],
-    [{...reviewed(),moderatorAccountRef:'account-guest1'},{compare:false,questionCount:0}],
-    [{...reviewed(),moderatorSessionRef:'former-session'},{compare:false,questionCount:0}],
-    [reviewed([{...q1,text:'changed'}]),{compare:false,questionCount:1}],
-    [reviewed([{...q1,decision:'held'}]),{compare:false,questionCount:1}],
-    [reviewed([q1,q1]),{compare:false,questionCount:2}],
-    [reviewed(),null],[reviewed([q1]),{compare:false,questionCount:0}],
-    [reviewed(),{compare:'false',questionCount:0}]]){
-    const f=fixture();await start(f);f.setTime(reviewAt);f.setPlan(result);f.deps.readQuestionReview=async()=>read
+test('incomplete, malformed or revoked persistent review holds instead of inventing empty plan',async()=>{
+  for(const result of [null,{}, {compare:false,questionCount:3},{compare:'false',questionCount:0}]){
+    const f=fixture();await start(f);f.setTime(reviewAt);f.setPlan(result)
     assert.equal((await handleGallerySpeechBridge(request(signed({action:'questions',worker:WORKER},config,reviewAt)),config,f.deps)).status,404)
   }
-  const f=fixture();await start(f);f.setTime(reviewAt);f.deps.readQuestionReview=async()=>{f.revoke();return reviewed()}
-  assert.equal((await handleGallerySpeechBridge(request(signed({action:'questions',worker:WORKER},config,reviewAt)),config,f.deps)).status,404)
-  assert.equal(f.rpcCalls,3)
-  const gone=fixture();await start(gone);gone.setTime(reviewAt);gone.deps.readQuestionReview=async()=>{gone.setMissingMod();return reviewed()}
-  assert.equal((await handleGallerySpeechBridge(request(signed({action:'questions',worker:WORKER},config,reviewAt)),config,gone.deps)).status,404)
-  assert.equal(gone.rpcCalls,3)
+  for(const alter of [f=>f.revoke(),f=>f.setMissingMod()]){
+    const f=fixture();await start(f);f.setTime(reviewAt);f.setPlan({compare:false,questionCount:0});f.setAfterPlan(()=>alter(f))
+    assert.equal((await handleGallerySpeechBridge(request(signed({action:'questions',worker:WORKER},config,reviewAt)),config,f.deps)).status,404)
+  }
 })
 test('question plan cannot run early or without durable track confirmation',async()=>{
-  const f=fixture();await start(f,{confirm:false});f.deps.readQuestionReview=async()=>reviewed();
+  const f=fixture();await start(f,{confirm:false});f.setPlan({compare:false,questionCount:0})
   assert.equal((await handleGallerySpeechBridge(request(signed({action:'questions',worker:WORKER})),config,f.deps)).status,404)
   f.setTime(reviewAt)
   assert.equal((await handleGallerySpeechBridge(request(signed({action:'questions',worker:WORKER},config,reviewAt)),config,f.deps)).status,404)
+})
+test('only the answer from a sealed source can reserve and consume question speech',async()=>{
+  const f=fixture();await start(f);f.setTime(reviewAt);f.setPlan({compare:false,questionCount:1});f.setAnswer(approved)
+  const req=signed({action:'reserve',cue:'question-1',worker:WORKER},config,reviewAt)
+  assert.equal((await handleGallerySpeechBridge(request(req),config,f.deps)).status,404)
+  assert.equal((await handleGallerySpeechBridge(request(signed({action:'questions',worker:WORKER},config,reviewAt)),config,f.deps)).status,200)
+  f.setAnswer({...approved,answer:'tampered'})
+  assert.equal((await handleGallerySpeechBridge(request(req),config,f.deps)).status,404)
+  f.setAnswer(approved)
+  const response=await handleGallerySpeechBridge(request(req),config,f.deps);assert.equal(response.status,200)
+  const packet=await response.json();assert.equal(packet.speech,approved.answer)
+  assert(!JSON.stringify(packet).includes(q1.text));assert(!JSON.stringify(packet).includes(q1.ref))
+  assert.equal((await handleGallerySpeechBridge(request(signed({action:'consume',...packet,worker:WORKER},config,reviewAt)),config,f.deps)).status,200)
+})
+test('protected intake derives guest identity; spoofing, moderator role, edited session and late submission refuse',async()=>{
+  const f=fixture();await start(f);const g=scoped(f,'guest1'),m=scoped(f)
+  assert.equal(await submitGalleryQuestion(g.scope,{text:q1.text},g.deps),'accepted')
+  assert.equal(f.lastArgs.p_guest_sha256,hash(JSON.stringify('account-guest1')))
+  assert.equal(f.lastArgs.p_question_sha256,q1.sha)
+  assert.equal(await submitGalleryQuestion(g.scope,{text:q1.text,guest:'spoof'},g.deps),null)
+  assert.equal(await submitGalleryQuestion(m.scope,{text:q1.text},m.deps),null)
+  g.deps.authenticate=async()=>({accountRef:'account-guest1',sessionRef:'other-session'})
+  assert.equal(await submitGalleryQuestion(g.scope,{text:q1.text},g.deps),null)
+  f.setTime(START+540000)
+  assert.equal(await submitGalleryQuestion(g.scope,{text:q1.text},scoped(f,'guest1').deps),null)
+})
+test('only current moderator can inspect complete inbox and submit exact reviewed answer; private fields fail',async()=>{
+  const f=fixture();await start(f);f.setTime(START+550000);f.setInbox([q1])
+  const m=scoped(f),g=scoped(f,'guest1')
+  assert.equal(await readGalleryModerationInbox(g.scope,g.deps),null)
+  assert.deepEqual(await readGalleryModerationInbox(m.scope,m.deps),[q1])
+  const decision={ref:q1.ref,sha:q1.sha,decision:'approved-for-room',answer:approved.answer}
+  assert.equal(await completeGalleryModeration(g.scope,{decisions:[decision]},g.deps),null)
+  assert.equal(await completeGalleryModeration(m.scope,{decisions:[{...decision,privateRationale:'private'}]},m.deps),null)
+  assert.equal(await completeGalleryModeration(m.scope,{decisions:[decision,decision]},m.deps),null)
+  assert.deepEqual(await completeGalleryModeration(m.scope,{decisions:[decision]},m.deps),{reviewRef:CLAIM})
+  assert.equal(f.lastArgs.p_moderator_sha256,digest(['account-moderator','session-moderator']))
+  assert.equal(f.lastArgs.p_decisions[0].answerSha,approved.answerSha)
+  f.setMissingMod()
+  assert.equal(await completeGalleryModeration(m.scope,{decisions:[]},m.deps),null)
 })

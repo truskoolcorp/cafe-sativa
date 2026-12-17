@@ -3,6 +3,7 @@ import { reserveGallerySpeech, consumeGallerySpeech } from './gallery-close-look
 import { galleryVoiceOccurrence } from './gallery-close-look-dispatch.ts'
 import { resolveProtectedGalleryCloseLookBooking } from './gallery-close-look-protected-booking.ts'
 import { authorizeGalleryWorkerStartup, readGalleryWorkerSpeechBinding, type GalleryWorkerSpeechProof } from './gallery-close-look-worker-startup.ts'
+import { galleryModeratorDigest, prepareGalleryQuestionPlan, readGalleryReviewedAnswer } from './gallery-close-look-moderation.ts'
 
 // Internal adapter only; deliberately not registered as a Next.js route.
 // An isolated preview deployment must provision a distinct 32-byte random
@@ -23,19 +24,9 @@ export type GalleryBridgeConfig = ProtectedScope & Readonly<{
 }>
 type StartupDeps = Parameters<typeof authorizeGalleryWorkerStartup>[2]
 type Reviewed = Omit<NonNullable<Awaited<ReturnType<SpeechDeps['readAuthorization']>>>,'worker'>
-type QuestionReview = Readonly<{
-  occurrenceKey:string; roomId:string; approvalRef:string; receiptId:string;
-  verifiedAtMs:number; complete:true; reviewRef:string;
-  moderatorAccountRef:string; moderatorSessionRef:string;
-  // Complete scoped moderation review, not a count inferred from failure.
-  // The protected moderation reader verifies the complete scoped decision
-  // and returns only selected room-approved text, never private handoffs.
-  questions:readonly {ref:string;reviewedTextSha256:string;decision:'approved-for-room';text:string}[]
-}>
 type Deps = Omit<SpeechDeps,'readAuthorization'> & BookingDeps & Readonly<{
   readApproval: () => Promise<Approval | null>
   readAuthorization: (cue:Cue) => Promise<Reviewed|null>
-  readQuestionReview?: () => Promise<QuestionReview|null>
   // Configured by the protected deployment, not by worker requests.
   startup?: Pick<StartupDeps,'dispatchService'|'roomService'|'readAdmissions'|'readCapacity'> &
     Pick<Parameters<typeof authorizeGalleryWorkerStartup>[0],'agentName'|'agentDeployment'>
@@ -44,7 +35,6 @@ const ref = (v: unknown): v is string => typeof v === 'string' && /^[\x21-\x7e]{
 const sha = (v: Uint8Array | string) => createHash('sha256').update(v).digest('hex')
 const cues = ['first-look','guided-look','second-look','tally','question-1','question-2','question-fallback','close']
 const isCue = (v: unknown): v is Cue => typeof v === 'string' && cues.includes(v)
-const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const exact = (v: unknown, keys: string[]): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v,k))
 const proof = (v:unknown):v is GalleryWorkerSpeechProof => exact(v,['jobId','startupRef','participantSid','trackSid']) &&
@@ -110,6 +100,17 @@ export async function handleGallerySpeechBridge(request: Request, config: Galler
     // Worker data supplies only the requested cue or preceding claim. It never
     // supplies the operator approval, provider receipt, roster or reviewed text.
     const protectedDeps = (p:GalleryWorkerSpeechProof):SpeechDeps => ({db:deps.db,now:deps.now,async readAuthorization(cue) {
+      if (cue==='question-1'||cue==='question-2') {
+        const bound=await readGalleryWorkerSpeechBinding(workerScope,p,workerDeps)
+        if(!bound||!bound.ready()||!fresh())return null
+        const answer=await readGalleryReviewedAnswer(bound,cue,deps.db)
+        if(!answer||!fresh())return null
+        const final=await readGalleryWorkerSpeechBinding(workerScope,p,workerDeps)
+        if(!final||!final.ready()||!fresh()||final.common.p_binding_sha256!==bound.common.p_binding_sha256||
+          final.receiptId!==bound.receiptId||galleryModeratorDigest(final.moderator)!==galleryModeratorDigest(bound.moderator))return null
+        return {...answer,booking:final.booking,cue,approvalRef:c.approvalRef,roomId:c.roomId,
+          workerVersion:c.workerVersion,receiptId:final.receiptId,worker:final.worker}
+      }
       const reviewed = await deps.readAuthorization(cue)
       if (!reviewed || !fresh()) return null
       const read = {...reviewed,question:reviewed.question ? {...reviewed.question} : undefined}
@@ -133,50 +134,17 @@ export async function handleGallerySpeechBridge(request: Request, config: Galler
       if (!response) return held()
     } else if (exact(payload,['action','worker']) && payload.action==='questions' && proof(payload.worker)) {
       const bound=await readGalleryWorkerSpeechBinding(workerScope,payload.worker,workerDeps)
-      if (!bound || !bound.ready() || !fresh() || !deps.readQuestionReview) return held()
+      if (!bound || !bound.ready() || !fresh()) return held()
       const inQuestions=()=>deps.now()>=bound.booking.startsAtMs+600000 && deps.now()<bound.booking.startsAtMs+840000
       if (!inQuestions()) return held()
-      const review=await deps.readQuestionReview()
-      const verifiedAtMs=review?.verifiedAtMs
-      const reviewFresh=()=>typeof verifiedAtMs==='number' && Number.isSafeInteger(verifiedAtMs) &&
-        verifiedAtMs>=bound.booking.startsAtMs+600000 &&
-        verifiedAtMs<=deps.now() && deps.now()-verifiedAtMs<=30000
-      if (!review || review.complete!==true || review.occurrenceKey!==c.occurrenceKey || review.roomId!==c.roomId ||
-          review.approvalRef!==c.approvalRef || review.receiptId!==bound.receiptId || !reviewFresh() ||
-          typeof review.reviewRef!=='string' || !UUID.test(review.reviewRef) ||
-          review.moderatorAccountRef!==bound.moderator.accountRef ||
-          review.moderatorSessionRef!==bound.moderator.sessionRef ||
-          !Array.isArray(review.questions) || review.questions.length>2 || !review.questions.every(q=>
-            q && typeof q.ref==='string' && UUID.test(q.ref) && typeof q.reviewedTextSha256==='string' &&
-            HEX.test(q.reviewedTextSha256) && q.decision==='approved-for-room' &&
-            typeof q.text==='string' && q.text.length>0 && q.text.length<=500 &&
-            q.text.trim()===q.text && !/[\x00-\x1f\x7f]/.test(q.text) && sha(q.text)===q.reviewedTextSha256) ||
-          new Set(review.questions.map(q=>q.ref)).size!==review.questions.length || !inQuestions() || !fresh()) return held()
-      const questions=review.questions.map(q=>({ref:q.ref,sha:q.reviewedTextSha256}))
-      const moderatorDigest=sha(JSON.stringify([review.moderatorAccountRef,review.moderatorSessionRef]))
-      const reviewRef=review.reviewRef
-      // Reread the independent roster after the moderation read; a vanished
-      // or replaced moderator may not authorize a durable room plan.
-      const current=await readGalleryWorkerSpeechBinding(workerScope,payload.worker,workerDeps)
-      if (!current || !current.ready() || !fresh() || !inQuestions() || !reviewFresh() ||
-          current.common.p_binding_sha256!==bound.common.p_binding_sha256 || current.receiptId!==bound.receiptId ||
-          sha(JSON.stringify([current.moderator.accountRef,current.moderator.sessionRef]))!==moderatorDigest) return held()
-      // Atomically seal votes and selected question refs/digests. No partial
-      // plan or renewed authorization after an uncertain response.
-      const {data,error}=await deps.db.rpc('cs_seal_gallery_worker_question_review',{
-        ...bound.common,p_startup_ref:bound.worker.startupRef,p_participant_sid_sha256:bound.worker.participantSidSha256,
-        p_track_sid_sha256:bound.worker.trackSidSha256,p_questions:questions,
-        p_review_ref:reviewRef,p_moderator_sha256:moderatorDigest,p_reviewed_at_ms:verifiedAtMs,
-      })
-      if (error || !exact(data,['compare','questionCount']) || typeof data.compare!=='boolean' ||
-          data.questionCount!==questions.length || !inQuestions() || !fresh() || !reviewFresh()) return held()
-      // Never send raw questions, IDs, counts or rationale to the worker.
+      const plan=await prepareGalleryQuestionPlan(bound,deps.db)
+      if (!plan||!fresh()||!inQuestions()) return held()
       const final=await readGalleryWorkerSpeechBinding(workerScope,payload.worker,workerDeps)
-      if (!final || !final.ready() || !fresh() || !inQuestions() || !reviewFresh() ||
-          final.common.p_binding_sha256!==bound.common.p_binding_sha256 || final.receiptId!==bound.receiptId ||
-          sha(JSON.stringify([final.moderator.accountRef,final.moderator.sessionRef]))!==moderatorDigest) return held()
-      response={cues:[...(data.compare?['tally']:[]),...(questions.length===0?['question-fallback']:
-        questions.length===1?['question-1']:['question-1','question-2'])]}
+      if (!final||!final.ready()||!fresh()||!inQuestions()||
+          final.common.p_binding_sha256!==bound.common.p_binding_sha256||final.receiptId!==bound.receiptId||
+          galleryModeratorDigest(final.moderator)!==galleryModeratorDigest(bound.moderator)) return held()
+      response={cues:[...(plan.compare?['tally']:[]),...(plan.questionCount===0?['question-fallback']:
+        plan.questionCount===1?['question-1']:['question-1','question-2'])]}
     } else if (exact(payload,['action','cue','worker']) && payload.action === 'reserve' && isCue(payload.cue) && proof(payload.worker)) {
       response = await reserveGallerySpeech(scope,payload.cue,protectedDeps(payload.worker))
       if (!response) return held()

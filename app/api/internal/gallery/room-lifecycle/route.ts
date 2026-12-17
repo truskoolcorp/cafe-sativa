@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { AgentDispatchClient, RoomServiceClient } from 'livekit-server-sdk'
-import { authenticateGalleryLifecycleTick, galleryRoomScope, galleryRoomIsAdmissible, tickGalleryRoomLifecycle } from '@/lib/events/gallery-close-look-lifecycle'
+import { authenticateGalleryLifecycleTick, galleryLifecycleResponse, galleryRoomScope, galleryRoomIsAdmissible, tickGalleryRoomLifecycle } from '@/lib/events/gallery-close-look-lifecycle'
 import { galleryRuntimeSourceReaders, readGalleryRuntimeConfig } from '@/lib/events/gallery-close-look-runtime'
 import { resolveProtectedGalleryCloseLookBooking } from '@/lib/events/gallery-close-look-protected-booking'
 import { galleryVoiceOccurrence } from '@/lib/events/gallery-close-look-dispatch'
@@ -9,11 +9,12 @@ import { readProtectedGalleryRoomReadiness } from '@/lib/events/gallery-close-lo
 
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
+export const maxDuration=60
 const held=()=>new Response(null,{status:404,headers:{'Cache-Control':'no-store'}})
 export async function POST(req:Request){
   try{
-    const t=readGalleryRuntimeConfig(process.env)
-    if(!t||process.env.CS_GALLERY_QA_LIFECYCLE_ENABLED!=='true'||!await authenticateGalleryLifecycleTick(req,t.config,process.env.CS_GALLERY_QA_LIFECYCLE_KEY_HEX??'',Date.now))return held()
+    const t=readGalleryRuntimeConfig(process.env),key=process.env.CS_GALLERY_QA_LIFECYCLE_KEY_HEX??''
+    if(!t||process.env.CS_GALLERY_QA_LIFECYCLE_ENABLED!=='true'||!await authenticateGalleryLifecycleTick(req,t.config,key,Date.now))return held()
     const c=t.config,db=createClient(c.databaseUrl,t.dbKey,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}})
     const host=t.lkUrl.replace(/^wss:/,'https:'),opts={failover:false,requestTimeout:8}
     const provider=new RoomServiceClient(host,t.lkKey,t.lkSecret,opts),dispatch=new AgentDispatchClient(host,t.lkKey,t.lkSecret,opts)
@@ -36,8 +37,9 @@ export async function POST(req:Request){
           const latest=await current()
           return latest?readProtectedGalleryRoomReadiness(latest.b,latest.a,{roomService:provider,...readers,now:Date.now}):null
         },worker:{dispatch:async occurrence=>{
-          if(occurrence.key!==c.occurrenceKey||occurrence.room!==c.roomId||!await galleryRoomIsAdmissible(scope,gate)||
-            (await dispatch.listDispatch(c.roomId)).length!==0)throw Error('Gallery dispatch held')
+          const withinOpening=()=>Date.now()>=occurrence.startsAtMs&&Date.now()<occurrence.startsAtMs+120000
+          if(occurrence.key!==c.occurrenceKey||occurrence.room!==c.roomId||!withinOpening()||!await galleryRoomIsAdmissible(scope,gate)||
+            (await dispatch.listDispatch(c.roomId)).length!==0||!await current()||!await galleryRoomIsAdmissible(scope,gate)||!withinOpening())throw Error('Gallery dispatch held')
           const receipt=await dispatch.createDispatch(c.roomId,t.agentName,{deployment:t.agentDeployment,restartPolicy:1})
           const matches=(r:typeof receipt)=>!!r.id&&r.room===c.roomId&&r.agentName===t.agentName&&r.deployment===t.agentDeployment&&r.restartPolicy===1
           const found=await dispatch.listDispatch(c.roomId)
@@ -45,6 +47,6 @@ export async function POST(req:Request){
           return {receiptId:receipt.id}
         }}})
     })
-    return Response.json({status:result},{headers:{'Cache-Control':'no-store'}})
+    return galleryLifecycleResponse(req,key,result)
   }catch{return held()}
 }

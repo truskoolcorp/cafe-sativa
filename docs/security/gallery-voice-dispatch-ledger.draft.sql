@@ -558,3 +558,166 @@ $plan$;
 revoke all on function public.cs_read_gallery_worker_question_plan(text,text,text,uuid,text,text,jsonb)
   from public,anon,authenticated,service_role;
 grant execute on function public.cs_read_gallery_worker_question_plan(text,text,text,uuid,text,text,jsonb) to service_role;
+
+-- One immutable completed moderation review per protected occurrence. Only
+-- the trusted server may seal after verifying the current moderator roster.
+-- No raw guest question, identity, session or private handoff is stored.
+create table public.cs_gallery_worker_question_reviews (
+  occurrence_key text primary key references public.cs_gallery_worker_startups(occurrence_key),
+  review_ref uuid not null unique,
+  moderator_sha256 text not null check (moderator_sha256 ~ '^[0-9a-f]{64}$'),
+  reviewed_at_ms bigint not null,
+  sealed_at_ms bigint not null,
+  questions jsonb not null check (jsonb_typeof(questions)='array' and jsonb_array_length(questions)<=2),
+  check (sealed_at_ms>=reviewed_at_ms and sealed_at_ms-reviewed_at_ms<=30000)
+);
+alter table public.cs_gallery_worker_question_reviews enable row level security;
+revoke all on table public.cs_gallery_worker_question_reviews from public,anon,authenticated,service_role;
+
+-- The dispatch row serializes the tally, all question claims, and the immutable
+-- ordered review. An already-started, ambiguous or partial claim holds.
+create function public.cs_seal_gallery_worker_question_review(
+  p_occurrence_key text,p_receipt_id text,p_binding_sha256 text,p_startup_ref uuid,
+  p_participant_sid_sha256 text,p_track_sid_sha256 text,p_questions jsonb,
+  p_review_ref uuid,p_moderator_sha256 text,p_reviewed_at_ms bigint
+) returns jsonb language plpgsql security definer set search_path=pg_catalog as $review$
+declare
+  current_ms bigint; starts_ms bigint; question jsonb; plan jsonb;
+begin
+  if p_occurrence_key is null or p_occurrence_key !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9]{1,16}$'
+    or p_review_ref is null or p_moderator_sha256 is null or p_moderator_sha256 !~ '^[0-9a-f]{64}$'
+    or p_reviewed_at_ms is null or jsonb_typeof(p_questions) is distinct from 'array' then return null; end if;
+  if jsonb_array_length(p_questions)>2 then return null; end if;
+  if (select count(distinct value->>'ref') from jsonb_array_elements(p_questions))<>jsonb_array_length(p_questions) then return null; end if;
+  for question in select value from jsonb_array_elements(p_questions) loop
+    if jsonb_typeof(question) is distinct from 'object' then return null; end if;
+    if (select count(*) from jsonb_object_keys(question))<>2 or
+      jsonb_typeof(question->'ref') is distinct from 'string' or
+      jsonb_typeof(question->'sha') is distinct from 'string' or
+      question->>'ref' !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' or
+      question->>'sha' !~ '^[0-9a-f]{64}$' then return null; end if;
+  end loop;
+  perform 1 from public.cs_gallery_voice_dispatches where occurrence_key=p_occurrence_key
+    and provider_receipt_id=p_receipt_id for update;
+  if not found or not public.cs_gallery_worker_has_track(p_occurrence_key,p_receipt_id,p_binding_sha256,
+    p_startup_ref,p_participant_sid_sha256,p_track_sid_sha256) then return null; end if;
+  current_ms:=floor(extract(epoch from clock_timestamp())*1000)::bigint;
+  starts_ms:=substring(p_occurrence_key from 38)::bigint;
+  if current_ms<starts_ms+600000 or current_ms>=starts_ms+840000 or
+    p_reviewed_at_ms<starts_ms+600000 or p_reviewed_at_ms>current_ms or current_ms-p_reviewed_at_ms>30000 then return null; end if;
+  if exists(select 1 from public.cs_gallery_worker_question_reviews where occurrence_key=p_occurrence_key or review_ref=p_review_ref)
+    or exists(select 1 from public.cs_gallery_close_look_question_claims where occurrence_key=p_occurrence_key)
+    or exists(select 1 from public.cs_gallery_close_look_speech_claims where occurrence_key=p_occurrence_key
+      and cue in ('tally','question-1','question-2','question-fallback')) then return null; end if;
+  -- Exception aborts the complete transaction; no stranded partial plan.
+  if public.cs_seal_gallery_close_look_ballots(p_occurrence_key) is null then return null; end if;
+  for question in select value from jsonb_array_elements(p_questions) loop
+    if public.cs_claim_gallery_close_look_question(p_occurrence_key,(question->>'ref')::uuid,question->>'sha') is distinct from 'claimed'
+      then raise exception 'gallery review claim held'; end if;
+  end loop;
+  plan:=public.cs_read_gallery_worker_question_plan(p_occurrence_key,p_receipt_id,p_binding_sha256,
+    p_startup_ref,p_participant_sid_sha256,p_track_sid_sha256,p_questions);
+  if plan is null then raise exception 'gallery review plan held'; end if;
+  insert into public.cs_gallery_worker_question_reviews(occurrence_key,review_ref,moderator_sha256,reviewed_at_ms,sealed_at_ms,questions)
+    values(p_occurrence_key,p_review_ref,p_moderator_sha256,p_reviewed_at_ms,current_ms,p_questions);
+  return plan;
+end;
+$review$;
+revoke all on function public.cs_seal_gallery_worker_question_review(text,text,text,uuid,text,text,jsonb,uuid,text,bigint)
+  from public,anon,authenticated,service_role;
+grant execute on function public.cs_seal_gallery_worker_question_review(text,text,text,uuid,text,text,jsonb,uuid,text,bigint) to service_role;
+
+-- Protect a sealed zero-question decision as well as a nonempty one: legacy
+-- claim and tally readers cannot append to the immutable selection.
+create or replace function public.cs_claim_gallery_close_look_question(
+  p_occurrence_key text,
+  p_question_ref uuid,
+  p_reviewed_text_sha256 text
+)
+returns text
+language plpgsql
+security definer
+set search_path = pg_catalog
+as $question$
+declare
+  current_ms bigint;
+  elapsed_ms bigint;
+  prior_hash text;
+begin
+  if p_occurrence_key is null or p_occurrence_key !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9]{1,16}$'
+     or p_question_ref is null or p_reviewed_text_sha256 is null
+     or p_reviewed_text_sha256 !~ '^[0-9a-f]{64}$' then return 'invalid'; end if;
+  perform 1 from public.cs_gallery_voice_dispatches
+    where occurrence_key = p_occurrence_key and provider_receipt_id is not null for update;
+  if not found then return 'unavailable'; end if;
+  current_ms := floor(extract(epoch from clock_timestamp()) * 1000)::bigint;
+  elapsed_ms := current_ms - substring(p_occurrence_key from 38)::bigint;
+  if elapsed_ms < 600000 or elapsed_ms >= 840000 then return 'closed'; end if;
+
+  if exists(select 1 from public.cs_gallery_worker_question_reviews where occurrence_key=p_occurrence_key) then return 'closed'; end if;
+
+  select reviewed_text_sha256 into prior_hash
+    from public.cs_gallery_close_look_question_claims
+    where occurrence_key = p_occurrence_key and question_ref = p_question_ref;
+  if found then
+    if prior_hash = p_reviewed_text_sha256 then return 'already-claimed'; end if;
+    return 'conflict';
+  end if;
+  if (select count(*) from public.cs_gallery_close_look_question_claims
+      where occurrence_key = p_occurrence_key) >= 2 then return 'limit'; end if;
+
+  insert into public.cs_gallery_close_look_question_claims
+    (occurrence_key, question_ref, reviewed_text_sha256, claimed_at_ms)
+    values (p_occurrence_key, p_question_ref, p_reviewed_text_sha256, current_ms);
+  return 'claimed';
+end;
+$question$;
+
+-- Every reserve AND consume checks the sealed ordered selection; a signed
+-- worker cannot bypass the plan by requesting a different question or fallback.
+create function public.cs_gallery_worker_review_allows(p_occurrence_key text,p_receipt_id text,p_binding_sha256 text,
+  p_startup_ref uuid,p_participant_sid_sha256 text,p_track_sid_sha256 text,p_cue text,
+  p_question_ref uuid,p_question_sha256 text)
+returns boolean language plpgsql set search_path=pg_catalog as $allowed$
+declare questions jsonb; plan jsonb; selected jsonb;
+begin
+  if p_cue not in ('tally','question-1','question-2','question-fallback') then return true; end if;
+  select r.questions into questions from public.cs_gallery_worker_question_reviews r where r.occurrence_key=p_occurrence_key;
+  if not found then return false; end if;
+  plan:=public.cs_read_gallery_worker_question_plan(p_occurrence_key,p_receipt_id,p_binding_sha256,
+    p_startup_ref,p_participant_sid_sha256,p_track_sid_sha256,questions);
+  if plan is null then return false; end if;
+  if p_cue='tally' then return (plan->>'compare')::boolean; end if;
+  if p_cue='question-fallback' then return jsonb_array_length(questions)=0; end if;
+  selected:=questions->(case when p_cue='question-1' then 0 else 1 end);
+  return coalesce(selected->>'ref'=p_question_ref::text and selected->>'sha'=p_question_sha256,false);
+end;
+$allowed$;
+revoke all on function public.cs_gallery_worker_review_allows(text,text,text,uuid,text,text,text,uuid,text)
+  from public,anon,authenticated,service_role;
+
+create or replace function public.cs_claim_gallery_worker_speech(p_occurrence_key text,p_receipt_id text,p_cue text,p_speech_sha256 text,
+  p_question_ref uuid,p_question_sha256 text,p_startup_ref uuid,p_binding_sha256 text,p_participant_sid_sha256 text,p_track_sid_sha256 text)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $reserve$
+begin
+  perform 1 from public.cs_gallery_voice_dispatches where occurrence_key=p_occurrence_key and provider_receipt_id=p_receipt_id for update;
+  if not found then return null; end if;
+  if not public.cs_gallery_worker_has_track(p_occurrence_key,p_receipt_id,p_binding_sha256,p_startup_ref,p_participant_sid_sha256,p_track_sid_sha256) then return null; end if;
+  if not public.cs_gallery_worker_review_allows(p_occurrence_key,p_receipt_id,p_binding_sha256,p_startup_ref,
+    p_participant_sid_sha256,p_track_sid_sha256,p_cue,p_question_ref,p_question_sha256) then return null; end if;
+  return public.cs_claim_gallery_close_look_speech(p_occurrence_key,p_receipt_id,p_cue,p_speech_sha256,p_question_ref,p_question_sha256);
+end;
+$reserve$;
+
+create or replace function public.cs_consume_gallery_worker_speech(p_occurrence_key text,p_receipt_id text,p_cue text,p_claim_ref uuid,p_speech_sha256 text,
+  p_question_ref uuid,p_question_sha256 text,p_startup_ref uuid,p_binding_sha256 text,p_participant_sid_sha256 text,p_track_sid_sha256 text)
+returns boolean language plpgsql security definer set search_path=pg_catalog as $consume_bound$
+begin
+  perform 1 from public.cs_gallery_voice_dispatches where occurrence_key=p_occurrence_key and provider_receipt_id=p_receipt_id for update;
+  if not found then return false; end if;
+  if not public.cs_gallery_worker_has_track(p_occurrence_key,p_receipt_id,p_binding_sha256,p_startup_ref,p_participant_sid_sha256,p_track_sid_sha256) then return false; end if;
+  if not public.cs_gallery_worker_review_allows(p_occurrence_key,p_receipt_id,p_binding_sha256,p_startup_ref,
+    p_participant_sid_sha256,p_track_sid_sha256,p_cue,p_question_ref,p_question_sha256) then return false; end if;
+  return public.cs_consume_gallery_close_look_speech(p_occurrence_key,p_receipt_id,p_cue,p_claim_ref,p_speech_sha256,p_question_ref,p_question_sha256);
+end;
+$consume_bound$;

@@ -1,0 +1,35 @@
+name: Gallery integrated worker QA
+on:
+  pull_request:
+    paths:
+      - 'services/zaria-voice-agent/**'
+      - '.github/workflows/gallery-integrated-worker-qa.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: services/zaria-voice-agent
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check -r requirements-gallery-qa.txt
+      - name: Exercise the real SDK and fail-closed cue timeline
+        run: python -m unittest -v test_shared_gallery_audio test_gallery_bridge_client test_gallery_event_runner
+      - name: Exercise bound audio through two real local RTC subscribers
+        run: |
+          docker run --rm -d --network host --name gallery-integrated-qa livekit/livekit-server:v1.9.0 --dev --bind 127.0.0.1
+          trap 'docker rm -f gallery-integrated-qa >/dev/null 2>&1 || true' EXIT
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:7880/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:7880/ >/dev/null
+          python local_gallery_rtc_qa.py || { docker logs gallery-integrated-qa; exit 1; }

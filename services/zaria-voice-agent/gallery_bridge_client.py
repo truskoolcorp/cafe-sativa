@@ -101,6 +101,7 @@ class GallerySpeechBridgeClient:
         self._confirm_attempted = False
         self._worker_proof = None
         self._attached = None
+        self._question_plan_attempted = False
 
     async def _request(self, payload):
         # Dedicated bounded session, no redirects, ambient proxy, cookies,
@@ -215,7 +216,27 @@ class GallerySpeechBridgeClient:
         try:
             attached = await attach_authorized_job(ctx,self._config.occurrence_key,start_ms,now_ms,
                                                   authorize_open=authorize_open)
-            if not self._publish_permitted or not await self._confirm_track(attached.publication.sid):
+            # RTC publish can return before the provider's room-service read
+            # sees the track. Wait once for a real subscriber acknowledgment,
+            # not a second publish or confirmation attempt. This is not an
+            # audible-playback receipt; the server must still verify the track.
+            # https://docs.livekit.io/reference/python/livekit/rtc/track_publication/
+            initial_sid=attached.publication.sid
+            remaining=(start_ms+120_000-now_ms())/1000
+            if remaining<=0:
+                self._held=True
+                await close_failed_attachment()
+                return None
+            try:
+                async with asyncio.timeout(min(3,remaining)):
+                    await attached.publication.wait_for_subscription()
+            except TimeoutError:
+                self._held=True
+                await close_failed_attachment()
+                return None
+            if (not self._publish_permitted or attached.publication.sid!=initial_sid or
+                    now_ms()>=start_ms+120_000 or not await self._confirm_track(initial_sid)
+                    or not attached.bind_confirmed_transport(self._participant_sid,self._worker_proof["trackSid"])):
                 self._held = True
                 await close_failed_attachment()
                 return None
@@ -249,6 +270,27 @@ class GallerySpeechBridgeClient:
         # claim, phase and approved-text hash validation before consumption.
         return result
 
+    async def question_plan(self):
+        """Read one exact authenticated plan. Empty/denied is never fallback."""
+        if self._held or self._active or self._question_plan_attempted or self._worker_proof is None or self._attached is None or not self._attached._transport_current():
+            return None
+        self._question_plan_attempted = True
+        self._active = True
+        try:
+            result = await self._request({"action":"questions","worker":dict(self._worker_proof)})
+            if type(result) is dict and set(result)=={"cues"} and type(result["cues"]) is list:
+                cues=tuple(result["cues"])
+                allowed=(("question-fallback",),("question-1",),("question-1","question-2"))
+                if cues in allowed or any(cues==("tally",)+option for option in allowed):
+                    return cues
+            self._held=True
+            return None
+        except BaseException:
+            self._held=True
+            raise
+        finally:
+            self._active=False
+
     async def consume(self, claim, speech):
         if (self._held or self._worker_proof is None or claim.occurrence_key != self._config.occurrence_key
                 or claim.cue not in self._attempted or claim.cue in self._consume_attempted):
@@ -280,7 +322,7 @@ class GallerySpeechBridgeClient:
             return "held"
         self._active = True
         try:
-            if cue == "first-look" and not await self._wait_opening_audio(audio):
+            if not audio._transport_current() or (cue == "first-look" and not await self._wait_opening_audio(audio)):
                 self._held = True
                 audio.abort()
                 return "held"
@@ -313,7 +355,7 @@ class GallerySpeechBridgeClient:
                     if type(result) is not dict or set(result) != {"ready"} or type(result["ready"]) is not bool:
                         return False
                     if result["ready"]:
-                        return audio._transport_current() and audio.now_ms()<audio.start_ms+90000
+                        return audio._transport_current() and audio.start_ms <= audio.now_ms() < audio.start_ms+90000
                     await asyncio.sleep(2)
         except TimeoutError:
             return False

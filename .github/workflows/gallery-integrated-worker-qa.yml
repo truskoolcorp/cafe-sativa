@@ -25,7 +25,7 @@ jobs:
         env:
           CS_GALLERY_REQUIRE_REAL_SDK_TEST: 'true'
         run: |
-          python -m unittest -v test_shared_gallery_audio test_gallery_bridge_client test_gallery_event_runner test_gallery_worker
+          python -m unittest -v test_shared_gallery_audio test_gallery_bridge_client test_gallery_event_runner test_gallery_worker test_prepare_gallery_qa_context
           guard="$(env -i PATH="$PATH" python gallery_worker.py start 2>&1)" && exit 1
           test "$guard" = "Protected Gallery worker disabled or unconfigured"
       - name: Exercise bound audio through two real local RTC subscribers
@@ -38,3 +38,17 @@ jobs:
           done
           curl -fsS http://127.0.0.1:7880/ >/dev/null
           python local_gallery_rtc_qa.py || { docker logs gallery-integrated-qa; exit 1; }
+      - name: Build Gallery-only container and verify isolated startup
+        run: |
+          context="$RUNNER_TEMP/gallery-context-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          python prepare_gallery_qa_context.py "$context"
+          docker build --tag gallery-protected-qa:verify "$context"
+          test "$(docker image inspect --format '{{.Config.User}}' gallery-protected-qa:verify)" = 10001:10001
+          guard="$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges gallery-protected-qa:verify 2>&1)" && exit 1
+          test "$guard" = "Protected Gallery worker disabled or unconfigured"
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,source=$PWD/test_gallery_worker.py,target=/app/test_gallery_worker.py,readonly" \
+            -e CS_GALLERY_REQUIRE_REAL_SDK_TEST=true --entrypoint python gallery-protected-qa:verify \
+            -m unittest -v test_gallery_worker
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --entrypoint python gallery-protected-qa:verify -c 'import os, json, hashlib, pathlib, dialogue, core, shared_gallery_audio; assert os.getuid() == 10001; p = pathlib.Path("/app"); m = json.loads((p/"source-manifest.json").read_text()); assert {x.name for x in p.iterdir()} == set(m)-{"Dockerfile"}|{"source-manifest.json"}; assert all(hashlib.sha256((p/n).read_bytes()).hexdigest()==h for n,h in m.items() if n!="Dockerfile"); print("Gallery image: non-root, exact source hashes, no extra files")'

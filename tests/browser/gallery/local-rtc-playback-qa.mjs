@@ -138,7 +138,9 @@ try{
   const {tickets}=await stage('tickets');assert.equal(tickets.length,2);assert.notEqual(tickets[0],tickets[1])
   // Trust only the ephemeral fixture's public key, not arbitrary certificate
   // failures in Chromium. There is no hosted certificate exception.
-  browser=await chromium.launch({headless:true,args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost',`--ignore-certificate-errors-spki-list=${trustPin}`]})
+  // Chromium's wildcard resolver also maps numeric IP hosts. Explicitly
+  // exempt only the fixture's loopback address; all remote names remain held.
+  browser=await chromium.launch({headless:true,args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',`--ignore-certificate-errors-spki-list=${trustPin}`]})
   const [a,b]=await Promise.all([guest(1,tickets[0]),guest(2,tickets[1])])
   assert.equal(a.count('audio-ready')+b.count('audio-ready'),0)
   child.stdin.write('join\n');binding=(await stage('sealed')).binding

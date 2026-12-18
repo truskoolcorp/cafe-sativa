@@ -87,7 +87,7 @@ const errors=[]
 // The real interaction request handler authenticates the exact fixture token,
 // validates its claims, routes actions and gates responses. Authentication and
 // DB remain fixtures; provider binding uses real loopback service readbacks.
-let phase='first-look';const ballots=new Map(),questions=new Map();let acknowledged=false
+let phase='first-look';const ballots=new Map(),questions=new Map();let acknowledged=false,departOnHandoffRead=null
 const privateQuestion='Fixture private question about accessibility.'
 const handoff={ref:'339fc640-80d0-472a-9d92-ea2d1bcd8f81',sha:createHash('sha256').update(privateQuestion).digest('hex'),text:privateQuestion}
 async function guest(index,ticket,role='guest'){
@@ -150,7 +150,12 @@ async function guest(index,ticket,role='guest'){
             }
             if(action==='handoff-read'){
               assert.equal(role,'moderator');assert.equal(phase,'questions');assert.equal(questions.get(1),handoff.text)
-              return [{...handoff,acknowledged}]
+              const rows=[{...handoff,acknowledged}]
+              // A real participant can depart while the private DB read is
+              // outstanding. Do not return the materialized rows until the
+              // independent provider snapshot proves that this happened.
+              if(departOnHandoffRead){const depart=departOnHandoffRead;departOnHandoffRead=null;await depart()}
+              return rows
             }
             if(action==='handoff-ack'){
               assert.equal(role,'moderator');assert.equal(phase,'questions');assert.equal(acknowledged,false)
@@ -277,12 +282,27 @@ try{
   await a.page.locator('#mute').check();assert.equal(await a.page.locator('#audio audio').count(),0)
   assert.equal(await b.page.locator('#audio audio').count(),1)
   b.revoke();await b.page.locator('#activity-refresh').click();await b.page.waitForFunction(()=>!document.querySelector('#audio audio'))
-  await a.page.evaluate(()=>window.galleryFixtureAnalysis.ctx.close());await a.page.locator('#leave').click();await a.ctx.close()
-  const departDeadline=Date.now()+5000
-  while((await roomService.listParticipants(roomName)).some(p=>p.identity===identities[0])&&Date.now()<departDeadline)await wait(50)
-  assert.ok(!(await roomService.listParticipants(roomName)).some(p=>p.identity===identities[0]))
+  // The ordinary preceding read succeeded; the exact sealed provider roster
+  // must still match before this new request. Trigger the actual viewer's
+  // departure only after private rows have been fetched, not before RPC.
+  assert.ok(galleryProviderRosterMatches(await roomService.listParticipants(roomName),providerRoster,providerWorker))
   const previousReads=m.rpcCount('handoff-read')
-  assert.deepEqual(await m.attempt({action:'handoff-read'}),{status:404,text:''});assert.equal(m.rpcCount('handoff-read'),previousReads)
+  let departureObserved=false
+  departOnHandoffRead=async()=>{
+    await a.page.evaluate(()=>window.galleryFixtureAnalysis.ctx.close());await a.page.locator('#leave').click();await a.ctx.close()
+    const departDeadline=Date.now()+5000
+    while((await roomService.listParticipants(roomName)).some(p=>p.identity===identities[0])&&Date.now()<departDeadline)await wait(50)
+    const remaining=await roomService.listParticipants(roomName)
+    assert.ok(!remaining.some(p=>p.identity===identities[0]))
+    // The host and remaining participants stay present: only the exact
+    // admitted roster mismatch should cause the post-read response hold.
+    assert.deepEqual(remaining.map(p=>p.identity).sort(),[providerWorker.identity,...identities.slice(1)].sort())
+    departureObserved=true
+  }
+  assert.deepEqual(await m.attempt({action:'handoff-read'}),{status:404,text:''})
+  assert.equal(departureObserved,true);assert.equal(departOnHandoffRead,null);assert.equal(m.rpcCount('handoff-read'),previousReads+1)
+  console.log('Gallery loopback RTC: actual viewer departure during private handoff read held fetched text with exactly one RPC and empty 404.')
+  assert.deepEqual(await m.attempt({action:'handoff-read'}),{status:404,text:''});assert.equal(m.rpcCount('handoff-read'),previousReads+1)
   console.log('Gallery loopback RTC: actual provider participant departure blocked a subsequent private handoff before RPC.')
   await b.page.evaluate(()=>window.galleryFixtureAnalysis.ctx.close());await b.page.locator('#leave').click();await b.ctx.close()
   await m.page.locator('#leave').click();await m.ctx.close()

@@ -6,21 +6,51 @@ import {createRequire} from 'node:module'
 import {readFile} from 'node:fs/promises'
 import {spawn} from 'node:child_process'
 import {createInterface} from 'node:readline'
+import {createServer} from 'node:https'
+import {request as httpRequest} from 'node:http'
+import {connect as tcpConnect} from 'node:net'
 import {galleryAudienceDocument,galleryViewerHeaders} from '../../../lib/events/gallery-close-look-viewer.ts'
 import {GALLERY_VIEWER_CLIENT} from '../../../lib/events/gallery-close-look-viewer-client.ts'
 
 const {chromium}=createRequire(import.meta.url)('playwright')
-const origin='https://127.0.0.1:7881',rtcOrigin='ws://127.0.0.1:7880',rtcHttp='http://127.0.0.1:7880'
+const origin='https://127.0.0.1:7881',rtcOrigin='wss://127.0.0.1:7881'
 const config={origin,databaseUrl:origin+'/fixture-db',anonKey:'fixture-only',livekitUrl:rtcOrigin,interactionEnabled:true}
 const nonce='galleryLoopbackFixture'
 const sdk=await readFile(new URL('../../../node_modules/livekit-client/dist/livekit-client.umd.js',import.meta.url),'utf8')
 const artworkBytes=Buffer.from('UklGRh4AAABXRUJQVlA4TBEAAAAvAUAAAAdQqOIVpf+BiOh/AAA=','base64')
 const artwork={path:'/gallery/where-the-brass-meets-the-tide-display.webp',sha256:createHash('sha256').update(artworkBytes).digest('hex'),
   title:'Where the Brass Meets the Tide',credit:'Café Sativa Studio',description:'A brass saxophone at an open window, with the last light of sunset on the water.'}
-// Only the fixture uses the local HTTP/WebSocket server. Production CSP,
-// origin, SDK source and runtime configuration are unchanged.
+// Exercise the production HTTPS/WSS CSP unchanged. The loopback-only TLS
+// proxy preserves native WebSocket handshakes (including failed upgrades and
+// SDK version fallback), unlike a Playwright WebSocket message relay.
 const headers=galleryViewerHeaders(nonce,config)
-headers['Content-Security-Policy']=headers['Content-Security-Policy'].replace(`connect-src 'self' ${config.databaseUrl} ${rtcOrigin} ${rtcOrigin}`,`connect-src 'self' ${config.databaseUrl} ${rtcOrigin} ${rtcHttp}`)
+const endpoints=[];const sockets=new Set()
+const isRTC=path=>path==='/rtc'||path.startsWith('/rtc/')
+const acceptedRTC=url=>url.origin===rtcOrigin&&isRTC(url.pathname)
+const proxy=createServer({key:await readFile(process.env.GALLERY_FIXTURE_TLS_KEY),cert:await readFile(process.env.GALLERY_FIXTURE_TLS_CERT)},(req,res)=>{
+  const path=new URL(req.url,origin).pathname
+  if(!isRTC(path)){res.writeHead(404).end();return}
+  const entry={kind:'http',path,status:null};endpoints.push(entry)
+  const upstream=httpRequest({hostname:'127.0.0.1',port:7880,path:req.url,method:req.method,headers:req.headers},answer=>{
+    entry.status=answer.statusCode;res.writeHead(answer.statusCode,answer.headers);answer.pipe(res)
+  });upstream.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end()});req.pipe(upstream)
+})
+proxy.on('connection',socket=>{sockets.add(socket);socket.once('close',()=>sockets.delete(socket))})
+proxy.on('upgrade',(req,socket,head)=>{
+  const path=new URL(req.url,origin).pathname
+  if(!isRTC(path)){socket.destroy();return}
+  const entry={kind:'upgrade',path,status:null};endpoints.push(entry)
+  socket.pause();const upstream=tcpConnect(7880,'127.0.0.1')
+  upstream.once('data',bytes=>{const status=/^HTTP\/1\.[01] (\d{3})/.exec(bytes.toString('latin1',0,32));entry.status=status?Number(status[1]):null})
+  upstream.once('connect',()=>{
+    const fields=[];for(let i=0;i<req.rawHeaders.length;i+=2)fields.push(req.rawHeaders[i]+': '+req.rawHeaders[i+1])
+    upstream.write(`${req.method} ${req.url} HTTP/${req.httpVersion}\r\n${fields.join('\r\n')}\r\n\r\n`)
+    if(head.length)upstream.write(head)
+    socket.pipe(upstream).pipe(socket);socket.resume()
+  })
+  upstream.on('error',()=>socket.destroy());socket.on('error',()=>upstream.destroy());socket.once('close',()=>upstream.destroy());upstream.once('close',()=>socket.destroy())
+})
+await new Promise((resolve,reject)=>{proxy.once('error',reject);proxy.listen(7881,'127.0.0.1',resolve)})
 
 const child=spawn('python',['-u','services/zaria-voice-agent/local_gallery_browser_qa.py'],{
   stdio:['pipe','pipe','inherit'],env:{PATH:process.env.PATH,PYTHONUNBUFFERED:'1'}})
@@ -36,16 +66,18 @@ async function stage(name){
 }
 const errors=[]
 async function guest(index,ticket){
-  const ctx=await browser.newContext({serviceWorkers:'block'})
-  await ctx.routeWebSocket('**/*',ws=>{const target=new URL(ws.url());if(target.origin===rtcOrigin&&(target.pathname==='/rtc'||target.pathname.startsWith('/rtc/')))ws.connectToServer();else{errors.push('unexpected websocket');ws.close()}})
+  // The one-use self-signed fixture cert is accepted only in these contexts;
+  // never proxy or intercept the permitted signaling socket itself.
+  const ctx=await browser.newContext({serviceWorkers:'block',ignoreHTTPSErrors:true})
+  await ctx.routeWebSocket(url=>!acceptedRTC(url),ws=>{errors.push('unexpected websocket');ws.close()})
   const page=await ctx.newPage()
   const access='e30.'+Buffer.from(JSON.stringify({iss:config.databaseUrl+'/auth/v1',role:'authenticated',aud:'authenticated',
     sub:`339fc640-80d0-472a-9d92-ea2d1bcd8f5${index}`,session_id:`339fc640-80d0-472a-9d92-ea2d1bcd8f6${index}`,exp:Math.floor(Date.now()/1000)+600})).toString('base64url')+'.sig'
   const calls=[];let revoked=false
-  page.on('pageerror',e=>errors.push(e.message))
+  page.on('pageerror',()=>errors.push('viewer page error'))
   await ctx.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url())
-    if(url.origin===rtcHttp&&url.pathname.startsWith('/rtc/'))return route.continue()
+    if(url.origin===origin&&isRTC(url.pathname))return route.continue()
     if(url.origin!==origin){errors.push('unexpected HTTP origin');return route.abort()}
     const json=(body,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)})
     if(url.pathname==='/fixture')return route.fulfill({status:200,headers,body:galleryAudienceDocument(nonce,config,GALLERY_VIEWER_CLIENT)})
@@ -67,7 +99,8 @@ async function guest(index,ticket){
   await page.goto(origin+'/fixture')
   await page.locator('#email').fill(`guest${index}@example.invalid`);await page.locator('#password').fill('synthetic-only')
   await page.locator('#signin').click();await page.locator('#join').click()
-  await page.waitForFunction(()=>!document.querySelector('#enable-audio').disabled,{},{timeout:15000})
+  try{await page.waitForFunction(()=>!document.querySelector('#enable-audio').disabled,{},{timeout:30000})}
+  catch{throw Error('guest '+index+' admission: '+JSON.stringify({status:await page.locator('#status').textContent(),actions:calls.map(c=>c.action),endpoints,errors}))}
   assert.equal(await page.locator('#audio audio').count(),0)
   return {ctx,page,revoke:()=>{revoked=true},count:action=>calls.filter(c=>c.action===action).length}
 }
@@ -115,6 +148,8 @@ try{
   console.log('Gallery loopback RTC: real pinned browser SDK ×2 and Python shared audio track passed silent readiness, non-silent PCM, one cue, mute and withdrawn lease; synthetic auth only.')
 }finally{
   if(browser)await browser.close()
+  for(const socket of sockets)socket.destroy()
+  await new Promise(resolve=>proxy.close(resolve))
   if(exitCode===null){child.stdin.destroy();child.kill('SIGTERM')}
   lineReader.close()
 }

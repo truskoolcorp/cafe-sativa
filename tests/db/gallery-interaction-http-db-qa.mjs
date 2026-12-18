@@ -39,12 +39,18 @@ function seed(n,elapsed){
     insert into public.cs_gallery_worker_startups(occurrence_key,provider_receipt_id,binding_sha256,claimed_at_ms,expires_at_ms,published_permit_at_ms,participant_sid_sha256,track_sid_sha256,track_confirmed_at_ms) values(${k},${r},'${binding}',${starts},${starts+120000},${starts+1000},'${participant}','${track}',${starts+2000});`)
   return {scope,k,a,r,starts,receipt,occurrenceKey}
 }
-function client(f,actor,{onRead=()=>{}}={}){
+function client(f,actor,{onRead=()=>{},onBinding=()=>{}}={}){
   const exp=Math.floor(Date.now()/1000)+600
   const token='e30.'+Buffer.from(JSON.stringify({sub:actor.account,session_id:actor.session,iss:databaseUrl+'/auth/v1',role:'authenticated',aud:'authenticated',exp})).toString('base64url')+'.fixture'
   const calls=[],errors=[]
   const deps={now:Date.now,verifyUser:async jwt=>jwt===token?actor.account:null,
-    verifyBinding:async(who,p)=>who.account===actor.account&&who.session===actor.session&&p.identity==='http-'+actor.id&&p.sid==='PA_http_'+actor.id&&p.role===actor.role&&p.receiptId===f.receipt?artwork:null,
+    verifyBinding:async(who,p)=>{
+      if(who.account!==actor.account||who.session!==actor.session||p.identity!=='http-'+actor.id||p.sid!=='PA_http_'+actor.id||p.role!==actor.role||p.receiptId!==f.receipt)return null
+      // Model an authorization change while the independent provider lookup
+      // is outstanding, after context was read and before the mutation RPC.
+      onBinding(p)
+      return artwork
+    },
     access:async(action,who,proof,input)=>{
       calls.push(action)
       try{
@@ -80,6 +86,19 @@ await denied(one,{action:'handoff-read'});assert.ok(!one.calls.includes('handoff
 const counts=JSON.parse(db(`select jsonb_build_object('ballots',(select count(*) from public.cs_gallery_close_look_ballots where occurrence_key=${first.k}),'questions',(select count(*) from public.cs_gallery_question_inbox where occurrence_key=${first.k}),'observations',(select count(*) from public.cs_gallery_opening_audio_observations where approval_ref=${first.a}));`))
 assert.deepEqual(counts,{ballots:2,questions:1,observations:2})
 
+// Provider success must not authorize a stale database context. Make actual
+// isolated Auth/admission changes during the provider-I/O boundary; each
+// write must be denied by the second SQL call, not merely the HTTP adapter.
+const race=seed(3,30000),guestOne=actors[0],guestTwo=actors[1]
+const expires=client(race,guestOne,{onBinding:()=>db(`update auth.sessions set not_after=clock_timestamp()-interval '1 second' where id=${quote(guestOne.session)};`)})
+await denied(expires,vote);assert.deepEqual(expires.calls,['context','vote'])
+db(`update auth.sessions set not_after=clock_timestamp()+interval '20 minutes' where id=${quote(guestOne.session)};`)
+const replaced=client(race,guestTwo,{onBinding:()=>db(`update public.cs_gallery_runtime_admissions set provider_sid='PA_replacement' where approval_ref=${race.a} and account_id=${quote(guestTwo.account)};`)})
+await denied(replaced,question);assert.deepEqual(replaced.calls,['context','question'])
+const revoked=client(race,guestOne,{onBinding:()=>db(`update public.cs_gallery_runtime_admissions set revoked_at_ms=floor(extract(epoch from clock_timestamp())*1000)::bigint where approval_ref=${race.a} and account_id=${quote(guestOne.account)};`)})
+await denied(revoked,observed);assert.deepEqual(revoked.calls,['context','audio-ready'])
+assert.deepEqual(JSON.parse(db(`select jsonb_build_object('ballots',(select count(*) from public.cs_gallery_close_look_ballots where occurrence_key=${race.k}),'questions',(select count(*) from public.cs_gallery_question_inbox where occurrence_key=${race.k}),'observations',(select count(*) from public.cs_gallery_opening_audio_observations where approval_ref=${race.a}));`)),{ballots:0,questions:0,observations:0})
+
 // Separate occurrence, fixed real DB clock in the questions phase. Historical
 // fixture intake is seeded as owner; the actual review, read and ack use RPCs.
 const late=seed(2,620000),questionRef=uuid(31),privateText='Fixture private accessibility question',sha=digest(privateText)
@@ -105,4 +124,4 @@ const racing=client(late,moderator,{onRead:rows=>{
 await denied(racing,{action:'handoff-read'});assert.deepEqual(racing.calls,['context','handoff-read','context'])
 await denied(mod,{action:'handoff-read'})
 assert.equal(db(`select count(*) from public.cs_gallery_question_private_handoffs where occurrence_key=${late.k} and acknowledged_at_ms is not null;`),'1')
-console.log('HTTP + disposable PostgreSQL: 2 unique ballots, 1 question, 2 observations, 1 acknowledged private handoff; rival role, retries and revocation held. Auth and provider adapters synthetic; not hosted proof.')
+console.log('HTTP + disposable PostgreSQL: 2 unique ballots, 1 question, 2 observations, 1 acknowledged private handoff; rival role, retries, revocation and three mid-provider stale writes held without ledger mutations. Auth and provider adapters synthetic; not hosted proof.')

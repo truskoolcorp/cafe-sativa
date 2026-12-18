@@ -110,6 +110,18 @@ begin
   assert public.cs_read_gallery_worker_question_answer(k,r,b,s,p,t,m,'question-2') is null;
   assert public.cs_read_gallery_worker_question_answer(k,r,b,s,p,t,m,'question-1')=
     jsonb_build_object('ref',q,'sha',h,'answer','Verified observation.','answerSha',answer_sha);
+  -- Even an exactly reviewed question cannot narrate without a consumed opening.
+  assert public.cs_claim_gallery_worker_speech(k,r,'question-1',answer_sha,q,h,s,b,p,t) is null;
+  reset role;
+  -- Only the disposable fixture owner may reconstruct prior opening consumption;
+  -- the protected runtime itself requires fresh signed audience and moderator evidence.
+  foreach key in array array[k,e] loop
+    start_ms:=substring(key from 38)::bigint;
+    insert into public.cs_gallery_close_look_speech_claims
+      (occurrence_key,cue,provider_receipt_id,speech_sha256,claimed_at_ms,expires_at_ms,consumed_at_ms)
+      values(key,'first-look',r,h,start_ms+1000,start_ms+120000,start_ms+2000);
+  end loop;
+  set local role service_role;
   assert public.cs_claim_gallery_worker_speech(k,r,'question-1',h,q,h,s,b,p,t) is null;
   assert public.cs_claim_gallery_worker_speech(k,r,'question-fallback',h,null,null,s,b,p,t) is null;
   claim:=public.cs_claim_gallery_worker_speech(k,r,'question-1',answer_sha,q,h,s,b,p,t);

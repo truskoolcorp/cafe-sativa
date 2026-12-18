@@ -8,6 +8,7 @@ on:
       - 'app/api/internal/gallery/audience-interaction/route.ts'
       - '.github/workflows/gallery-protected-lifecycle-run.yml'
       - 'tests/gallery-close-look*.mjs'
+      - 'tests/db/gallery-interaction-http-db-qa.mjs'
       - 'services/zaria-voice-agent/gallery_bridge_client.py'
       - 'services/zaria-voice-agent/test_gallery_bridge_client.py'
       - 'tests/gallery-close-look*.sql'
@@ -317,6 +318,7 @@ jobs:
           db < tests/gallery-close-look-admission.fixture.sql
           db < tests/gallery-close-look-lifecycle.fixture.sql
           db < tests/gallery-close-look-interaction.fixture.sql
+          GALLERY_DISPOSABLE_DB=gallery_dispatch_fixture node tests/db/gallery-interaction-http-db-qa.mjs
           db < tests/gallery-close-look-close-evidence.fixture.sql
           pids=()
           for attempt in {1..8}; do

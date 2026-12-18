@@ -1,0 +1,33 @@
+name: Kitchen and Bar card production fixture
+on:
+  pull_request:
+    paths:
+      - 'app/events/kitchen-and-bar/**'
+      - 'lib/events/kitchen-bar-series.ts'
+      - 'lib/content/room-recipes.ts'
+      - 'components/events/HospitalityRoom.tsx'
+      - 'components/ui/button.tsx'
+      - 'lib/utils.ts'
+      - 'public/rooms/andromeda-kitchen-host.webp'
+      - 'public/rooms/laviche-bar-host.webp'
+      - 'next.config.js'
+      - 'tsconfig.json'
+      - 'package*.json'
+      - 'tests/kitchen-bar-card-production.cjs'
+      - '.github/workflows/kitchen-bar-card-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  card-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Build isolated card and verify production trace and HTTP renders
+        run: node tests/kitchen-bar-card-production.cjs

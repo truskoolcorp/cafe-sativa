@@ -1,7 +1,7 @@
 // The pinned browser LiveKit SDK and real Python Gallery audio transport
 // meet in a loopback-only local room. Auth, booking, and permits are fixtures.
 import assert from 'node:assert/strict'
-import {createHash} from 'node:crypto'
+import {createHash,X509Certificate} from 'node:crypto'
 import {createRequire} from 'node:module'
 import {readFile} from 'node:fs/promises'
 import {spawn} from 'node:child_process'
@@ -25,11 +25,18 @@ const artwork={path:'/gallery/where-the-brass-meets-the-tide-display.webp',sha25
 // proxy preserves native WebSocket handshakes (including failed upgrades and
 // SDK version fallback), unlike a Playwright WebSocket message relay.
 const headers=galleryViewerHeaders(nonce,config)
-const endpoints=[];const sockets=new Set()
+const endpoints=[];const sockets=new Set();const tlsFailures=[]
 const isRTC=path=>path==='/rtc'||path.startsWith('/rtc/')
 const acceptedRTC=url=>url.origin===rtcOrigin&&isRTC(url.pathname)
-const proxy=createServer({key:await readFile(process.env.GALLERY_FIXTURE_TLS_KEY),cert:await readFile(process.env.GALLERY_FIXTURE_TLS_CERT)},(req,res)=>{
+const certificate=await readFile(process.env.GALLERY_FIXTURE_TLS_CERT)
+const trustPin=createHash('sha256').update(new X509Certificate(certificate).publicKey.export({type:'spki',format:'der'})).digest('base64')
+const proxy=createServer({key:await readFile(process.env.GALLERY_FIXTURE_TLS_KEY),cert:certificate},(req,res)=>{
   const path=new URL(req.url,origin).pathname
+  // Real TLS navigation and static responses, not Playwright fulfilled HTML.
+  if(req.method==='GET'&&path==='/fixture'){res.writeHead(200,headers).end(galleryAudienceDocument(nonce,config,GALLERY_VIEWER_CLIENT));return}
+  if(req.method==='GET'&&path==='/internal/gallery/audience/sdk'){res.writeHead(200,{'Content-Type':'application/javascript','X-Content-Type-Options':'nosniff','Cache-Control':'no-store'}).end(sdk);return}
+  if(req.method==='GET'&&path===artwork.path){res.writeHead(200,{'Content-Type':'image/webp','Cache-Control':'no-store'}).end(artworkBytes);return}
+  if(req.method==='GET'&&path==='/favicon.ico'){res.writeHead(204).end();return}
   if(!isRTC(path)){res.writeHead(404).end();return}
   const entry={kind:'http',path,status:null};endpoints.push(entry)
   const upstream=httpRequest({hostname:'127.0.0.1',port:7880,path:req.url,method:req.method,headers:req.headers},answer=>{
@@ -37,6 +44,7 @@ const proxy=createServer({key:await readFile(process.env.GALLERY_FIXTURE_TLS_KEY
   });upstream.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end()});req.pipe(upstream)
 })
 proxy.on('connection',socket=>{sockets.add(socket);socket.once('close',()=>sockets.delete(socket))})
+proxy.on('tlsClientError',error=>tlsFailures.push(typeof error.code==='string'?error.code:'TLS_ERROR'))
 proxy.on('upgrade',(req,socket,head)=>{
   const path=new URL(req.url,origin).pathname
   if(!isRTC(path)){socket.destroy();return}
@@ -67,24 +75,26 @@ async function stage(name){
 }
 const errors=[]
 async function guest(index,ticket){
-  // The one-use self-signed fixture cert is accepted only in these contexts;
-  // never proxy or intercept the permitted signaling socket itself.
-  const ctx=await browser.newContext({serviceWorkers:'block',ignoreHTTPSErrors:true})
-  await ctx.routeWebSocket(url=>!acceptedRTC(url),ws=>{errors.push('unexpected websocket');ws.close()})
+  // Do not register routeWebSocket at all: Playwright may install a global
+  // message relay even when a socket fails to match a predicate. The real
+  // browser performs TLS and signaling directly; CSP permits only loopback.
+  const ctx=await browser.newContext({serviceWorkers:'block'})
   const page=await ctx.newPage()
+  const native=[];const cdp=await ctx.newCDPSession(page);await cdp.send('Network.enable')
+  cdp.on('Network.webSocketCreated',e=>{const u=new URL(e.url);native.push({kind:'ws-created',path:acceptedRTC(u)?u.pathname:'unexpected'});if(!acceptedRTC(u)){errors.push('unexpected websocket');void ctx.close()}})
+  cdp.on('Network.webSocketHandshakeResponseReceived',e=>native.push({kind:'ws-response',status:e.response.status}))
+  cdp.on('Network.webSocketFrameError',()=>native.push({kind:'ws-error'}))
+  page.on('requestfailed',r=>{const code=r.failure()?.errorText?.match(/net::ERR_[A-Z_]+/)?.[0];if(code)native.push({kind:'request-failed',code})})
+  page.on('console',m=>{if(m.type()==='error'&&/Content Security Policy/i.test(m.text()))native.push({kind:'csp-block'})})
   const access='e30.'+Buffer.from(JSON.stringify({iss:config.databaseUrl+'/auth/v1',role:'authenticated',aud:'authenticated',
     sub:`339fc640-80d0-472a-9d92-ea2d1bcd8f5${index}`,session_id:`339fc640-80d0-472a-9d92-ea2d1bcd8f6${index}`,exp:Math.floor(Date.now()/1000)+600})).toString('base64url')+'.sig'
   const calls=[];let revoked=false
   page.on('pageerror',()=>errors.push('viewer page error'))
   await ctx.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url())
-    if(url.origin===origin&&isRTC(url.pathname))return route.continue()
     if(url.origin!==origin){errors.push('unexpected HTTP origin');return route.abort()}
+    if(isRTC(url.pathname)||['/fixture','/favicon.ico','/internal/gallery/audience/sdk',artwork.path].includes(url.pathname))return route.continue()
     const json=(body,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)})
-    if(url.pathname==='/fixture')return route.fulfill({status:200,headers,body:galleryAudienceDocument(nonce,config,GALLERY_VIEWER_CLIENT)})
-    if(url.pathname==='/favicon.ico')return route.fulfill({status:204,body:''})
-    if(url.pathname==='/internal/gallery/audience/sdk')return route.fulfill({status:200,contentType:'application/javascript',body:sdk})
-    if(url.pathname===artwork.path)return route.fulfill({status:200,contentType:'image/webp',body:artworkBytes})
     if(url.pathname==='/fixture-db/auth/v1/token')return json({access_token:access,refresh_token:'fixture-refresh'})
     if(url.pathname==='/fixture-db/auth/v1/logout')return json({})
     if(url.pathname==='/api/internal/gallery/audience-admission'||url.pathname==='/api/internal/gallery/audience-interaction'){
@@ -98,10 +108,11 @@ async function guest(index,ticket){
     errors.push('unexpected fixture request '+url.pathname);return route.abort()
   })
   await page.goto(origin+'/fixture')
+  assert.deepEqual(await page.evaluate(()=>({secure:isSecureContext,rtc:typeof RTCPeerConnection,sdk:typeof window.LivekitClient?.Room})),{secure:true,rtc:'function',sdk:'function'})
   await page.locator('#email').fill(`guest${index}@example.invalid`);await page.locator('#password').fill('synthetic-only')
   await page.locator('#signin').click();await page.locator('#join').click()
-  try{await page.waitForFunction(()=>!document.querySelector('#enable-audio').disabled,{},{timeout:30000})}
-  catch{throw Error('guest '+index+' admission: '+JSON.stringify({status:await page.locator('#status').textContent(),actions:calls.map(c=>c.action),endpoints,errors}))}
+  try{await page.waitForFunction(()=>!document.querySelector('#enable-audio').disabled||/held|disconnected|timed out/i.test(document.querySelector('#status').textContent),{},{timeout:30000});assert.equal(await page.locator('#enable-audio').isEnabled(),true)}
+  catch{throw Error('guest '+index+' admission: '+JSON.stringify({status:await page.locator('#status').textContent(),actions:calls.map(c=>c.action),endpoints,tlsFailures,native,errors}))}
   assert.equal(await page.locator('#audio audio').count(),0)
   return {ctx,page,revoke:()=>{revoked=true},count:action=>calls.filter(c=>c.action===action).length}
 }
@@ -125,7 +136,9 @@ async function observe(g){
 }
 try{
   const {tickets}=await stage('tickets');assert.equal(tickets.length,2);assert.notEqual(tickets[0],tickets[1])
-  browser=await chromium.launch({headless:true,args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost']})
+  // Trust only the ephemeral fixture's public key, not arbitrary certificate
+  // failures in Chromium. There is no hosted certificate exception.
+  browser=await chromium.launch({headless:true,args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost',`--ignore-certificate-errors-spki-list=${trustPin}`]})
   const [a,b]=await Promise.all([guest(1,tickets[0]),guest(2,tickets[1])])
   assert.equal(a.count('audio-ready')+b.count('audio-ready'),0)
   child.stdin.write('join\n');binding=(await stage('sealed')).binding

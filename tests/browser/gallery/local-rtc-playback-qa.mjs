@@ -13,6 +13,9 @@ import {galleryAudienceDocument,galleryViewerHeaders} from '../../../lib/events/
 import {GALLERY_VIEWER_CLIENT} from '../../../lib/events/gallery-close-look-viewer-client.ts'
 import {handleGalleryInteraction} from '../../../lib/events/gallery-close-look-interaction.ts'
 import {galleryProviderRoster,galleryProviderRosterMatches} from '../../../lib/events/gallery-close-look-provider-roster.ts'
+import {readProtectedGalleryRoomReadiness} from '../../../lib/events/gallery-close-look-roster.ts'
+import {readyDuringGalleryEvent} from '../../../lib/events/gallery-close-look-opening.ts'
+import {galleryVoiceOccurrence} from '../../../lib/events/gallery-close-look-dispatch.ts'
 import {RoomServiceClient} from 'livekit-server-sdk'
 
 const {chromium}=createRequire(import.meta.url)('playwright')
@@ -72,7 +75,22 @@ const messages=[];let exitCode=null,browser=null,binding=null
 const roomService=new RoomServiceClient('http://127.0.0.1:7880','devkey','secret')
 const identities=['browser-guest-one','browser-guest-two','browser-fixture-moderator']
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
-let roomName,providerRoomSid,providerRoster,providerWorker
+let roomName,providerRoomSid,providerRoster,providerWorker,booking,approval,occurrence
+const fixtureActors=new Map()
+// Synthetic admission/capacity records are deliberately bound to the exact
+// real first provider snapshot, not regenerated from a changed roster.
+const readReadiness=(changeAdmissions=rows=>rows,changeCapacity=value=>value)=>readProtectedGalleryRoomReadiness(booking,approval,{
+  now:Date.now,roomService,
+  readAdmissions:async room=>{assert.equal(room,roomName);return changeAdmissions(identities.map(identity=>{
+    const actor=fixtureActors.get(identity)
+    return {...actor,providerIdentity:identity,providerSid:providerRoster.get(identity),approvalRef:approval.approvalRef,
+      occurrenceKey:occurrence.key,roomId:roomName,authenticated:true,verifiedAtMs:Date.now(),
+      authorizedFromMs:approval.doorsAtMs,authorizedUntilMs:approval.closesAtMs+1000}
+  }))},
+  readCapacity:async key=>{assert.equal(key,occurrence.key);return changeCapacity({reservationRef:'local-fixture-capacity',
+    occurrenceKey:key,workerVersion:approval.workerVersion,reservedUntilMs:approval.closesAtMs+1000,
+    withinExistingAllowance:true,noAdditionalSpend:true})}
+},providerWorker)
 const lineReader=createInterface({input:child.stdout})
 lineReader.on('line',line=>{try{const data=JSON.parse(line);if(data&&typeof data.stage==='string')messages.push(data)}catch{/* Never log fixture tokens. */}})
 child.on('exit',code=>{exitCode=code??-1})
@@ -103,6 +121,7 @@ async function guest(index,ticket,role='guest'){
   page.on('requestfailed',r=>{const code=r.failure()?.errorText?.match(/net::ERR_[A-Z_]+/)?.[0];if(code)native.push({kind:'request-failed',code})})
   page.on('console',m=>{if(m.type()==='error'&&/Content Security Policy/i.test(m.text()))native.push({kind:'csp-block'})})
   const account=`339fc640-80d0-472a-9d92-ea2d1bcd8f5${index}`,session=`339fc640-80d0-472a-9d92-ea2d1bcd8f6${index}`
+  fixtureActors.set(identities[index-1],{accountRef:account,sessionRef:session,role})
   const access='e30.'+Buffer.from(JSON.stringify({iss:config.databaseUrl+'/auth/v1',role:'authenticated',aud:'authenticated',
     sub:account,session_id:session,exp:Math.floor(Date.now()/1000)+600})).toString('base64url')+'.sig'
   const calls=[];let revoked=false
@@ -130,6 +149,10 @@ async function guest(index,ticket,role='guest'){
         {...config,environment:'preview',enabled:true},{now:Date.now,verifyUser:async jwt=>jwt===access&&!revoked?account:null,
           verifyBinding:async(actor,p)=>{assertActor(actor);assert.deepEqual(p,proof());
             const rooms=await roomService.listRooms([roomName]);if(rooms.length!==1||rooms[0].sid!==providerRoomSid)return null
+            const readiness=await readReadiness()
+            if(!readiness||!readyDuringGalleryEvent(approval,occurrence,readiness,Date.now())||readiness.providerRoster.get(p.identity)!==p.sid)return null
+            const matches=v=>v.accountRef===actor.account&&v.sessionRef===actor.session
+            if(p.role==='guest'?!readiness.guests.some(matches):!matches(readiness.moderator))return null
             const rows=await roomService.listParticipants(roomName)
             return galleryProviderRosterMatches(rows,providerRoster,providerWorker)?artwork:null},
           access:async(action,actor,p,input)=>{
@@ -233,6 +256,23 @@ try{
   providerRoster=galleryProviderRoster(rows,providerWorker);assert.ok(providerRoster)
   assert.deepEqual([...providerRoster.keys()].sort(),[...identities].sort())
   assert.deepEqual(sealed,{participantSha256:digest(providerWorker.sid),trackSha256:digest(providerWorker.trackSid)})
+  const eventId='339fc640-80d0-472a-9d92-ea2d1bcd8f88',startsAtMs=Number(roomName.slice(-13))
+  booking={eventId,startsAtMs,approved:true};occurrence=galleryVoiceOccurrence(booking);assert.equal(occurrence.room,roomName)
+  approval={approvalRef:'local-fixture-approval',databaseRef:'abcdefghijklmnopqrst',deploymentId:'dpl_fixture',siteCommit:'a'.repeat(40),
+    workerVersion:'local-fixture-worker',eventId,providerRoomId:roomName,doorsAtMs:startsAtMs-60000,startsAtMs,closesAtMs:startsAtMs+900000,
+    unattendedQuestionPolicy:'canonical-facts-v1',unattendedModeratorSha256:digest([fixtureActors.get(identities[2]).accountRef,fixtureActors.get(identities[2]).sessionRef])}
+  const ready=await readReadiness();assert.ok(readyDuringGalleryEvent(approval,occurrence,ready,Date.now()))
+  assert.equal(ready.guests.length,2);assert.equal(ready.moderator.accountRef,fixtureActors.get(identities[2]).accountRef)
+  for(const mutate of [
+    xs=>xs.map((x,i)=>i===1?{...x,sessionRef:xs[0].sessionRef}:x),
+    xs=>xs.map((x,i)=>i===1?{...x,providerSid:'PA_unbound'}:x),
+    xs=>xs.map((x,i)=>i===2?{...x,authorizedUntilMs:approval.closesAtMs}:x),
+    xs=>xs.map((x,i)=>i===2?{...x,authenticated:false}:x),
+    xs=>xs.map((x,i)=>i===2?{...x,sessionRef:xs[2].sessionRef+'-changed'}:x),
+  ])assert.equal(readyDuringGalleryEvent(approval,occurrence,await readReadiness(mutate),Date.now()),false)
+  assert.equal(await readReadiness(undefined,c=>({...c,noAdditionalSpend:false})),null)
+  assert.ok(galleryProviderRosterMatches(await roomService.listParticipants(roomName),providerRoster,providerWorker))
+  console.log('Gallery loopback RTC: actual provider roster passed production admission readiness; duplicate session, unbound SID, expired or unauthenticated moderator, changed accountable session and unapproved capacity held.')
   binding=sealed
   console.log('Gallery loopback RTC: independently confirmed the single exact host audio publication.')
   await Promise.all([observe(a),observe(b)])
@@ -297,6 +337,8 @@ try{
     // The host and remaining participants stay present: only the exact
     // admitted roster mismatch should cause the post-read response hold.
     assert.deepEqual(remaining.map(p=>p.identity).sort(),[providerWorker.identity,...identities.slice(1)].sort())
+    const expectedRemaining=new Map(providerRoster);expectedRemaining.delete(identities[0])
+    assert.ok(galleryProviderRosterMatches(remaining,expectedRemaining,providerWorker))
     departureObserved=true
   }
   assert.deepEqual(await m.attempt({action:'handoff-read'}),{status:404,text:''})

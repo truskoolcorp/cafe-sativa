@@ -29,5 +29,20 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci --ignore-scripts
-      - name: Build isolated card and verify production trace and HTTP renders
+      - name: Install English OCR if unavailable
+        run: |
+          if ! command -v tesseract >/dev/null || ! tesseract --list-langs | grep -qx eng; then
+            sudo apt-get update
+            sudo apt-get install -y tesseract-ocr tesseract-ocr-eng
+          fi
+      - name: Build isolated card and verify trace, renders, source crops and visible text
+        env:
+          KITCHEN_CARD_EVIDENCE_DIR: ${{ runner.temp }}/kitchen-card-evidence
         run: node tests/kitchen-bar-card-production.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kitchen-card-evidence
+          path: ${{ runner.temp }}/kitchen-card-evidence
+          if-no-files-found: ignore
+          retention-days: 7

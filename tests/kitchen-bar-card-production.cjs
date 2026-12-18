@@ -23,7 +23,9 @@ const env = { ...process.env, NEXT_TELEMETRY_DISABLED: '1' }
 async function run() {
   const fixture = await fs.mkdtemp(path.join(root, '.kitchen-card-fixture-'))
   let server
+  const evidenceDir = process.env.KITCHEN_CARD_EVIDENCE_DIR || path.join(fixture, 'evidence')
   try {
+    await fs.mkdir(evidenceDir, { recursive: true })
     for (const file of deps) {
       const dest = path.join(fixture, file)
       await fs.mkdir(path.dirname(dest), { recursive: true })
@@ -59,7 +61,17 @@ async function run() {
     }
     assert(ready, 'Next server did not become ready')
     const cards = []
-    for (const date of ['2026-12-19', '2026-12-26', '2027-01-02']) {
+    const expected = {
+      '2026-12-19': ['Dec 19 2026', 'Lemon-Oregano Chickpeas', 'Ginger Lime Fizz'],
+      '2026-12-26': ['Dec 26 2026', 'Whipped Feta with Lemon', 'Rosemary Grapefruit Spritz'],
+      '2027-01-02': ['Jan 2 2027', 'Lemon-Oregano Chickpeas', 'Rosemary Grapefruit Spritz'],
+    }
+    const compact = text => text.normalize('NFKD').toLowerCase().replace(/×/g, 'x').replace(/[^a-z0-9]/g, '')
+    const thumb = input => sharp(input).removeAlpha().toColourspace('srgb').resize(60, 28, { fit: 'fill' }).raw().toBuffer()
+    // Match both rendered photo panels against the exact checked-in assets,
+    // allowing JPEG/rasterization differences without accepting a blank panel.
+    const sourceThumbs = await Promise.all(assets.map(async asset => thumb(await sharp(path.join(fixture, asset)).resize(600, 282, { fit: 'cover', position: 'centre' }).jpeg({ quality: 86 }).toBuffer())))
+    for (const date of Object.keys(expected)) {
       const response = await fetch(url + '?date=' + date, { signal: AbortSignal.timeout(15000) })
       assert.equal(response.status, 200, date)
       assert.match(response.headers.get('content-type'), /^image\/png/)
@@ -67,6 +79,25 @@ async function run() {
       const image = await sharp(bytes).metadata()
       assert.equal(image.width, 1200, date)
       assert.equal(image.height, 630, date)
+      await fs.writeFile(path.join(evidenceDir, date + '.png'), bytes)
+      for (let i = 0; i < assets.length; i++) {
+        const panel = await sharp(bytes).extract({ left: i * 600, top: 0, width: 600, height: 282 }).png().toBuffer()
+        const actual = await thumb(panel)
+        const reference = sourceThumbs[i]
+        assert.equal(actual.length, reference.length)
+        const meanDifference = actual.reduce((sum, pixel, index) => sum + Math.abs(pixel - reference[index]), 0) / actual.length
+        assert(meanDifference < 28, date + ' photo panel ' + i + ' differs from the exact source crop: ' + meanDifference.toFixed(2))
+      }
+      // OCR the actual rendered lower panel, not JSX or source metadata.
+      const textPath = path.join(evidenceDir, date + '-text.png')
+      await sharp(bytes).extract({ left: 0, top: 282, width: 1200, height: 348 }).resize({ width: 2400 }).png().toFile(textPath)
+      const ocr = spawnSync('tesseract', [textPath, 'stdout', '--psm', '6', '-l', 'eng'], { encoding: 'utf8', timeout: 20000 })
+      assert.equal(ocr.status, 0, String(ocr.error || ocr.stderr))
+      await fs.writeFile(path.join(evidenceDir, date + '-ocr.txt'), ocr.stdout)
+      const seen = compact(ocr.stdout)
+      for (const phrase of [...expected[date], 'Cafe Sativa', 'Saturday Kitchen', '11 a.m. Dallas suggested start', 'Free and self-guided']) {
+        assert(seen.includes(compact(phrase)), date + ' rendered text missing: ' + phrase + '\nOCR: ' + ocr.stdout)
+      }
       cards.push(bytes)
     }
     assert(!cards[0].equals(cards[1]) && !cards[1].equals(cards[2]), 'date-specific cards must differ')
@@ -74,7 +105,7 @@ async function run() {
       const response = await fetch(url + query, { signal: AbortSignal.timeout(5000) })
       assert.equal(response.status, 404, query)
     }
-    console.log('PASS: Next production build trace contains both approved local assets; three dated cards and invalid-date rejection verified.')
+    console.log('PASS: Next production build trace contains both approved local assets; three dated cards, source-image panels, visible-text OCR and invalid-date rejection verified.')
   } finally {
     if (server && server.exitCode === null) {
       server.kill()

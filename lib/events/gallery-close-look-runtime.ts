@@ -1,5 +1,5 @@
 import type { GalleryBridgeConfig, handleGallerySpeechBridge } from './gallery-close-look-bridge.ts'
-import { galleryVoiceOccurrence } from './gallery-close-look-dispatch.ts'
+import { galleryVoiceOccurrence, GALLERY_QA_AGENT_NAME, isGalleryQAWorkerTarget } from './gallery-close-look-dispatch.ts'
 
 type Dependencies=Parameters<typeof handleGallerySpeechBridge>[2]
 type SourceDb=Dependencies['db']
@@ -16,7 +16,7 @@ export function readGalleryRuntimeConfig(e:RuntimeEnv) {
   if(e.VERCEL_ENV!=='preview'||e.CS_GALLERY_QA_ENABLED!=='true'||
     e.VERCEL_PROJECT_ID!=='prj_x7gIEqL9s0si4RwIOFYDHtZEq71w'||
     e.VERCEL_GIT_REPO_OWNER!=='truskoolcorp'||e.VERCEL_GIT_REPO_SLUG!=='cafe-sativa'||
-    !ref(e.VERCEL_URL)||!/^[a-z0-9-]+\.vercel\.app$/.test(e.VERCEL_URL)||
+    !ref(e.VERCEL_URL)||!/^virtual-cafe-sativa-[a-z0-9]+-glyph-protocol\.vercel\.app$/.test(e.VERCEL_URL)||
     !ref(e.VERCEL_DEPLOYMENT_ID)||!/^dpl_[A-Za-z0-9]+$/.test(e.VERCEL_DEPLOYMENT_ID)||
     !ref(e.VERCEL_GIT_COMMIT_SHA)||!/^[0-9a-f]{40}$/.test(e.VERCEL_GIT_COMMIT_SHA)||
     e.CS_GALLERY_QA_LIVEKIT_URL!==QA_URL)return null
@@ -28,15 +28,15 @@ export function readGalleryRuntimeConfig(e:RuntimeEnv) {
     agentDeployment=e.CS_GALLERY_QA_AGENT_DEPLOYMENT
   if(!ref(db)||!/^[a-z0-9]{20}$/.test(db)||db==='nwfxvhqbjtfvoopcadff'||
     dbUrl!==`https://${db}.supabase.co`||!ref(dbKey)||!ref(lkKey)||!ref(lkSecret)||
-    !sha(keyHex)||!ref(occurrenceKey)||!ref(approvalRef)||!ref(workerVersion)||!ref(agentName)||
-    !ref(agentDeployment)||agentDeployment==='production'||!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(agentDeployment))return null
+    !sha(keyHex)||!ref(occurrenceKey)||!ref(approvalRef)||!ref(workerVersion)||
+    !isGalleryQAWorkerTarget(agentName,agentDeployment))return null
   const match=/^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})-([0-9]{1,16})$/.exec(occurrenceKey)
   const target=match&&galleryVoiceOccurrence({eventId:match[1],startsAtMs:Number(match[2]),approved:true})
   if(!target||target.key!==occurrenceKey)return null
   const config:GalleryBridgeConfig={environment:'preview',enabled:true,origin:`https://${e.VERCEL_URL}`,
     databaseUrl:dbUrl,approvedDatabaseRef:db,deploymentId:e.VERCEL_DEPLOYMENT_ID,siteCommit:e.VERCEL_GIT_COMMIT_SHA,
     workerVersion,occurrenceKey,roomId:target.room,approvalRef,keyHex}
-  return {config,dbKey,lkKey,lkSecret,lkUrl:QA_URL,agentName,agentDeployment}
+  return {config,dbKey,lkKey,lkSecret,lkUrl:QA_URL,agentName:GALLERY_QA_AGENT_NAME,agentDeployment}
 }
 
 // Each read uses the isolated owner-controlled RPC, with no caching and no

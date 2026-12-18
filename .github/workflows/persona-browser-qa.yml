@@ -28,6 +28,42 @@ jobs:
         env:
           NODE_PATH: ${{ runner.temp }}/persona-playwright/node_modules
         run: node tests/browser/persona/browser-qa.cjs
+      - name: Exercise Gallery native media clocks with separate isolated browser sessions
+        env:
+          NODE_PATH: ${{ runner.temp }}/persona-playwright/node_modules
+        run: node --experimental-strip-types tests/browser/gallery/native-playback-qa.mjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exercise Gallery browser playback over the actual loopback RTC transport
+        env:
+          NODE_PATH: ${{ runner.temp }}/persona-playwright/node_modules
+          GALLERY_DISPOSABLE_DB: gallery_browser_fixture
+        run: |
+          set -euo pipefail
+          sudo systemctl start postgresql
+          sudo -u postgres createdb -h /var/run/postgresql gallery_browser_fixture
+          db() { sudo -u postgres psql -X -qAt -h /var/run/postgresql -v ON_ERROR_STOP=1 -d gallery_browser_fixture "$@"; }
+          db <<'SQL'
+          create role anon nologin;
+          create role authenticated nologin;
+          create role service_role nologin bypassrls;
+          create schema auth;
+          create table auth.users(id uuid primary key,banned_until timestamptz);
+          create table auth.sessions(id uuid primary key,user_id uuid not null,not_after timestamptz);
+          SQL
+          db < docs/security/gallery-voice-dispatch-ledger.draft.sql
+          python -m pip install --disable-pip-version-check -r services/zaria-voice-agent/requirements-gallery-qa.txt
+          tls_dir=$(mktemp -d "$RUNNER_TEMP/gallery-loopback.XXXXXX")
+          trap 'docker rm -f gallery-browser-rtc-qa >/dev/null 2>&1 || true; rm -f "$tls_dir/key.pem" "$tls_dir/cert.pem"; rmdir "$tls_dir"' EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 -addext 'subjectAltName=IP:127.0.0.1' -keyout "$tls_dir/key.pem" -out "$tls_dir/cert.pem" 2>/dev/null
+          docker run --rm -d --network host --name gallery-browser-rtc-qa livekit/livekit-server:v1.9.0 --dev --bind 127.0.0.1
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:7880/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:7880/ >/dev/null
+          GALLERY_FIXTURE_TLS_KEY="$tls_dir/key.pem" GALLERY_FIXTURE_TLS_CERT="$tls_dir/cert.pem" node --experimental-strip-types tests/browser/gallery/local-rtc-playback-qa.mjs
       - name: Exercise Stage lobby ambience and timed house cue
         env:
           NODE_PATH: ${{ runner.temp }}/persona-playwright/node_modules

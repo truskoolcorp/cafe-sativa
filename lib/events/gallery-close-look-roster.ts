@@ -1,4 +1,5 @@
 import type { RoomServiceClient } from 'livekit-server-sdk'
+import { galleryProviderRoster, sameGalleryProviderRoster } from './gallery-close-look-provider-roster.ts'
 import { galleryVoiceOccurrence, type GalleryVoiceBooking } from './gallery-close-look-dispatch.ts'
 import type { GalleryOpeningReadiness } from './gallery-close-look-opening.ts'
 import type { resolveProtectedGalleryCloseLookBooking } from './gallery-close-look-protected-booking.ts'
@@ -44,7 +45,7 @@ const MAX_READ_MS = 30_000
 // Role and sign-in never come from participant metadata or attributes.
 export async function readProtectedGalleryRoomReadiness(
   booking: GalleryVoiceBooking, approval: Approval, deps: Dependencies, worker?: GalleryJoiningWorker,
-): Promise<GalleryOpeningReadiness | null> {
+): Promise<(GalleryOpeningReadiness & {providerRoster:ReadonlyMap<string,string>}) | null> {
   try {
     const a = { ...approval }
     const joinedWorker = worker && {...worker}
@@ -56,40 +57,7 @@ export async function readProtectedGalleryRoomReadiness(
     const start = deps.now()
     if (!time(start) || start < a.doorsAtMs || start >= a.closesAtMs) return null
 
-    const roster = async () => {
-      const rows = await deps.roomService.listParticipants(run.room)
-      if (!Array.isArray(rows) || rows.length < 3 || rows.length > 500) return null
-      const ids = new Map<string, string>(), sids = new Set<string>()
-      let seenWorker = false
-      for (const p of rows) {
-        // Unknown, connecting or unsubscribable participants do not authorize
-        // a shared opening. Fail closed until a fresh complete roster exists.
-        if (!p || p.state !== 2 || !ref(p.identity) || !ref(p.sid) || ids.has(p.identity) || sids.has(p.sid)) return null
-        if (joinedWorker && p.identity === joinedWorker.identity) {
-          // A provider-bound, newly joined host is not an audience member.
-          // It must not already publish tracks, subscribe or send room data.
-          if (seenWorker || p.sid !== joinedWorker.sid || p.permission?.canPublish !== true ||
-              p.permission.canSubscribe !== false || p.permission.canPublishData !== false ||
-              !Array.isArray(p.tracks)) return null
-          if (joinedWorker.trackSid === undefined) {
-            if (p.tracks.length !== 0) return null
-          } else {
-            // Provider-owned TrackInfo, not a worker-supplied label. Only the
-            // exact unmuted shared microphone audio track can authorize speech.
-            // See https://docs.livekit.io/reference/other/roomservice-api/#trackinfo
-            const t = p.tracks[0]
-            if (p.tracks.length !== 1 || !t || t.sid !== joinedWorker.trackSid || t.type !== 0 ||
-                t.source !== 2 || t.name !== 'cafe-sativa-zaria-gallery-event' || t.muted !== false) return null
-          }
-          seenWorker = true; sids.add(p.sid); continue
-        }
-        if (p.permission?.canSubscribe !== true || p.permission.canPublish !== false ||
-            p.permission.canPublishData !== false || !Array.isArray(p.tracks) || p.tracks.length !== 0) return null
-        ids.set(p.identity, p.sid)
-        sids.add(p.sid)
-      }
-      return joinedWorker && !seenWorker ? null : ids
-    }
+    const roster = async () => galleryProviderRoster(await deps.roomService.listParticipants(run.room),joinedWorker)
     const first = await roster()
     if (!first) return null
     const [admissions, allowance] = await Promise.all([
@@ -103,8 +71,7 @@ export async function readProtectedGalleryRoomReadiness(
     const final = await roster()
     const observed = deps.now()
     if (!final || !time(observed) || observed < start || observed - start > MAX_READ_MS ||
-        observed >= a.closesAtMs || first.size !== final.size ||
-        [...first].some(([id, sid]) => final.get(id) !== sid)) return null
+        observed >= a.closesAtMs || !sameGalleryProviderRoster(first,final)) return null
 
     const accounts = new Set<string>(), sessions = new Set<string>(), consumed = new Set<string>()
     const admitted: GalleryOpeningReadiness['guests'][number][] = []
@@ -138,7 +105,7 @@ export async function readProtectedGalleryRoomReadiness(
     // Oldest observation, not a refreshed timestamp after the reads completed.
     return { approvalRef: a.approvalRef, occurrenceKey: run.key, roomId: run.room,
       databaseRef: a.databaseRef, deploymentId: a.deploymentId, siteCommit: a.siteCommit,
-      workerVersion: a.workerVersion, observedAtMs: start, moderator: moderators[0], guests, capacity }
+      workerVersion: a.workerVersion, observedAtMs: start, moderator: moderators[0], guests, capacity, providerRoster: final }
   } catch {
     // Provider error/timeout or unavailable isolated store is not attendance.
     return null

@@ -1524,13 +1524,55 @@ $closed_evidence$;
 revoke all on function public.cs_read_gallery_closed_ledger_evidence(jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.cs_read_gallery_closed_ledger_evidence(jsonb) to service_role;
 
+-- First-look has exactly one service-role entry point. Keep the existing track-
+-- bound implementation owner-only so direct worker RPCs cannot bypass the
+-- lifecycle, independent audio observations, or accountable moderator gate.
+alter function public.cs_claim_gallery_worker_speech(text,text,text,text,uuid,text,uuid,text,text,text) rename to cs_claim_gallery_worker_speech_private;
+alter function public.cs_consume_gallery_worker_speech(text,text,text,uuid,text,uuid,text,uuid,text,text,text) rename to cs_consume_gallery_worker_speech_private;
+revoke all on function public.cs_claim_gallery_worker_speech_private(text,text,text,text,uuid,text,uuid,text,text,text) from public,anon,authenticated,service_role;
+revoke all on function public.cs_consume_gallery_worker_speech_private(text,text,text,uuid,text,uuid,text,uuid,text,text,text) from public,anon,authenticated,service_role;
+
+create function public.cs_claim_gallery_worker_speech(p_occurrence_key text,p_receipt_id text,p_cue text,p_speech_sha256 text,
+  p_question_ref uuid,p_question_sha256 text,p_startup_ref uuid,p_binding_sha256 text,p_participant_sid_sha256 text,p_track_sid_sha256 text)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $outside_opening$
+begin
+  if p_cue is null or p_cue='first-look' then return null; end if;
+  -- A confirmed track alone cannot start narration after a missed opening.
+  -- Serialize the immutable consumed-opening proof with this occurrence.
+  perform 1 from public.cs_gallery_voice_dispatches where occurrence_key=p_occurrence_key and provider_receipt_id=p_receipt_id for update;
+  if not found or not exists(select 1 from public.cs_gallery_close_look_speech_claims
+    where occurrence_key=p_occurrence_key and provider_receipt_id=p_receipt_id and cue='first-look'
+      and consumed_at_ms is not null) then return null; end if;
+  return public.cs_claim_gallery_worker_speech_private(p_occurrence_key,p_receipt_id,p_cue,p_speech_sha256,p_question_ref,p_question_sha256,p_startup_ref,p_binding_sha256,p_participant_sid_sha256,p_track_sid_sha256);
+end;
+$outside_opening$;
+revoke all on function public.cs_claim_gallery_worker_speech(text,text,text,text,uuid,text,uuid,text,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.cs_claim_gallery_worker_speech(text,text,text,text,uuid,text,uuid,text,text,text) to service_role;
+
+create function public.cs_consume_gallery_worker_speech(p_occurrence_key text,p_receipt_id text,p_cue text,p_claim_ref uuid,p_speech_sha256 text,
+  p_question_ref uuid,p_question_sha256 text,p_startup_ref uuid,p_binding_sha256 text,p_participant_sid_sha256 text,p_track_sid_sha256 text)
+returns boolean language plpgsql security definer set search_path=pg_catalog as $outside_opening_consume$
+begin
+  if p_cue is null or p_cue='first-look' then return false; end if;
+  -- A confirmed track alone cannot start narration after a missed opening.
+  -- Serialize the immutable consumed-opening proof with this occurrence.
+  perform 1 from public.cs_gallery_voice_dispatches where occurrence_key=p_occurrence_key and provider_receipt_id=p_receipt_id for update;
+  if not found or not exists(select 1 from public.cs_gallery_close_look_speech_claims
+    where occurrence_key=p_occurrence_key and provider_receipt_id=p_receipt_id and cue='first-look'
+      and consumed_at_ms is not null) then return false; end if;
+  return public.cs_consume_gallery_worker_speech_private(p_occurrence_key,p_receipt_id,p_cue,p_claim_ref,p_speech_sha256,p_question_ref,p_question_sha256,p_startup_ref,p_binding_sha256,p_participant_sid_sha256,p_track_sid_sha256);
+end;
+$outside_opening_consume$;
+revoke all on function public.cs_consume_gallery_worker_speech(text,text,text,uuid,text,uuid,text,uuid,text,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.cs_consume_gallery_worker_speech(text,text,text,uuid,text,uuid,text,uuid,text,text,text) to service_role;
+
 -- Insert this function after the interaction and startup definitions. The
 -- lifecycle lock serializes the actual check and first-look reserve/consume
 -- with fresh observations, revocation and closure in one transaction.
 create function public.cs_gallery_runtime_opening_speech(p_scope jsonb,p_action text,p_args jsonb)
 returns jsonb language plpgsql security definer set search_path=pg_catalog as $opening$
 declare state jsonb; n bigint; a text; o text; receipt text; binding text; startup uuid; participant text; track text;
-  ready_count integer;
+  ready_count integer; moderator_count integer; moderator_matches boolean; control jsonb;
 begin
   if p_action is null or p_action not in ('read','reserve','consume') or p_args is null then return null; end if;
   state:=public.cs_gallery_runtime_room_lifecycle_access(p_scope,'read',null);
@@ -1541,6 +1583,14 @@ begin
   startup:=(p_args->>'p_startup_ref')::uuid; participant:=p_args->>'p_participant_sid_sha256'; track:=p_args->>'p_track_sid_sha256';
   perform 1 from public.cs_gallery_voice_dispatches where occurrence_key=o and provider_receipt_id=receipt for update;
   if not found then return null; end if;
+  -- Hold the admitted identities and their actual Auth rows through the
+  -- reserve/consume. A provider snapshot cannot grandfather a moderator
+  -- revoked while the request was crossing the server/database boundary.
+  perform 1 from public.cs_gallery_runtime_admissions g
+    join auth.sessions s on s.id=g.session_id and s.user_id=g.account_id
+    join auth.users u on u.id=g.account_id
+    where g.approval_ref=a order by g.account_id for share of g,s,u;
+  select approval into control from public.cs_gallery_runtime_approvals where approval_ref=a;
   n:=floor(extract(epoch from clock_timestamp())*1000)::bigint;
   if p_args->>'p_occurrence_key' is distinct from o or n<(state->>'startsAtMs')::bigint
     or n>=(state->>'startsAtMs')::bigint+120000 or (p_action<>'read' and p_args->>'p_cue' is distinct from 'first-look')
@@ -1557,11 +1607,26 @@ begin
       and b.proof->>'sid'=g.provider_sid and b.proof->>'identity'=g.provider_identity and b.proof->>'roomSid'=state->>'roomSid'
       and b.proof->>'receiptId'=receipt and b.proof->>'startupRef'=startup::text and b.proof->>'bindingSha256'=binding
       and b.proof->>'participantSidSha256'=participant and b.proof->>'trackSidSha256'=track;
-  if p_action='read' then return to_jsonb(ready_count=2); end if;
-  if ready_count<>2 then return null; end if;
-  if p_action='reserve' then return public.cs_claim_gallery_worker_speech(o,receipt,'first-look',p_args->>'p_speech_sha256',
+  -- Independently require exactly one current, accountable moderator in
+  -- the same approval. If the unattended policy is selected, bind the
+  -- moderator to the approved account AND session digest, not just a role.
+  select count(*),coalesce(bool_and(case when control ? 'unattendedQuestionPolicy' or control ? 'unattendedModeratorSha256'
+    then control->>'unattendedQuestionPolicy'='canonical-facts-v1' and control->>'unattendedModeratorSha256'=
+      encode(sha256(convert_to('['||to_json(g.account_id::text)::text||','||to_json(g.session_id::text)::text||']','UTF8')),'hex')
+    else true end),false) into moderator_count,moderator_matches
+    from public.cs_gallery_runtime_admissions g
+    join auth.sessions s on s.id=g.session_id and s.user_id=g.account_id
+    join auth.users u on u.id=g.account_id
+    where g.approval_ref=a and g.role='moderator' and g.revoked_at_ms is null
+      and g.provider_sid ~ '^PA_[A-Za-z0-9_-]{1,125}$' and g.authorized_from_ms<=(state->>'doorsAtMs')::bigint
+      and g.authorized_until_ms>(state->>'closesAtMs')::bigint and g.session_verified_at_ms<=n and g.session_verified_until_ms>n+2000
+      and g.token_claimed_at_ms is not null and g.token_claimed_at_ms<=g.session_verified_at_ms
+      and (s.not_after is null or s.not_after>clock_timestamp()+interval '2 seconds') and (u.banned_until is null or u.banned_until<=clock_timestamp());
+  if p_action='read' then return to_jsonb(ready_count=2 and moderator_count=1 and moderator_matches); end if;
+  if ready_count<>2 or moderator_count<>1 or not moderator_matches then return null; end if;
+  if p_action='reserve' then return public.cs_claim_gallery_worker_speech_private(o,receipt,'first-look',p_args->>'p_speech_sha256',
     null,null,startup,binding,participant,track); end if;
-  return to_jsonb(public.cs_consume_gallery_worker_speech(o,receipt,'first-look',(p_args->>'p_claim_ref')::uuid,
+  return to_jsonb(public.cs_consume_gallery_worker_speech_private(o,receipt,'first-look',(p_args->>'p_claim_ref')::uuid,
     p_args->>'p_speech_sha256',null,null,startup,binding,participant,track));
 end;
 $opening$;

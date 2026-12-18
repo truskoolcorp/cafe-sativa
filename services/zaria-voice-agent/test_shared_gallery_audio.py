@@ -51,6 +51,28 @@ class TestSharedAudio(unittest.IsolatedAsyncioTestCase):
         await self.output.close()
         self.assertTrue(self.s.closed)
         self.assertEqual(self.unpublished,"fixture-pub")
+
+    async def test_opening_primes_only_zero_pcm_before_speech(self):
+        with patch('shared_gallery_audio.asyncio.sleep',new=AsyncMock()):
+            self.assertTrue(await self.output.prime_opening())
+        self.assertEqual(len(self.s.frames),30)
+        self.assertTrue(all(len(f.data)==480 and not any(f.data) for f in self.s.frames))
+        self.assertEqual(self.dials,0)
+        self.assertEqual(await self.output.play_claim(self.claim(),authorize=self.yes,frames=self.frames),'local-playout')
+        self.assertFalse(await self.output.prime_opening())
+
+    async def test_opening_priming_holds_on_transport_drift_or_late_start(self):
+        self.clock=START+90000
+        self.assertFalse(await self.output.prime_opening())
+        self.clock=START
+        original=self.s.capture_frame
+        async def drift(frame):
+            await original(frame)
+            self.clock=START+90000
+        self.s.capture_frame=drift
+        with patch('shared_gallery_audio.asyncio.sleep',new=AsyncMock()):
+            self.assertFalse(await self.output.prime_opening())
+        self.assertTrue(self.output.closed);self.assertEqual(len(self.s.frames),1);self.assertEqual(self.dials,0)
     async def test_wrong_room_expired_and_revoked_never_start_provider(self):
         for c in [self.claim(key="wrong"),self.claim(cue="close"),self.claim(cue=[]),self.claim(expiry=START)]:
             self.assertEqual(await self.output.play_claim(c,authorize=self.yes,frames=self.frames),"held")

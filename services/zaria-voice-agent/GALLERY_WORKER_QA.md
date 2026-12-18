@@ -35,7 +35,17 @@ non-production deployment is accepted. Do not deploy to the existing
 settings, promote a preview, or enable recording on the basis of this file.
 Do not assume the account permits named deployments without cost.
 
-The container's only startup command is `python gallery_worker.py start`.
+The container's only registration command is `python gallery_worker.py start`.
+With the exact authorized protected-preview configuration, `python
+gallery_worker.py probe` performs a single bounded, signed reachability
+challenge without registering with LiveKit, touching the ledger or dialing
+a voice provider. The website must authenticate the exact configured Gallery
+dispatch name and the same named non-production deployment supplied by the
+worker; a valid HMAC for a different target is insufficient.
+`start` requires the same successful challenge before SDK
+construction. A denied preview or wrong scoped signature holds registration;
+no preview protection is changed. A successful challenge proves neither
+operator approval, database writes, provider dispatch nor listener playback.
 LiveKit Cloud injects its own `LIVEKIT_URL`, `LIVEKIT_API_KEY`,
 `LIVEKIT_API_SECRET` and `LIVEKIT_AGENT_DEPLOYMENT`; never bake or copy those
 into the image. Named deployments share their agent's environment secrets,
@@ -62,6 +72,32 @@ holds the program. No retries or alternative voice provider are implied.
 Use separately signed-in audience sessions and the existing accountable
 moderator acceptance path. Preserve redacted provider and listener receipts;
 do not promote or advertise from a build/test receipt.
+
+### Metadata-only hosted readiness inventory (before the probe)
+
+Read provider metadata without decrypting or exporting secrets; record the
+checked UTC instant, exact site Git SHA, preview deployment ID and immutable
+origin. For every item below, a missing, ambiguous, inaccessible, inactive
+or incorrectly scoped result is a hold, not a reason to reuse credentials.
+
+1. Vercel: exact preview is READY and its branch-scoped `CS_GALLERY_QA_*`
+   metadata includes the dedicated runtime keys, isolated database URL/ref,
+   approved occurrence, worker version and exact agent/deployment. Record
+   only key names, targets and branch scope, not values. No ordinary Zaria
+   private/production configuration or preview-branch fallback.
+2. Supabase: operator-approved isolated database project is active and the
+   current migration/role prerequisites have been independently checked.
+   An inactive QA project or another active project's name is not approval.
+3. LiveKit: independently list the exact QA project and separate
+   `cafe-sativa-zaria-gallery-qa` agent. Verify the specific named deployment,
+   version, activation status and existing plan/capacity; never target the
+   existing private `cafe-sativa-zaria` agent, even under a named deployment.
+   Named deployments share agent secrets and may require a paid plan.
+4. If metadata is complete, run the authorized `probe` from that exact
+   worker with its normally provisioned credentials. No secret reuse,
+   protection bypass, paid retry, new grant or environment change is implied.
+   Record reachability separately from actual signed-in guests, verified
+   provider dispatch, moderation, playback and closure receipts.
 
 Provider references:
 

@@ -95,6 +95,7 @@ class SharedGalleryAudio:
         self._active = False
         self._claims, self._cues = set(), set()
         self._confirmed = None
+        self._opening_primes = 0
 
     @staticmethod
     def _opening(room, key, start_ms, now_ms):
@@ -174,6 +175,47 @@ class SharedGalleryAudio:
         now = self.now_ms()
         deadline = min(self.start_ms + stop * 1000, claim.expires_at_ms)
         return deadline if self.start_ms + start * 1000 <= now < deadline else None
+
+    async def prime_opening(self):
+        """Send only a short zero-PCM burst on the already sealed RTC track.
+
+        No speech claim, external synthesis, recording, new track or provider
+        session is involved. The browser can observe media clock progress
+        before narration is permitted. Serialize with speech and stop at the
+        original opening cutoff; an ambiguous transport failure holds.
+        """
+        def permitted():
+            return (not self._cues and self._transport_current() and
+                    self.start_ms <= self.now_ms() < self.start_ms+90000)
+        if self._active or self._opening_primes>=20 or not permitted():
+            return False
+        self._active=True
+        self._opening_primes+=1
+        try:
+            from livekit import rtc
+            # Existing 24 kHz, mono, 20 ms PCM format. Never generate a tone.
+            frame=rtc.AudioFrame(data=bytes(FRAME_BYTES),sample_rate=SAMPLE_RATE,
+                                 num_channels=1,samples_per_channel=FRAME_BYTES//2)
+            async with asyncio.timeout(1.5):
+                for _ in range(30):
+                    if not permitted():
+                        self.abort()
+                        return False
+                    await self.source.capture_frame(frame)
+                    await asyncio.sleep(.02)
+                await self.source.wait_for_playout()
+            if not permitted():
+                self.abort()
+                return False
+            return True
+        except asyncio.CancelledError:
+            self.abort()
+            raise
+        except Exception:
+            self.abort()
+            return False
+        finally:
+            self._active=False
 
     async def play_claim(self, claim, *, authorize, frames):
         """Use a durable claim once. Authorize immediately before any TTS dial.

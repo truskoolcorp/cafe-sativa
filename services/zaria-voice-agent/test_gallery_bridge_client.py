@@ -25,6 +25,7 @@ class Audio:
         self.closed = False
         self.calls = 0
         self.consumes = 0
+        self.prime_opening = AsyncMock(return_value=True)
         self.publication = SimpleNamespace(sid="track-one",wait_for_subscription=AsyncMock())
 
     def abort(self):
@@ -46,6 +47,24 @@ class Audio:
 
 
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_probe_accepts_only_exact_true_response_and_never_retries(self):
+        target=("cafe-sativa-zaria-gallery-qa","isolated")
+        for response,accepted in (({"reachable":True},True),({"reachable":1},False),
+                ({"reachable":True,"approval":True},False),(None,False)):
+            client=GallerySpeechBridgeClient(CONFIG)
+            client._request=AsyncMock(return_value=response)
+            self.assertIs(await client.probe(*target),accepted)
+            self.assertFalse(await client.probe(*target))
+            client._request.assert_awaited_once_with({"action":"probe","agentName":target[0],"agentDeployment":target[1]})
+
+    async def test_probe_wrong_agent_or_production_deployment_never_dials(self):
+        client=GallerySpeechBridgeClient(CONFIG)
+        client._request=AsyncMock()
+        for name,deployment in (("cafe-sativa-zaria","isolated"),("cafe-sativa-zaria-gallery-qa","production"),
+                ("cafe-sativa-zaria-gallery-qa",""),("cafe-sativa-zaria-gallery-qa","a"*23)):
+            self.assertFalse(await client.probe(name,deployment))
+        client._request.assert_not_awaited()
+
     async def attach_fixture(self, client, audio, confirmation=None):
         client._request=AsyncMock(side_effect=[{"startupRef":STARTUP},{"publish":True},
             {"confirmed":True} if confirmation is None else confirmation])
@@ -170,6 +189,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         with patch('gallery_bridge_client.asyncio.sleep',new=AsyncMock()):
             self.assertEqual(await client.speak_cue(audio,'first-look',connect=None,key='fixture'),'local-playout')
         self.assertEqual([c.args[0]['action'] for c in client._request.await_args_list],['opening-ready','opening-ready','reserve','consume'])
+        self.assertEqual(audio.prime_opening.await_count,2)
         held,audio=GallerySpeechBridgeClient(CONFIG),Audio()
         await self.attach_fixture(held,audio)
         held._request=AsyncMock(return_value={"ready":False})
@@ -177,6 +197,15 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await held.speak_cue(audio,'first-look',connect=None,key='fixture'),'held')
         self.assertEqual(held._request.await_count,20)
         self.assertTrue(all(c.args[0]['action']=='opening-ready' for c in held._request.await_args_list))
+
+    async def test_failed_silent_priming_never_requests_readiness_or_speech(self):
+        client,audio=GallerySpeechBridgeClient(CONFIG),Audio()
+        await self.attach_fixture(client,audio)
+        audio.prime_opening.return_value=False
+        client._request=AsyncMock()
+        self.assertEqual(await client.speak_cue(audio,'first-look',connect=None,key='fixture'),'held')
+        audio.prime_opening.assert_awaited_once();client._request.assert_not_awaited()
+        self.assertEqual(audio.calls,0);self.assertTrue(audio.closed)
 
     async def test_ambiguous_readiness_or_transport_drift_never_reserves(self):
         for result in (None, {"ready":"true"}, {"ready":True,"extra":1}):

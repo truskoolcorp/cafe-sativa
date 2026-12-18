@@ -24,25 +24,75 @@ def token(room, identity, worker=False):
 
 def listener(room):
     future=asyncio.get_running_loop().create_future()
-    tasks=set()
+    readers=[]
     subscribed=asyncio.Event()
-    async def consume(track, sid):
-        stream=rtc.AudioStream(track=track,sample_rate=SAMPLE_RATE,num_channels=1)
-        try:
-            async for event in stream:
-                if max((abs(x) for x in event.frame.data),default=0)>250:
-                    if not future.done(): future.set_result(sid)
-                    break
-        finally:
-            await stream.aclose()
+    quiet=asyncio.Event()
+    async def consume(stream, sid):
+        async for event in stream:
+            level=max((abs(x) for x in event.frame.data),default=0)
+            if level<=250 and len(event.frame.data)>0:
+                quiet.set()
+            if level>250:
+                if not future.done(): future.set_result(sid)
+                break
     @room.on("track_subscribed")
     def on_track(track,pub,participant):
         if participant.identity=="gallery-worker":
+            # Retain each stream and task until its explicit, awaited teardown.
+            # A completed PCM observation isn't a completed native stream close.
+            stream=rtc.AudioStream(track=track,sample_rate=SAMPLE_RATE,num_channels=1,capacity=8)
+            readers.append((stream,asyncio.create_task(consume(stream,pub.sid))))
             subscribed.set()
-            t=asyncio.create_task(consume(track,pub.sid))
-            tasks.add(t)
-            t.add_done_callback(tasks.discard)
-    return future,tasks,subscribed
+
+    async def stop():
+        room.off("track_subscribed",on_track)
+        for stream,task in readers:
+            # AudioStream.aclose waits for the native stream's pending work;
+            # don't cancel a consumer while that native close is in progress.
+            await stream.aclose()
+            await task
+        if not future.done(): future.cancel()
+
+    return future,stop,subscribed,quiet
+
+
+async def close_fixture(room_name, output, stops, rooms):
+    """Strict fixture-only teardown: do not hide SDK errors or leak listeners."""
+    failures=[]
+    async def step(label, operation):
+        try:
+            async with asyncio.timeout(5):
+                await operation()
+        except Exception as exc:
+            exc.add_note(f"RTC fixture cleanup failed: {label}")
+            failures.append(exc)
+    # Drain guest streams before unpublishing, then disconnect one client at
+    # a time; concurrently tearing down the FFI rooms used to mask exceptions.
+    for stop in stops:
+        await step("subscriber stream",stop)
+    if output is not None:
+        await step("host publication",output.close)
+    for room in rooms:
+        await step("room disconnect",room.disconnect)
+        if room.isconnected(): failures.append(RuntimeError("RTC fixture client remained connected"))
+
+    async def verify_departure():
+        # The read-only RoomService receipt may lag local disconnection. No
+        # participant removal, reconnect, or publish retry is permitted.
+        async with api.LiveKitAPI(url="http://127.0.0.1:7880",api_key="devkey",api_secret="secret") as lk:
+            for _ in range(15):
+                rows=(await lk.room.list_rooms(api.ListRoomsRequest(names=[room_name]))).rooms
+                if not rows:
+                    return
+                participants=(await lk.room.list_participants(api.ListParticipantsRequest(room=room_name))).participants
+                if not participants:
+                    return
+                await asyncio.sleep(.2)
+        raise AssertionError("RTC fixture participants remained present")
+    await step("independent empty roster",verify_departure)
+    if failures:
+        raise ExceptionGroup("RTC fixture teardown incomplete",failures)
+    print("PASS: subscriber streams closed, all clients disconnected, independent room roster empty",flush=True)
 
 async def verify():
     now=lambda:int(time.time()*1000)
@@ -50,8 +100,8 @@ async def verify():
     key="339fc640-80d0-472a-9d92-ea2d1bcd8f99-"+str(start)
     room=ROOM_PREFIX+key
     host,g1,g2=rtc.Room(),rtc.Room(),rtc.Room()
-    f1,t1,s1=listener(g1)
-    f2,t2,s2=listener(g2)
+    f1,stop1,s1,_=listener(g1)
+    f2,stop2,s2,_=listener(g2)
     incoming=[]
     @host.on("track_subscribed")
     def on_inbound(*args): incoming.append(True)
@@ -77,11 +127,8 @@ async def verify():
         assert not incoming
         print("PASS: two distinct local guest subscriptions received non-silent PCM from the same Gallery track; duplicate cue held")
     finally:
-        if output is not None: await output.close()
-        tasks=t1|t2
-        for t in tasks:t.cancel()
-        await asyncio.gather(*tasks,return_exceptions=True)
-        await asyncio.gather(*(r.disconnect() for r in (host,g1,g2)),return_exceptions=True)
+        host.off("track_subscribed",on_inbound)
+        await close_fixture(room,output,(stop1,stop2),(g1,g2,host))
 
 
 async def verify_bound_bridge(deny_consume=False):
@@ -97,8 +144,8 @@ async def verify_bound_bridge(deny_consume=False):
     key="339fc640-80d0-472a-9d92-ea2d1bcd8f98-"+str(start)
     room=ROOM_PREFIX+key
     host,g1,g2,mod=rtc.Room(),rtc.Room(),rtc.Room(),rtc.Room()
-    f1,t1,s1=listener(g1)
-    f2,t2,s2=listener(g2)
+    f1,stop1,s1,q1=listener(g1)
+    f2,stop2,s2,q2=listener(g2)
     config=BridgeConfig("https://gallery-fixture.vercel.app","fixture-preview","a"*40,
         "abcdefghijklmnopqrst",key,room,"fixture-worker","fixture-approval","ab"*32)
     client=GallerySpeechBridgeClient(config)
@@ -165,6 +212,11 @@ async def verify_bound_bridge(deny_consume=False):
                 elif action=="opening-ready":
                     assert proof==expected and s1.is_set() and s2.is_set()
                     assert not dials and not f1.done() and not f2.done()
+                    # By the second read, independent local subscribers must
+                    # have received quiet PCM without starting the synth lane.
+                    if ops.count(action)==1:
+                        await asyncio.wait_for(asyncio.gather(q1.wait(),q2.wait()),timeout=2)
+                        assert not dials and not f1.done() and not f2.done()
                     # Exercise the worker's read-only wait for a second
                     # observation. These are simulated browser receipts;
                     # the actual subscriptions and PCM below are real RTC.
@@ -206,11 +258,7 @@ async def verify_bound_bridge(deny_consume=False):
                 assert await asyncio.wait_for(asyncio.gather(f1,f2),timeout=5)==[proof["trackSid"]]*2
                 print("PASS: bound join/publish/confirm/reserve/consume led to identical real track heard by two local subscribers")
         finally:
-            if output is not None: await output.close()
-            tasks=t1|t2
-            for t in tasks:t.cancel()
-            await asyncio.gather(*tasks,return_exceptions=True)
-            await asyncio.gather(*(r.disconnect() for r in (host,g1,g2,mod)),return_exceptions=True)
+            await close_fixture(room,output,(stop1,stop2),(g1,g2,mod,host))
 
 if __name__=="__main__":
     async def main():

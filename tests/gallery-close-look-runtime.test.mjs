@@ -6,22 +6,25 @@ import {readyDuringGalleryEvent} from '../lib/events/gallery-close-look-opening.
 
 const start=1797706800000, occurrenceKey='339fc640-80d0-472a-9d92-ea2d1bcd8f99-'+start
 const env={VERCEL_ENV:'preview',VERCEL_PROJECT_ID:'prj_x7gIEqL9s0si4RwIOFYDHtZEq71w',
-  VERCEL_GIT_REPO_OWNER:'truskoolcorp',VERCEL_GIT_REPO_SLUG:'cafe-sativa',VERCEL_URL:'gallery-test.vercel.app',
+  VERCEL_GIT_REPO_OWNER:'truskoolcorp',VERCEL_GIT_REPO_SLUG:'cafe-sativa',VERCEL_URL:'virtual-cafe-sativa-abc123-glyph-protocol.vercel.app',
   VERCEL_DEPLOYMENT_ID:'dpl_test',VERCEL_GIT_COMMIT_SHA:'a'.repeat(40),CS_GALLERY_QA_ENABLED:'true',
   CS_GALLERY_QA_DATABASE_REF:'abcdefghijklmnopqrst',CS_GALLERY_QA_DATABASE_URL:'https://abcdefghijklmnopqrst.supabase.co',
   CS_GALLERY_QA_SERVICE_ROLE_KEY:'fixture-not-real',CS_GALLERY_QA_LIVEKIT_URL:'wss://cafe-sativa-zaria-qa-fxp9gysz.livekit.cloud',
   CS_GALLERY_QA_LIVEKIT_API_KEY:'fixture-not-real',CS_GALLERY_QA_LIVEKIT_API_SECRET:'fixture-not-real',
   CS_GALLERY_QA_BRIDGE_KEY_HEX:'f'.repeat(64),CS_GALLERY_QA_OCCURRENCE:occurrenceKey,CS_GALLERY_QA_APPROVAL_REF:'fixture',
-  CS_GALLERY_QA_WORKER_VERSION:'worker-fixture',CS_GALLERY_QA_AGENT_NAME:'gallery-qa',CS_GALLERY_QA_AGENT_DEPLOYMENT:'isolated'}
+  CS_GALLERY_QA_WORKER_VERSION:'worker-fixture',CS_GALLERY_QA_AGENT_NAME:'cafe-sativa-zaria-gallery-qa',CS_GALLERY_QA_AGENT_DEPLOYMENT:'isolated'}
 const target=readGalleryRuntimeConfig(env)
 const config=target.config
 test('runtime cannot fall through to production or generic credentials',()=>{
   assert.equal(config.roomId,'cs-gallery-close-look-'+occurrenceKey)
   for(const bad of [{VERCEL_ENV:'production'},{CS_GALLERY_QA_ENABLED:'false'},{VERCEL_PROJECT_ID:'wrong'},
-    {VERCEL_GIT_REPO_OWNER:'wrong'},{VERCEL_URL:'www.cafe-sativa.com'},{VERCEL_DEPLOYMENT_ID:undefined},
+    {VERCEL_GIT_REPO_OWNER:'wrong'},{VERCEL_URL:'www.cafe-sativa.com'},{VERCEL_URL:'gallery-test.vercel.app'},
+    {VERCEL_URL:'virtual-cafe-sativa-git-codex-gallery-pro-798d91-glyph-protocol.vercel.app'},{VERCEL_DEPLOYMENT_ID:undefined},
     {VERCEL_GIT_COMMIT_SHA:undefined},{CS_GALLERY_QA_DATABASE_REF:'nwfxvhqbjtfvoopcadff',CS_GALLERY_QA_DATABASE_URL:'https://nwfxvhqbjtfvoopcadff.supabase.co'},
     {CS_GALLERY_QA_DATABASE_URL:'https://other.supabase.co'},{CS_GALLERY_QA_SERVICE_ROLE_KEY:undefined,SUPABASE_SERVICE_ROLE_KEY:'fallback'},
     {CS_GALLERY_QA_LIVEKIT_URL:'wss://other.livekit.cloud'},{CS_GALLERY_QA_AGENT_DEPLOYMENT:'production'},
+    {CS_GALLERY_QA_AGENT_DEPLOYMENT:''},{CS_GALLERY_QA_AGENT_DEPLOYMENT:'a'.repeat(23)},
+    {CS_GALLERY_QA_AGENT_NAME:'cafe-sativa-zaria'},{CS_GALLERY_QA_AGENT_NAME:'other'},
     {CS_GALLERY_QA_LIVEKIT_API_SECRET:undefined,LIVEKIT_API_SECRET:'fallback'},{CS_GALLERY_QA_BRIDGE_KEY_HEX:'short'},
     {CS_GALLERY_QA_OCCURRENCE:'wrong'}])assert.equal(readGalleryRuntimeConfig({...env,...bad}),null,JSON.stringify(bad))
 })

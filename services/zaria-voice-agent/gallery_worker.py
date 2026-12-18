@@ -12,11 +12,11 @@ import re
 import sys
 import time
 
-from gallery_bridge_client import BridgeConfig, GallerySpeechBridgeClient, REF
+from gallery_bridge_client import BridgeConfig, GallerySpeechBridgeClient, REF, GALLERY_QA_AGENT_NAME, is_gallery_qa_worker_target
 from gallery_event_runner import run_gallery_job
 
 QA_URL = "wss://cafe-sativa-zaria-qa-fxp9gysz.livekit.cloud"
-AGENT_NAME = "cafe-sativa-zaria-gallery-qa"
+AGENT_NAME = GALLERY_QA_AGENT_NAME
 
 
 class WorkerHeld(Exception):
@@ -40,10 +40,7 @@ class WorkerSettings:
             if (env.get("CS_GALLERY_QA_WORKER_ENABLED") != "true"
                     or env.get("CS_GALLERY_QA_WORKER_ENV") != "protected-preview"
                     or env.get("LIVEKIT_URL") != QA_URL
-                    or env.get("CS_GALLERY_QA_AGENT_NAME") != AGENT_NAME
-                    # Cloud deployment names are at most 22 characters.
-                    or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,20}[a-z0-9])?", deployment)
-                    or deployment == "production"
+                    or not is_gallery_qa_worker_target(env.get("CS_GALLERY_QA_AGENT_NAME"), deployment)
                     or deployment != env.get("LIVEKIT_AGENT_DEPLOYMENT")
                     or any(env.get(n) not in (None, "", AGENT_NAME) for n in
                            ("LIVEKIT_AGENT_NAME", "LIVEKIT_AGENT_NAME_OVERRIDE"))
@@ -57,7 +54,7 @@ class WorkerSettings:
                 raise ValueError
             occurrence = env["CS_GALLERY_QA_OCCURRENCE"]
             origin = env["CS_GALLERY_QA_PREVIEW_ORIGIN"]
-            if origin in ("https://virtual-cafe-sativa.vercel.app", "https://virtual-cafe-sativa-glyph-protocol.vercel.app"):
+            if not re.fullmatch(r"https://virtual-cafe-sativa-[a-z0-9]+-glyph-protocol\.vercel\.app", origin):
                 raise ValueError
             dep = env["CS_GALLERY_QA_PREVIEW_DEPLOYMENT_ID"]
             if not re.fullmatch(r"dpl_[A-Za-z0-9]+", dep):
@@ -200,8 +197,22 @@ def build_server():
 
 def main(argv=None):
     # No SDK CLI URL, token, production credential or direct-connect override.
-    if list(sys.argv[1:] if argv is None else argv) != ["start"]:
-        raise WorkerHeld("Protected Gallery worker accepts only start")
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args not in (["start"], ["probe"]):
+        raise WorkerHeld("Protected Gallery worker accepts only start or probe")
+    settings = WorkerSettings.read(os.environ)
+    # This first bounded connection runs outside the SDK process/event loop.
+    # No connection, unsigned/incorrect reply or protection denial => no
+    # registration. No alternate URL, protection bypass or automatic retry.
+    try:
+        reachable = asyncio.run(GallerySpeechBridgeClient(settings.bridge).probe(AGENT_NAME, settings.agent_deployment))
+    except Exception:
+        reachable = False
+    if reachable is not True:
+        raise WorkerHeld("Protected Gallery bridge reachability held")
+    if args == ["probe"]:
+        print("Protected Gallery bridge authenticated; reachability only")
+        return
     server = build_server()
     from livekit.agents import cli
     cli.run_app(server)

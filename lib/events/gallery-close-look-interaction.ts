@@ -26,6 +26,8 @@ function proofOk(v:unknown):v is GalleryInteractionProof {
     match(v.receiptId,/^[\x21-\x7e]{1,256}$/)&&match(v.startupRef,uuid)&&match(v.bindingSha256,sha)&&
     match(v.participantSidSha256,sha)&&match(v.trackSidSha256,sha)
 }
+const sameProof=(a:GalleryInteractionProof,b:unknown):b is GalleryInteractionProof=>
+  proofOk(b)&&(Object.keys(a) as Array<keyof GalleryInteractionProof>).every(k=>a[k]===b[k])
 
 export async function handleGalleryInteraction(req:Request,config:GalleryBridgeConfig,deps:Deps):Promise<Response>{
   try{
@@ -57,6 +59,10 @@ export async function handleGalleryInteraction(req:Request,config:GalleryBridgeC
     const artwork=await deps.verifyBinding(actor,proof)
     if(!validGalleryPresentationArtwork(artwork)||expiry<=deps.now())return held()
     const result=await deps.access(action,actor,proof,body)
+    // The database gates the operation at its own clock. A response that
+    // crosses JWT expiry is held too; a write may already have committed and
+    // must not be automatically resubmitted by the client.
+    if(expiry<=deps.now())return held()
     if(action==='state'){
       const presentation=galleryPresentationState(result,proof.role,artwork)
       // The sealed provider SID digests authorize only this host publication.
@@ -66,6 +72,17 @@ export async function handleGalleryInteraction(req:Request,config:GalleryBridgeC
     if(action==='handoff-read'){
       if(!Array.isArray(result)||result.length>500||!result.every(q=>exact(q,['ref','sha','text','acknowledged'])&&match(q.ref,uuid)&&
         match(q.sha,sha)&&textOk(q.text)&&digest(q.text)===q.sha&&typeof q.acknowledged==='boolean'))return held()
+      // Private text must not cross a revocation, session replacement or
+      // changed room incarnation while the read is outstanding. Recheck auth,
+      // the exact current context and independent provider binding *after*
+      // reading the rows, then re-read the DB context after provider I/O.
+      // No second handoff read or mutation is performed.
+      if(await deps.verifyUser(bearer[1])!==account||expiry<=deps.now())return held()
+      const current=await deps.access('context',actor,null,{})
+      if(!sameProof(proof,current))return held()
+      const currentArtwork=await deps.verifyBinding(actor,current)
+      if(!validGalleryPresentationArtwork(currentArtwork)||currentArtwork.sha256!==artwork.sha256||
+        expiry<=deps.now()||!sameProof(proof,await deps.access('context',actor,null,{}))||expiry<=deps.now())return held()
       return reply({handoffs:result})
     }
     if(action==='audio-ready')return exact(result,['status'])&&result.status==='observed'?reply(result):held()

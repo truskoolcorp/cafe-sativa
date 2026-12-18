@@ -13,7 +13,7 @@ on:
       - 'next.config.js'
       - 'tsconfig.json'
       - 'package*.json'
-      - 'tests/kitchen-bar-card-production.cjs'
+      - 'scripts/qa/kitchen-bar-card-production.cjs'
       - '.github/workflows/kitchen-bar-card-qa.yml'
   workflow_dispatch:
 permissions:
@@ -38,7 +38,7 @@ jobs:
       - name: Build isolated card and verify trace, renders, source crops and visible text
         env:
           KITCHEN_CARD_EVIDENCE_DIR: ${{ runner.temp }}/kitchen-card-evidence
-        run: node tests/kitchen-bar-card-production.cjs
+        run: node scripts/qa/kitchen-bar-card-production.cjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

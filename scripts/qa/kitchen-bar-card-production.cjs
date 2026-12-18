@@ -8,7 +8,8 @@ const { once } = require('node:events')
 const { setTimeout: delay } = require('node:timers/promises')
 const sharp = require('sharp')
 
-const root = path.resolve(__dirname, '..')
+// This is a dedicated build/OCR integration fixture, not a generic unit test.
+const root = path.resolve(__dirname, '../..')
 const route = 'app/events/kitchen-and-bar/card/route.tsx'
 const assets = ['public/rooms/andromeda-kitchen-host.webp', 'public/rooms/laviche-bar-host.webp']
 const deps = [

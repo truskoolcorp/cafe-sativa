@@ -1576,16 +1576,7 @@ begin
     join auth.sessions s on s.id=g.session_id and s.user_id=g.account_id
     join auth.users u on u.id=g.account_id
     where g.approval_ref=a and g.role='moderator' and g.revoked_at_ms is null
-      and g.provider_sid ~ '^PA_[A-Za-z0-9_-]{1,125}
-  if p_action='reserve' then return public.cs_claim_gallery_worker_speech(o,receipt,'first-look',p_args->>'p_speech_sha256',
-    null,null,startup,binding,participant,track); end if;
-  return to_jsonb(public.cs_consume_gallery_worker_speech(o,receipt,'first-look',(p_args->>'p_claim_ref')::uuid,
-    p_args->>'p_speech_sha256',null,null,startup,binding,participant,track));
-end;
-$opening$;
-revoke all on function public.cs_gallery_runtime_opening_speech(jsonb,text,jsonb) from public,anon,authenticated,service_role;
-grant execute on function public.cs_gallery_runtime_opening_speech(jsonb,text,jsonb) to service_role;
- and g.authorized_from_ms<=(state->>'doorsAtMs')::bigint
+      and g.provider_sid ~ '^PA_[A-Za-z0-9_-]{1,125}$' and g.authorized_from_ms<=(state->>'doorsAtMs')::bigint
       and g.authorized_until_ms>(state->>'closesAtMs')::bigint and g.session_verified_at_ms<=n and g.session_verified_until_ms>n+2000
       and g.token_claimed_at_ms is not null and g.token_claimed_at_ms<=g.session_verified_at_ms
       and (s.not_after is null or s.not_after>clock_timestamp()+interval '2 seconds') and (u.banned_until is null or u.banned_until<=clock_timestamp());

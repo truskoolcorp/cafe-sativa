@@ -143,8 +143,12 @@ try{
   browser=await chromium.launch({headless:true,args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',`--ignore-certificate-errors-spki-list=${trustPin}`]})
   const [a,b]=await Promise.all([guest(1,tickets[0]),guest(2,tickets[1])])
   assert.equal(a.count('audio-ready')+b.count('audio-ready'),0)
-  child.stdin.write('join\n');binding=(await stage('sealed')).binding
+  child.stdin.write('join\n')
+  assert.equal((await stage('audience-admitted')).guestCount,2)
+  console.log('Gallery loopback RTC: independently confirmed two distinct browser subscribers with no publications.')
+  binding=(await stage('sealed')).binding
   assert.ok(/^[0-9a-f]{64}$/.test(binding.participantSha256)&&/^[0-9a-f]{64}$/.test(binding.trackSha256))
+  console.log('Gallery loopback RTC: independently confirmed the single exact host audio publication.')
   await Promise.all([observe(a),observe(b)])
   // Verify silence before claiming the fixture cue. This is the same local
   // worker track observed by two different real RTC browser subscribers.

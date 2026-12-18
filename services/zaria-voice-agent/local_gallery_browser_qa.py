@@ -52,19 +52,36 @@ async def main():
         await command("join")
         async with api.LiveKitAPI(url="http://127.0.0.1:7880", api_key="devkey", api_secret="secret") as lk:
             before = (await lk.room.list_participants(api.ListParticipantsRequest(room=room_name))).participants
-            assert {p.identity for p in before} == set(names)
+            assert len(before) == 2 and {p.identity for p in before} == set(names)
             assert len({p.sid for p in before}) == 2 and all(not p.tracks for p in before)
+            guest_sids = {p.identity: p.sid for p in before}
+            emit("audience-admitted", guestCount=len(before))
             await room.connect(URL, token(room_name, "browser-fixture-host", True), rtc.RoomOptions(auto_subscribe=False))
 
             async def authorize_open(occurrence):
                 return occurrence == key
 
             output = await SharedGalleryAudio.attach(room, key, start, now, authorize_open=authorize_open)
+            # Match the actual bridge: publish acknowledgment alone can precede
+            # the provider roster update. One bounded subscriber acknowledgment,
+            # one independent readback, and no republishing or retry.
+            initial_sid = output.publication.sid
+            remaining = (start + 120000 - now()) / 1000
+            assert remaining > 0
+            async with asyncio.timeout(min(3, remaining)):
+                await output.publication.wait_for_subscription()
+            assert output.publication.sid == initial_sid and now() < start + 120000
             participants = (await lk.room.list_participants(api.ListParticipantsRequest(room=room_name))).participants
             hosts = [p for p in participants if p.identity == "browser-fixture-host"]
-            assert len(hosts) == 1 and len(hosts[0].tracks) == 1
+            guests = [p for p in participants if p.identity in names]
+            assert len(participants) == 3 and len({p.sid for p in participants}) == 3
+            assert len(guests) == 2 and {p.identity: p.sid for p in guests} == guest_sids
+            assert all(not p.tracks for p in guests)
+            assert len(hosts) == 1 and len(hosts[0].tracks) == 1, "single host publication not observed"
             host, track = hosts[0], hosts[0].tracks[0]
-            assert track.sid == output.publication.sid and track.name == "cafe-sativa-zaria-gallery-event"
+            assert host.sid == room.local_participant.sid
+            assert track.sid == initial_sid and track.name == "cafe-sativa-zaria-gallery-event"
+            assert track.type == 0 and track.source == 2 and not track.muted
             assert output.bind_confirmed_transport(host.sid, track.sid)
             emit("sealed", binding={"participantSha256": digest(host.sid), "trackSha256": digest(track.sid)})
             # The browser opens only after actual native clock observations.

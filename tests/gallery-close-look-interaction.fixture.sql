@@ -51,6 +51,7 @@ begin
     'p_binding_sha256',repeat('a',64),'p_participant_sid_sha256',repeat('b',64),'p_track_sid_sha256',repeat('c',64),
     'p_cue','first-look','p_speech_sha256',repeat('d',64));
   observation:=jsonb_build_object('participantSha256',repeat('b',64),'trackSha256',repeat('c',64));
+  assert public.cs_claim_gallery_worker_speech(k,'fixture-receipt','first-look',repeat('d',64),null,null,(args->>'p_startup_ref')::uuid,repeat('a',64),repeat('b',64),repeat('c',64)) is null;
   assert public.cs_gallery_runtime_opening_speech(scope,'read',args)='false'::jsonb;
   assert public.cs_gallery_runtime_opening_speech(scope,'reserve',args) is null;
   assert public.cs_gallery_runtime_interaction_access(scope,'audio-ready',u,s,t+600000,proof,observation)->>'status'='observed';
@@ -68,9 +69,11 @@ begin
   reset role;
   update public.cs_gallery_runtime_approvals set approval=approval||jsonb_build_object('unattendedModeratorSha256',moderator_digest) where approval_ref=a;
   set local role service_role;
+  assert public.cs_claim_gallery_worker_speech(k,'fixture-receipt','first-look',repeat('d',64),null,null,(args->>'p_startup_ref')::uuid,repeat('a',64),repeat('b',64),repeat('c',64)) is null;
   permit:=public.cs_gallery_runtime_opening_speech(scope,'reserve',args);
   assert permit->>'cue'='first-look';
   args:=args||jsonb_build_object('p_claim_ref',permit->>'claimRef');
+  assert not public.cs_consume_gallery_worker_speech(k,'fixture-receipt','first-look',(args->>'p_claim_ref')::uuid,repeat('d',64),null,null,(args->>'p_startup_ref')::uuid,repeat('a',64),repeat('b',64),repeat('c',64));
   reset role;
   update public.cs_gallery_opening_audio_observations set observed_at_ms=t-20000,valid_until_ms=t-5000 where approval_ref=a and account_id=u2;
   set local role service_role;

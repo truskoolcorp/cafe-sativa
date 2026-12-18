@@ -13,6 +13,12 @@ begin
   assert not has_function_privilege('anon','public.cs_consume_gallery_worker_speech(text,text,text,uuid,text,uuid,text,uuid,text,text,text)','EXECUTE');
   assert not has_function_privilege('authenticated','public.cs_consume_gallery_worker_speech(text,text,text,uuid,text,uuid,text,uuid,text,text,text)','EXECUTE');
   assert has_function_privilege('service_role','public.cs_consume_gallery_worker_speech(text,text,text,uuid,text,uuid,text,uuid,text,text,text)','EXECUTE');
+  assert not has_function_privilege('anon','public.cs_claim_gallery_worker_speech_private(text,text,text,text,uuid,text,uuid,text,text,text)','EXECUTE');
+  assert not has_function_privilege('anon','public.cs_consume_gallery_worker_speech_private(text,text,text,uuid,text,uuid,text,uuid,text,text,text)','EXECUTE');
+  assert not has_function_privilege('authenticated','public.cs_claim_gallery_worker_speech_private(text,text,text,text,uuid,text,uuid,text,text,text)','EXECUTE');
+  assert not has_function_privilege('authenticated','public.cs_consume_gallery_worker_speech_private(text,text,text,uuid,text,uuid,text,uuid,text,text,text)','EXECUTE');
+  assert not has_function_privilege('service_role','public.cs_claim_gallery_worker_speech_private(text,text,text,text,uuid,text,uuid,text,text,text)','EXECUTE');
+  assert not has_function_privilege('service_role','public.cs_consume_gallery_worker_speech_private(text,text,text,uuid,text,uuid,text,uuid,text,text,text)','EXECUTE');
 end;
 $permissions$;
 
@@ -52,12 +58,19 @@ begin
   assert public.cs_claim_gallery_worker_speech(opening,receipt,'first-look',speech,null,null,startup,binding,wrong,track) is null;
   assert public.cs_claim_gallery_worker_speech(opening,receipt,'first-look',speech,null,null,startup,binding,participant,wrong) is null;
   assert public.cs_claim_gallery_worker_speech(opening,receipt,'first-look',speech,null,null,later_startup,binding,participant,track) is null;
-  claim:=public.cs_claim_gallery_worker_speech(opening,receipt,'first-look',speech,null,null,startup,binding,participant,track);
+  assert public.cs_claim_gallery_worker_speech(opening,receipt,'first-look',speech,null,null,startup,binding,participant,track) is null;
+  -- Owner-only primitive regression: the bound operation still enforces exact track and single consumption.
+  reset role;
+  claim:=public.cs_claim_gallery_worker_speech_private(opening,receipt,'first-look',speech,null,null,startup,binding,participant,track);
   assert claim is not null;
   claim_ref:=(claim->>'claimRef')::uuid;
-  assert not public.cs_consume_gallery_worker_speech(opening,receipt,'first-look',claim_ref,speech,null,null,startup,binding,participant,wrong);
-  assert public.cs_consume_gallery_worker_speech(opening,receipt,'first-look',claim_ref,speech,null,null,startup,binding,participant,track);
+  set local role service_role;
   assert not public.cs_consume_gallery_worker_speech(opening,receipt,'first-look',claim_ref,speech,null,null,startup,binding,participant,track);
+  reset role;
+  assert not public.cs_consume_gallery_worker_speech_private(opening,receipt,'first-look',claim_ref,speech,null,null,startup,binding,participant,wrong);
+  assert public.cs_consume_gallery_worker_speech_private(opening,receipt,'first-look',claim_ref,speech,null,null,startup,binding,participant,track);
+  assert not public.cs_consume_gallery_worker_speech(opening,receipt,'first-look',claim_ref,speech,null,null,startup,binding,participant,track);
+  set local role service_role;
   -- A valid sealed startup remains usable after the opening permit expires,
   -- but only in the independently server-clock-gated current cue window.
   assert not public.cs_confirm_gallery_worker_track(later,receipt,binding,later_startup,participant,wrong);

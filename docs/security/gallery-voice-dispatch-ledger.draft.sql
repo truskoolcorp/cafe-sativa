@@ -1524,6 +1524,36 @@ $closed_evidence$;
 revoke all on function public.cs_read_gallery_closed_ledger_evidence(jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.cs_read_gallery_closed_ledger_evidence(jsonb) to service_role;
 
+-- First-look has exactly one service-role entry point. Keep the existing track-
+-- bound implementation owner-only so direct worker RPCs cannot bypass the
+-- lifecycle, independent audio observations, or accountable moderator gate.
+alter function public.cs_claim_gallery_worker_speech(text,text,text,text,uuid,text,uuid,text,text,text) rename to cs_claim_gallery_worker_speech_private;
+alter function public.cs_consume_gallery_worker_speech(text,text,text,uuid,text,uuid,text,uuid,text,text,text) rename to cs_consume_gallery_worker_speech_private;
+revoke all on function public.cs_claim_gallery_worker_speech_private(text,text,text,text,uuid,text,uuid,text,text,text) from public,anon,authenticated,service_role;
+revoke all on function public.cs_consume_gallery_worker_speech_private(text,text,text,uuid,text,uuid,text,uuid,text,text,text) from public,anon,authenticated,service_role;
+
+create function public.cs_claim_gallery_worker_speech(p_occurrence_key text,p_receipt_id text,p_cue text,p_speech_sha256 text,
+  p_question_ref uuid,p_question_sha256 text,p_startup_ref uuid,p_binding_sha256 text,p_participant_sid_sha256 text,p_track_sid_sha256 text)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $outside_opening$
+begin
+  if p_cue is null or p_cue='first-look' then return null; end if;
+  return public.cs_claim_gallery_worker_speech_private(p_occurrence_key,p_receipt_id,p_cue,p_speech_sha256,p_question_ref,p_question_sha256,p_startup_ref,p_binding_sha256,p_participant_sid_sha256,p_track_sid_sha256);
+end;
+$outside_opening$;
+revoke all on function public.cs_claim_gallery_worker_speech(text,text,text,text,uuid,text,uuid,text,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.cs_claim_gallery_worker_speech(text,text,text,text,uuid,text,uuid,text,text,text) to service_role;
+
+create function public.cs_consume_gallery_worker_speech(p_occurrence_key text,p_receipt_id text,p_cue text,p_claim_ref uuid,p_speech_sha256 text,
+  p_question_ref uuid,p_question_sha256 text,p_startup_ref uuid,p_binding_sha256 text,p_participant_sid_sha256 text,p_track_sid_sha256 text)
+returns boolean language plpgsql security definer set search_path=pg_catalog as $outside_opening_consume$
+begin
+  if p_cue is null or p_cue='first-look' then return false; end if;
+  return public.cs_consume_gallery_worker_speech_private(p_occurrence_key,p_receipt_id,p_cue,p_claim_ref,p_speech_sha256,p_question_ref,p_question_sha256,p_startup_ref,p_binding_sha256,p_participant_sid_sha256,p_track_sid_sha256);
+end;
+$outside_opening_consume$;
+revoke all on function public.cs_consume_gallery_worker_speech(text,text,text,uuid,text,uuid,text,uuid,text,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.cs_consume_gallery_worker_speech(text,text,text,uuid,text,uuid,text,uuid,text,text,text) to service_role;
+
 -- Insert this function after the interaction and startup definitions. The
 -- lifecycle lock serializes the actual check and first-look reserve/consume
 -- with fresh observations, revocation and closure in one transaction.
@@ -1582,9 +1612,9 @@ begin
       and (s.not_after is null or s.not_after>clock_timestamp()+interval '2 seconds') and (u.banned_until is null or u.banned_until<=clock_timestamp());
   if p_action='read' then return to_jsonb(ready_count=2 and moderator_count=1 and moderator_matches); end if;
   if ready_count<>2 or moderator_count<>1 or not moderator_matches then return null; end if;
-  if p_action='reserve' then return public.cs_claim_gallery_worker_speech(o,receipt,'first-look',p_args->>'p_speech_sha256',
+  if p_action='reserve' then return public.cs_claim_gallery_worker_speech_private(o,receipt,'first-look',p_args->>'p_speech_sha256',
     null,null,startup,binding,participant,track); end if;
-  return to_jsonb(public.cs_consume_gallery_worker_speech(o,receipt,'first-look',(p_args->>'p_claim_ref')::uuid,
+  return to_jsonb(public.cs_consume_gallery_worker_speech_private(o,receipt,'first-look',(p_args->>'p_claim_ref')::uuid,
     p_args->>'p_speech_sha256',null,null,startup,binding,participant,track));
 end;
 $opening$;

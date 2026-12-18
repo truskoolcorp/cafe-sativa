@@ -96,7 +96,7 @@ async function readWorkerEvidence(scope:Scope, req:EvidenceRequest, deps:Depende
       approval.displaySha256,approval.approvedVoiceId,before,readiness.capacity.reservationRef,
       ...(approval.unattendedQuestionPolicy?[approval.unattendedQuestionPolicy,approval.unattendedModeratorSha256]:[])])
     const common={p_occurrence_key:occurrence.key,p_receipt_id:receiptId,p_binding_sha256:binding}
-    return {booking,approval,receiptId,common,ready,moderator:readiness.moderator,guests:readiness.guests}
+    return {booking,approval,receiptId,common,ready,moderator:readiness.moderator,guests:readiness.guests,providerRoster:readiness.providerRoster}
   } catch { return null }
 }
 

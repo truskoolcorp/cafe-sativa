@@ -6,6 +6,7 @@ import { readGalleryAudiencePublicConfig } from '@/lib/events/gallery-close-look
 import { galleryRoomScope, galleryRoomIsAdmissible } from '@/lib/events/gallery-close-look-lifecycle'
 import { readGalleryWorkerSpeechBinding } from '@/lib/events/gallery-close-look-worker-startup'
 import { galleryPresentationArtwork } from '@/lib/events/gallery-close-look-presentation'
+import { galleryProviderRosterMatches } from '@/lib/events/gallery-close-look-provider-roster'
 
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
@@ -48,10 +49,13 @@ export async function POST(req:Request){
           bound.worker.participantSidSha256!==p.participantSidSha256||bound.worker.trackSidSha256!==p.trackSidSha256)return null
         const same=(v:{accountRef:string;sessionRef:string})=>v.accountRef===actor.account&&v.sessionRef===actor.session
         if(p.role==='guest'?!bound.guests.some(same):!same(bound.moderator))return null
-        // Last provider read verifies the same attendee and room incarnation.
-        const latest=(await room.listParticipants(c.roomId)).filter(x=>x.identity===p.identity)
-        return latest.length===1&&latest[0].sid===p.sid&&latest[0].state===2&&latest[0].permission?.canSubscribe===true&&
-          latest[0].permission.canPublish===false&&latest[0].permission.canPublishData===false&&latest[0].tracks.length===0&&bound.ready()&&await admissible()?
+        // After the room/approval recheck, independently verify the entire
+        // roster against the admissions-bound observation, including the one
+        // exact unmuted host track. Checking only the requesting viewer could
+        // authorize a mutation after the host or another attendee disappeared.
+        if(bound.providerRoster.get(p.identity)!==p.sid||!bound.ready()||!await admissible())return null
+        const latest=await room.listParticipants(c.roomId)
+        return galleryProviderRosterMatches(latest,bound.providerRoster,{identity,sid:hostRows[0].sid,trackSid:hostRows[0].tracks[0].sid})&&bound.ready()?
           galleryPresentationArtwork(bound.approval):null
       }
     })

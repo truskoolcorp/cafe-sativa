@@ -75,6 +75,24 @@ begin
   -- but only in the independently server-clock-gated current cue window.
   assert not public.cs_confirm_gallery_worker_track(later,receipt,binding,later_startup,participant,wrong);
   assert public.cs_claim_gallery_worker_speech(later,receipt,'first-look',speech,null,null,later_startup,binding,participant,track) is null;
+  -- Direct later-cue requests cannot skip a missed opening, even with an exact confirmed track.
+  assert public.cs_claim_gallery_worker_speech(later,receipt,'guided-look',speech,null,null,later_startup,binding,participant,track) is null;
+  reset role;
+  insert into public.cs_gallery_close_look_speech_claims(occurrence_key,cue,provider_receipt_id,speech_sha256,claimed_at_ms,expires_at_ms)
+    values(later,'first-look',receipt,speech,now_ms-120000,now_ms-10000);
+  set local role service_role;
+  assert public.cs_claim_gallery_worker_speech(later,receipt,'guided-look',speech,null,null,later_startup,binding,participant,track) is null;
+  reset role;
+  -- Simulate a legacy or owner-seeded later reservation without opening consumption.
+  claim:=public.cs_claim_gallery_worker_speech_private(later,receipt,'guided-look',speech,null,null,later_startup,binding,participant,track);
+  assert claim is not null;
+  set local role service_role;
+  assert not public.cs_consume_gallery_worker_speech(later,receipt,'guided-look',(claim->>'claimRef')::uuid,speech,null,null,later_startup,binding,participant,track);
+  reset role;
+  -- Disposable fixture only: remove the owner-seeded claim and record earlier opening consumption.
+  delete from public.cs_gallery_close_look_speech_claims where occurrence_key=later and cue='guided-look';
+  update public.cs_gallery_close_look_speech_claims set consumed_at_ms=now_ms-119000 where occurrence_key=later and cue='first-look';
+  set local role service_role;
   claim:=public.cs_claim_gallery_worker_speech(later,receipt,'guided-look',speech,null,null,later_startup,binding,participant,track);
   assert claim is not null;
   assert public.cs_consume_gallery_worker_speech(later,receipt,'guided-look',(claim->>'claimRef')::uuid,speech,null,null,later_startup,binding,participant,track);

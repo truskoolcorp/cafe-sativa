@@ -1537,6 +1537,12 @@ create function public.cs_claim_gallery_worker_speech(p_occurrence_key text,p_re
 returns jsonb language plpgsql security definer set search_path=pg_catalog as $outside_opening$
 begin
   if p_cue is null or p_cue='first-look' then return null; end if;
+  -- A confirmed track alone cannot start narration after a missed opening.
+  -- Serialize the immutable consumed-opening proof with this occurrence.
+  perform 1 from public.cs_gallery_voice_dispatches where occurrence_key=p_occurrence_key and provider_receipt_id=p_receipt_id for update;
+  if not found or not exists(select 1 from public.cs_gallery_close_look_speech_claims
+    where occurrence_key=p_occurrence_key and provider_receipt_id=p_receipt_id and cue='first-look'
+      and consumed_at_ms is not null) then return null; end if;
   return public.cs_claim_gallery_worker_speech_private(p_occurrence_key,p_receipt_id,p_cue,p_speech_sha256,p_question_ref,p_question_sha256,p_startup_ref,p_binding_sha256,p_participant_sid_sha256,p_track_sid_sha256);
 end;
 $outside_opening$;
@@ -1548,6 +1554,12 @@ create function public.cs_consume_gallery_worker_speech(p_occurrence_key text,p_
 returns boolean language plpgsql security definer set search_path=pg_catalog as $outside_opening_consume$
 begin
   if p_cue is null or p_cue='first-look' then return false; end if;
+  -- A confirmed track alone cannot start narration after a missed opening.
+  -- Serialize the immutable consumed-opening proof with this occurrence.
+  perform 1 from public.cs_gallery_voice_dispatches where occurrence_key=p_occurrence_key and provider_receipt_id=p_receipt_id for update;
+  if not found or not exists(select 1 from public.cs_gallery_close_look_speech_claims
+    where occurrence_key=p_occurrence_key and provider_receipt_id=p_receipt_id and cue='first-look'
+      and consumed_at_ms is not null) then return false; end if;
   return public.cs_consume_gallery_worker_speech_private(p_occurrence_key,p_receipt_id,p_cue,p_claim_ref,p_speech_sha256,p_question_ref,p_question_sha256,p_startup_ref,p_binding_sha256,p_participant_sid_sha256,p_track_sid_sha256);
 end;
 $outside_opening_consume$;

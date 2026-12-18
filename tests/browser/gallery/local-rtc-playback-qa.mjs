@@ -13,7 +13,8 @@ import {galleryAudienceDocument,galleryViewerHeaders} from '../../../lib/events/
 import {GALLERY_VIEWER_CLIENT} from '../../../lib/events/gallery-close-look-viewer-client.ts'
 
 const {chromium}=createRequire(import.meta.url)('playwright')
-const origin='https://127.0.0.1:7881',rtcOrigin='wss://127.0.0.1:7881'
+// LiveKit reserves 7881 for ICE/TCP. Keep the HTTPS signaling fixture distinct.
+const origin='https://127.0.0.1:17881',rtcOrigin='wss://127.0.0.1:17881'
 const config={origin,databaseUrl:origin+'/fixture-db',anonKey:'fixture-only',livekitUrl:rtcOrigin,interactionEnabled:true}
 const nonce='galleryLoopbackFixture'
 const sdk=await readFile(new URL('../../../node_modules/livekit-client/dist/livekit-client.umd.js',import.meta.url),'utf8')
@@ -50,7 +51,7 @@ proxy.on('upgrade',(req,socket,head)=>{
   })
   upstream.on('error',()=>socket.destroy());socket.on('error',()=>upstream.destroy());socket.once('close',()=>upstream.destroy());upstream.once('close',()=>socket.destroy())
 })
-await new Promise((resolve,reject)=>{proxy.once('error',reject);proxy.listen(7881,'127.0.0.1',resolve)})
+await new Promise((resolve,reject)=>{proxy.once('error',reject);proxy.listen(17881,'127.0.0.1',resolve)})
 
 const child=spawn('python',['-u','services/zaria-voice-agent/local_gallery_browser_qa.py'],{
   stdio:['pipe','pipe','inherit'],env:{PATH:process.env.PATH,PYTHONUNBUFFERED:'1'}})

@@ -44,7 +44,7 @@ async def main():
     key = "339fc640-80d0-472a-9d92-ea2d1bcd8f88-" + str(start)
     room_name = ROOM_PREFIX + key
     names = ("browser-guest-one", "browser-guest-two", "browser-fixture-moderator")
-    emit("tickets", tickets=[token(room_name, n) for n in names])
+    emit("tickets", roomName=room_name, tickets=[token(room_name, n) for n in names])
     room = rtc.Room()
     output = None
     command_task = None

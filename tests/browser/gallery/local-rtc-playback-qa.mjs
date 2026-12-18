@@ -12,6 +12,8 @@ import {connect as tcpConnect} from 'node:net'
 import {galleryAudienceDocument,galleryViewerHeaders} from '../../../lib/events/gallery-close-look-viewer.ts'
 import {GALLERY_VIEWER_CLIENT} from '../../../lib/events/gallery-close-look-viewer-client.ts'
 import {handleGalleryInteraction} from '../../../lib/events/gallery-close-look-interaction.ts'
+import {galleryProviderRoster,galleryProviderRosterMatches} from '../../../lib/events/gallery-close-look-provider-roster.ts'
+import {RoomServiceClient} from 'livekit-server-sdk'
 
 const {chromium}=createRequire(import.meta.url)('playwright')
 // LiveKit reserves 7881 for ICE/TCP. Keep the HTTPS signaling fixture distinct.
@@ -65,6 +67,12 @@ await new Promise((resolve,reject)=>{proxy.once('error',reject);proxy.listen(178
 const child=spawn('python',['-u','services/zaria-voice-agent/local_gallery_browser_qa.py'],{
   stdio:['pipe','pipe','inherit'],env:{PATH:process.env.PATH,PYTHONUNBUFFERED:'1'}})
 const messages=[];let exitCode=null,browser=null,binding=null
+// A separate server-side client reads the actual loopback provider. Never use
+// ambient credentials or a remote endpoint in this fixture.
+const roomService=new RoomServiceClient('http://127.0.0.1:7880','devkey','secret')
+const identities=['browser-guest-one','browser-guest-two','browser-fixture-moderator']
+const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
+let roomName,providerRoomSid,providerRoster,providerWorker
 const lineReader=createInterface({input:child.stdout})
 lineReader.on('line',line=>{try{const data=JSON.parse(line);if(data&&typeof data.stage==='string')messages.push(data)}catch{/* Never log fixture tokens. */}})
 child.on('exit',code=>{exitCode=code??-1})
@@ -77,8 +85,8 @@ async function stage(name){
 const errors=[]
 // Shared synthetic RPC results, keyed by the isolated synthetic session.
 // The real interaction request handler authenticates the exact fixture token,
-// validates its claims, routes actions and gates responses. Its DB and live
-// provider authorization adapters remain fixtures, not hosted ACL evidence.
+// validates its claims, routes actions and gates responses. Authentication and
+// DB remain fixtures; provider binding uses real loopback service readbacks.
 let phase='first-look';const ballots=new Map(),questions=new Map();let acknowledged=false
 const privateQuestion='Fixture private question about accessibility.'
 const handoff={ref:'339fc640-80d0-472a-9d92-ea2d1bcd8f81',sha:createHash('sha256').update(privateQuestion).digest('hex'),text:privateQuestion}
@@ -115,12 +123,15 @@ async function guest(index,ticket,role='guest'){
     }
     if(url.pathname==='/api/internal/gallery/audience-interaction'){
       const body=request.postDataJSON();calls.push(body)
-      const proof=()=>binding&&!revoked?{identity:`fixture-${index}`,sid:`PA_fixture_${index}`,role,roomSid:'RM_fixture',receiptId:'local-fixture',startupRef:session,
+      const proof=()=>binding&&!revoked?{identity:identities[index-1],sid:providerRoster.get(identities[index-1]),role,roomSid:providerRoomSid,receiptId:'local-fixture',startupRef:session,
         bindingSha256:'d'.repeat(64),participantSidSha256:binding.participantSha256,trackSidSha256:binding.trackSha256}:null
       const assertActor=actor=>{assert.equal(actor.account,account);assert.equal(actor.session,session)}
       const response=await handleGalleryInteraction(new Request(request.url(),{method:request.method(),headers:await request.allHeaders(),body:request.postData()}),
         {...config,environment:'preview',enabled:true},{now:Date.now,verifyUser:async jwt=>jwt===access&&!revoked?account:null,
-          verifyBinding:async(actor,p)=>{assertActor(actor);assert.deepEqual(p,proof());return artwork},
+          verifyBinding:async(actor,p)=>{assertActor(actor);assert.deepEqual(p,proof());
+            const rooms=await roomService.listRooms([roomName]);if(rooms.length!==1||rooms[0].sid!==providerRoomSid)return null
+            const rows=await roomService.listParticipants(roomName)
+            return galleryProviderRosterMatches(rows,providerRoster,providerWorker)?artwork:null},
           access:async(action,actor,p,input)=>{
             assertActor(actor);rpcCalls.push(action)
             if(action==='context')return proof()
@@ -196,7 +207,9 @@ async function vote(g,choice,round){
   assert.equal(g.count('vote'),round==='first'?1:2)
 }
 try{
-  const {tickets}=await stage('tickets');assert.equal(tickets.length,3);assert.equal(new Set(tickets).size,3)
+  const ticketStage=await stage('tickets'),{tickets}=ticketStage;roomName=ticketStage.roomName
+  assert.match(roomName,/^cs-gallery-close-look-339fc640-80d0-472a-9d92-ea2d1bcd8f88-[0-9]{13}$/)
+  assert.equal(tickets.length,3);assert.equal(new Set(tickets).size,3)
   // Trust only the ephemeral fixture's public key, not arbitrary certificate
   // failures in Chromium. There is no hosted certificate exception.
   // Chromium's wildcard resolver also maps numeric IP hosts. Explicitly
@@ -207,8 +220,15 @@ try{
   child.stdin.write('join\n')
   const audience=await stage('audience-admitted');assert.equal(audience.guestCount,2);assert.equal(audience.moderatorCount,1)
   console.log('Gallery loopback RTC: independently confirmed three distinct subscribe-only browser participants with no publications.')
-  binding=(await stage('sealed')).binding
-  assert.ok(/^[0-9a-f]{64}$/.test(binding.participantSha256)&&/^[0-9a-f]{64}$/.test(binding.trackSha256))
+  const sealed=(await stage('sealed')).binding
+  const rooms=await roomService.listRooms([roomName]);assert.equal(rooms.length,1);assert.equal(rooms[0].name,roomName);providerRoomSid=rooms[0].sid
+  const rows=await roomService.listParticipants(roomName),hosts=rows.filter(p=>p.identity==='browser-fixture-host')
+  assert.equal(hosts.length,1);const host=hosts[0];assert.equal(host.tracks.length,1)
+  providerWorker={identity:host.identity,sid:host.sid,trackSid:host.tracks[0].sid}
+  providerRoster=galleryProviderRoster(rows,providerWorker);assert.ok(providerRoster)
+  assert.deepEqual([...providerRoster.keys()].sort(),[...identities].sort())
+  assert.deepEqual(sealed,{participantSha256:digest(providerWorker.sid),trackSha256:digest(providerWorker.trackSid)})
+  binding=sealed
   console.log('Gallery loopback RTC: independently confirmed the single exact host audio publication.')
   await Promise.all([observe(a),observe(b)])
   // Verify silence before claiming the fixture cue. This is the same local
@@ -252,12 +272,19 @@ try{
   // handler must reject these direct same-origin requests before its RPC.
   assert.deepEqual(await a.attempt({action:'handoff-read'}),{status:404,text:''});assert.equal(a.rpcCount('handoff-read'),0)
   assert.deepEqual(await m.attempt({action:'vote',round:'second',choice:'sunset'}),{status:404,text:''});assert.equal(m.rpcCount('vote'),0)
-  console.log('Gallery loopback RTC: two independent ballot rounds, private question and moderator-only acknowledgement; real interaction handler rejected direct cross-role requests before RPC; synthetic auth/DB/provider adapters.')
+  console.log('Gallery loopback RTC: two independent ballot rounds, private question and moderator-only acknowledgement; real interaction handler rejected direct cross-role requests before RPC; synthetic auth/DB, actual provider readback.')
   // One guest's withdrawal cannot remove the other guest's output.
   await a.page.locator('#mute').check();assert.equal(await a.page.locator('#audio audio').count(),0)
   assert.equal(await b.page.locator('#audio audio').count(),1)
   b.revoke();await b.page.locator('#activity-refresh').click();await b.page.waitForFunction(()=>!document.querySelector('#audio audio'))
-  for(const g of [a,b]){await g.page.evaluate(()=>window.galleryFixtureAnalysis.ctx.close());await g.page.locator('#leave').click();await g.ctx.close()}
+  await a.page.evaluate(()=>window.galleryFixtureAnalysis.ctx.close());await a.page.locator('#leave').click();await a.ctx.close()
+  const departDeadline=Date.now()+5000
+  while((await roomService.listParticipants(roomName)).some(p=>p.identity===identities[0])&&Date.now()<departDeadline)await wait(50)
+  assert.ok(!(await roomService.listParticipants(roomName)).some(p=>p.identity===identities[0]))
+  const previousReads=m.rpcCount('handoff-read')
+  assert.deepEqual(await m.attempt({action:'handoff-read'}),{status:404,text:''});assert.equal(m.rpcCount('handoff-read'),previousReads)
+  console.log('Gallery loopback RTC: actual provider participant departure blocked a subsequent private handoff before RPC.')
+  await b.page.evaluate(()=>window.galleryFixtureAnalysis.ctx.close());await b.page.locator('#leave').click();await b.ctx.close()
   await m.page.locator('#leave').click();await m.ctx.close()
   child.stdin.write('close\n');child.stdin.end()
   const deadline=Date.now()+5000;while(exitCode===null&&Date.now()<deadline)await wait(50)

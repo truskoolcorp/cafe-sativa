@@ -24,11 +24,14 @@ export function seedBrowserOpening({approval,occurrence,roomSid,roster,actors,se
     insert into public.cs_gallery_voice_dispatches(occurrence_key,provider_receipt_id) values(${k},${r});
     insert into public.cs_gallery_worker_startups(occurrence_key,provider_receipt_id,binding_sha256,claimed_at_ms,expires_at_ms,published_permit_at_ms,participant_sid_sha256,track_sid_sha256,track_confirmed_at_ms) values(${k},${r},${q(binding)},${start},${start+120000},${t},${q(sealed.participantSha256)},${q(sealed.trackSha256)},${t});`)
   const startupRef=db(`select startup_ref from public.cs_gallery_worker_startups where occurrence_key=${k};`)
+  const moderators=[...actors.values()].filter(actor=>actor.role==='moderator')
+  assert.equal(moderators.length,1)
   const args={p_occurrence_key:scope.occurrenceKey,p_receipt_id:receipt,p_startup_ref:startupRef,p_binding_sha256:binding,
     p_participant_sid_sha256:sealed.participantSha256,p_track_sid_sha256:sealed.trackSha256,p_cue:'first-look',p_speech_sha256:'e'.repeat(64)}
   return {startupRef,
     access:(action,actor,proof,input)=>rpc(`public.cs_gallery_runtime_interaction_access(${j(scope)},${q(action)},${q(actor.account)}::uuid,${q(actor.session)}::uuid,${actor.expiry},${proof===null?'null':j(proof)},${j(input)})`),
     opening:(action,claimRef)=>rpc(`public.cs_gallery_runtime_opening_speech(${j(scope)},${q(action)},${j({...args,p_claim_ref:claimRef??null})})`),
     observations:()=>Number(db(`select count(*) from public.cs_gallery_opening_audio_observations where approval_ref=${a};`)),
-    consumed:()=>Number(db(`select count(*) from public.cs_gallery_close_look_speech_claims where occurrence_key=${k} and consumed_at_ms is not null;`))}
+    consumed:()=>Number(db(`select count(*) from public.cs_gallery_close_look_speech_claims where occurrence_key=${k} and consumed_at_ms is not null;`)),
+    expireModerator:(expired)=>db(`update auth.sessions set not_after=clock_timestamp()+interval '${expired?'-1 second':'20 minutes'}' where id=${q(moderators[0].sessionRef)};`)}
 }

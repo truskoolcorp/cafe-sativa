@@ -287,9 +287,19 @@ try{
   // Verify silence before claiming the fixture cue. This is the same local
   // worker track observed by two different real RTC browser subscribers.
   for(const g of [a,b])assert.ok(await g.page.evaluate(()=>{const a=window.galleryFixtureAnalysis.analyser,x=new Float32Array(a.fftSize);a.getFloatTimeDomainData(x);return Math.max(...x.map(Math.abs))<.012}))
+  // The exact native provider roster stays connected while the disposable
+  // Auth session expires. A previously valid RTC snapshot must not permit
+  // a cue without the accountable human moderator's current authorization.
+  openingDb.expireModerator(true)
+  assert.ok(galleryProviderRosterMatches(await roomService.listParticipants(roomName),providerRoster,providerWorker))
+  assert.equal(openingDb.opening('read'),false);assert.equal(openingDb.opening('reserve'),null)
+  openingDb.expireModerator(false)
   const permit=openingDb.opening('reserve');assert.equal(permit.cue,'first-look');assert.equal(openingDb.opening('reserve'),null)
+  openingDb.expireModerator(true)
+  assert.equal(openingDb.opening('consume',permit.claimRef),null);assert.equal(openingDb.consumed(),0)
+  openingDb.expireModerator(false)
   assert.equal(openingDb.opening('consume',permit.claimRef),true);assert.equal(openingDb.opening('consume',permit.claimRef),false);assert.equal(openingDb.consumed(),1)
-  console.log('Gallery loopback RTC + disposable PostgreSQL: zero/one real viewer observations held; two admitted real browser observations permitted exactly one first-look cue.')
+  console.log('Gallery loopback RTC + disposable PostgreSQL: zero/one viewer observation and expired moderator authorization held despite connected roster; two admitted browsers and current moderator permitted exactly one first-look cue.')
   child.stdin.write('speak\n')
   await Promise.all([a,b].map(g=>g.page.waitForFunction(()=>{const a=window.galleryFixtureAnalysis.analyser,x=new Float32Array(a.fftSize);a.getFloatTimeDomainData(x);return Math.max(...x.map(Math.abs))>.025},{},{timeout:10000})))
   assert.equal((await stage('played')).result,'local-playout')

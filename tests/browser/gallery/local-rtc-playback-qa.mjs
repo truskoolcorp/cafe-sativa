@@ -74,7 +74,12 @@ async function stage(name){
   throw Error('loopback publisher missing stage: '+name)
 }
 const errors=[]
-async function guest(index,ticket){
+// Shared application response fixtures, keyed by the isolated synthetic session.
+// This exercises actual viewer controls in the real RTC room, not server ACLs.
+let phase='first-look';const ballots=new Map(),questions=new Map();let acknowledged=false
+const privateQuestion='Fixture private question about accessibility.'
+const handoff={ref:'339fc640-80d0-472a-9d92-ea2d1bcd8f81',sha:createHash('sha256').update(privateQuestion).digest('hex'),text:privateQuestion}
+async function guest(index,ticket,role='guest'){
   // Do not register routeWebSocket at all: Playwright may install a global
   // message relay even when a socket fails to match a predicate. The real
   // browser performs TLS and signaling directly; CSP permits only loopback.
@@ -102,8 +107,27 @@ async function guest(index,ticket){
       const body=request.postDataJSON();calls.push(body)
       if(body.action==='join')return json({token:ticket})
       if(body.action==='confirm')return json({confirmed:true})
-      if(body.action==='state')return binding&&!revoked?json({role:'guest',round:'first',questionOpen:true,handoffOpen:false,phase:'first-look',validForMs:25000,audioValidForMs:25000,artwork,audioBinding:binding}):json({},423)
-      if(body.action==='audio-ready'){assert.deepEqual(body,{action:'audio-ready',...binding});return json({status:'accepted'})}
+      const round=phase==='first-look'?'first':phase==='second-look'?'second':null
+      if(body.action==='state')return binding&&!revoked?json({role,round:role==='guest'?round:null,questionOpen:role==='guest'&&phase==='first-look',handoffOpen:role==='moderator'&&phase==='questions',phase,validForMs:25000,audioValidForMs:25000,artwork,audioBinding:binding}):json({},423)
+      if(revoked)return json({},423)
+      if(body.action==='audio-ready'){assert.equal(role,'guest');assert.deepEqual(body,{action:'audio-ready',...binding});return json({status:'accepted'})}
+      if(body.action==='vote'){
+        assert.equal(role,'guest');assert.ok(round);assert.equal(body.round,round)
+        assert.ok(['saxophone','sunset','something-else'].includes(body.choice));assert.ok(!ballots.has(`${index}:${round}`))
+        ballots.set(`${index}:${round}`,body.choice);return json({status:'accepted'})
+      }
+      if(body.action==='question'){
+        assert.equal(role,'guest');assert.equal(phase,'first-look');assert.ok(!questions.has(index));assert.equal(body.text,privateQuestion)
+        questions.set(index,body.text);return json({status:'accepted'})
+      }
+      if(body.action==='handoff-read'){
+        assert.equal(role,'moderator');assert.equal(phase,'questions');assert.equal(questions.get(1),handoff.text)
+        return json({handoffs:[{...handoff,acknowledged}]})
+      }
+      if(body.action==='handoff-ack'){
+        assert.equal(role,'moderator');assert.equal(phase,'questions');assert.equal(acknowledged,false)
+        assert.deepEqual(body,{action:'handoff-ack',ref:handoff.ref,sha:handoff.sha});acknowledged=true;return json({status:'acknowledged'})
+      }
     }
     errors.push('unexpected fixture request '+url.pathname);return route.abort()
   })
@@ -134,18 +158,34 @@ async function observe(g){
     await ctx.resume();window.galleryFixtureAnalysis={ctx,source,analyser,mute}
   })
 }
+async function refreshPhase(g,prompt){
+  await g.page.locator('#activity-refresh').click()
+  await g.page.waitForFunction(s=>document.querySelector('#phase-prompt').textContent.startsWith(s),prompt,{timeout:10000})
+}
+async function status(g,expected){
+  await g.page.waitForFunction(s=>document.querySelector('#activity-status').textContent===s,expected,{timeout:10000})
+}
+async function vote(g,choice,round){
+  await g.page.locator('#vote-choice').selectOption(choice)
+  await g.page.locator('#vote-submit').click()
+  await status(g,'Vote: accepted')
+  await g.page.waitForFunction(()=>document.querySelector('#vote-fields').disabled&&!document.querySelector('#activity-refresh').disabled)
+  // A repeated DOM event cannot bypass the viewer's per-round guard.
+  await g.page.locator('#vote-submit').dispatchEvent('click')
+  assert.equal(g.count('vote'),round==='first'?1:2)
+}
 try{
-  const {tickets}=await stage('tickets');assert.equal(tickets.length,2);assert.notEqual(tickets[0],tickets[1])
+  const {tickets}=await stage('tickets');assert.equal(tickets.length,3);assert.equal(new Set(tickets).size,3)
   // Trust only the ephemeral fixture's public key, not arbitrary certificate
   // failures in Chromium. There is no hosted certificate exception.
   // Chromium's wildcard resolver also maps numeric IP hosts. Explicitly
   // exempt only the fixture's loopback address; all remote names remain held.
   browser=await chromium.launch({headless:true,args:['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',`--ignore-certificate-errors-spki-list=${trustPin}`]})
-  const [a,b]=await Promise.all([guest(1,tickets[0]),guest(2,tickets[1])])
+  const [a,b,m]=await Promise.all([guest(1,tickets[0]),guest(2,tickets[1]),guest(3,tickets[2],'moderator')])
   assert.equal(a.count('audio-ready')+b.count('audio-ready'),0)
   child.stdin.write('join\n')
-  assert.equal((await stage('audience-admitted')).guestCount,2)
-  console.log('Gallery loopback RTC: independently confirmed two distinct browser subscribers with no publications.')
+  const audience=await stage('audience-admitted');assert.equal(audience.guestCount,2);assert.equal(audience.moderatorCount,1)
+  console.log('Gallery loopback RTC: independently confirmed three distinct subscribe-only browser participants with no publications.')
   binding=(await stage('sealed')).binding
   assert.ok(/^[0-9a-f]{64}$/.test(binding.participantSha256)&&/^[0-9a-f]{64}$/.test(binding.trackSha256))
   console.log('Gallery loopback RTC: independently confirmed the single exact host audio publication.')
@@ -156,16 +196,48 @@ try{
   child.stdin.write('speak\n')
   await Promise.all([a,b].map(g=>g.page.waitForFunction(()=>{const a=window.galleryFixtureAnalysis.analyser,x=new Float32Array(a.fftSize);a.getFloatTimeDomainData(x);return Math.max(...x.map(Math.abs))>.025},{},{timeout:10000})))
   assert.equal((await stage('played')).result,'local-playout')
-  for(const g of [a,b])assert.equal(g.count('join'),1)
+  for(const g of [a,b,m])assert.equal(g.count('join'),1)
+  await refreshPhase(m,'First look')
+  assert.equal(await m.page.locator('#vote-fields').isVisible(),false)
+  assert.equal(await m.page.locator('#question-fields').isVisible(),false)
+  await Promise.all([vote(a,'saxophone','first'),vote(b,'sunset','first')])
+  await a.page.locator('#question-text').fill(privateQuestion);await a.page.locator('#question-submit').click()
+  await status(a,'Question: accepted');assert.equal(await a.page.locator('#question-text').inputValue(),'')
+  assert.equal(await b.page.locator('#handoff-section').isVisible(),false)
+  assert.ok(!(await b.page.locator('body').textContent()).includes(privateQuestion))
+  const sinks=await Promise.all([a,b].map(g=>g.page.locator('#audio audio').elementHandle()))
+  phase='second-look';await Promise.all([a,b,m].map(g=>refreshPhase(g,'Second look')))
+  for(const g of [a,b])assert.equal(await g.page.locator('#question-fields').isVisible(),false)
+  await Promise.all([vote(a,'sunset','second'),vote(b,'something-else','second')])
+  assert.deepEqual(Object.fromEntries(ballots),{'1:first':'saxophone','2:first':'sunset','1:second':'sunset','2:second':'something-else'})
+  assert.equal(questions.size,1)
+  phase='questions';await Promise.all([a,b,m].map(g=>refreshPhase(g,'Questions')))
+  for(const [i,g] of [a,b].entries()){
+    assert.equal(await g.page.locator('#vote-fields').isVisible(),false)
+    assert.equal(await g.page.locator('#handoff-section').isVisible(),false)
+    assert.equal(await sinks[i].evaluate(e=>e.isConnected&&e===document.querySelector('#audio audio')),true)
+  }
+  await m.page.locator('#handoff-read').click();await status(m,'Private handoffs loaded.')
+  assert.equal(await m.page.locator('#handoff-list p').textContent(),privateQuestion)
+  await m.page.locator('#handoff-list button').click();await status(m,'Handoff: acknowledged')
+  assert.equal(acknowledged,true)
+  for(const g of [a,b]){
+    assert.equal(g.count('handoff-read')+g.count('handoff-ack'),0)
+    assert.ok(!(await g.page.locator('body').textContent()).includes(privateQuestion))
+  }
+  assert.equal(m.count('audio-ready')+m.count('vote')+m.count('question'),0)
+  assert.equal(m.count('handoff-ack'),1)
+  console.log('Gallery loopback RTC: two independent ballot rounds, private question and moderator-only acknowledgement, same audio sinks across phase edges; intercepted synthetic activity API.')
   // One guest's withdrawal cannot remove the other guest's output.
   await a.page.locator('#mute').check();assert.equal(await a.page.locator('#audio audio').count(),0)
   assert.equal(await b.page.locator('#audio audio').count(),1)
   b.revoke();await b.page.locator('#activity-refresh').click();await b.page.waitForFunction(()=>!document.querySelector('#audio audio'))
   for(const g of [a,b]){await g.page.evaluate(()=>window.galleryFixtureAnalysis.ctx.close());await g.page.locator('#leave').click();await g.ctx.close()}
+  await m.page.locator('#leave').click();await m.ctx.close()
   child.stdin.write('close\n');child.stdin.end()
   const deadline=Date.now()+5000;while(exitCode===null&&Date.now()<deadline)await wait(50)
   assert.equal(exitCode,0);assert.deepEqual(errors,[])
-  console.log('Gallery loopback RTC: real pinned browser SDK ×2 and Python shared audio track passed silent readiness, non-silent PCM, one cue, mute and withdrawn lease; synthetic auth only.')
+  console.log('Gallery loopback RTC: two real guest browsers and a separate fixture moderator; Python shared audio passed silent readiness, non-silent PCM, one cue, mute and withdrawn lease; synthetic auth and activity API only.')
 }finally{
   if(browser)await browser.close()
   for(const socket of sockets)socket.destroy()

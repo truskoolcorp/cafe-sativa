@@ -43,7 +43,7 @@ async def main():
     start = now()
     key = "339fc640-80d0-472a-9d92-ea2d1bcd8f88-" + str(start)
     room_name = ROOM_PREFIX + key
-    names = ("browser-guest-one", "browser-guest-two")
+    names = ("browser-guest-one", "browser-guest-two", "browser-fixture-moderator")
     emit("tickets", tickets=[token(room_name, n) for n in names])
     room = rtc.Room()
     output = None
@@ -52,10 +52,12 @@ async def main():
         await command("join")
         async with api.LiveKitAPI(url="http://127.0.0.1:7880", api_key="devkey", api_secret="secret") as lk:
             before = (await lk.room.list_participants(api.ListParticipantsRequest(room=room_name))).participants
-            assert len(before) == 2 and {p.identity for p in before} == set(names)
-            assert len({p.sid for p in before}) == 2 and all(not p.tracks for p in before)
+            assert len(before) == 3 and {p.identity for p in before} == set(names)
+            assert len({p.sid for p in before}) == 3 and all(not p.tracks for p in before)
+            assert all(p.permission.can_subscribe and not p.permission.can_publish and
+                       not p.permission.can_publish_data for p in before)
             guest_sids = {p.identity: p.sid for p in before}
-            emit("audience-admitted", guestCount=len(before))
+            emit("audience-admitted", guestCount=2, moderatorCount=1)
             await room.connect(URL, token(room_name, "browser-fixture-host", True), rtc.RoomOptions(auto_subscribe=False))
 
             async def authorize_open(occurrence):
@@ -74,8 +76,8 @@ async def main():
             participants = (await lk.room.list_participants(api.ListParticipantsRequest(room=room_name))).participants
             hosts = [p for p in participants if p.identity == "browser-fixture-host"]
             guests = [p for p in participants if p.identity in names]
-            assert len(participants) == 3 and len({p.sid for p in participants}) == 3
-            assert len(guests) == 2 and {p.identity: p.sid for p in guests} == guest_sids
+            assert len(participants) == 4 and len({p.sid for p in participants}) == 4
+            assert len(guests) == 3 and {p.identity: p.sid for p in guests} == guest_sids
             assert all(not p.tracks for p in guests)
             assert len(hosts) == 1 and len(hosts[0].tracks) == 1, "single host publication not observed"
             host, track = hosts[0], hosts[0].tracks[0]

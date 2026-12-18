@@ -17,6 +17,7 @@ import {readProtectedGalleryRoomReadiness} from '../../../lib/events/gallery-clo
 import {readyDuringGalleryEvent} from '../../../lib/events/gallery-close-look-opening.ts'
 import {galleryVoiceOccurrence} from '../../../lib/events/gallery-close-look-dispatch.ts'
 import {RoomServiceClient} from 'livekit-server-sdk'
+import {seedBrowserOpening} from '../../db/gallery-browser-opening-db.mjs'
 
 const {chromium}=createRequire(import.meta.url)('playwright')
 // LiveKit reserves 7881 for ICE/TCP. Keep the HTTPS signaling fixture distinct.
@@ -69,7 +70,7 @@ await new Promise((resolve,reject)=>{proxy.once('error',reject);proxy.listen(178
 
 const child=spawn('python',['-u','services/zaria-voice-agent/local_gallery_browser_qa.py'],{
   stdio:['pipe','pipe','inherit'],env:{PATH:process.env.PATH,PYTHONUNBUFFERED:'1'}})
-const messages=[];let exitCode=null,browser=null,binding=null
+const messages=[];let exitCode=null,browser=null,binding=null,openingDb=null
 // A separate server-side client reads the actual loopback provider. Never use
 // ambient credentials or a remote endpoint in this fixture.
 const roomService=new RoomServiceClient('http://127.0.0.1:7880','devkey','secret')
@@ -142,7 +143,7 @@ async function guest(index,ticket,role='guest'){
     }
     if(url.pathname==='/api/internal/gallery/audience-interaction'){
       const body=request.postDataJSON();calls.push(body)
-      const proof=()=>binding&&!revoked?{identity:identities[index-1],sid:providerRoster.get(identities[index-1]),role,roomSid:providerRoomSid,receiptId:'local-fixture',startupRef:session,
+      const proof=()=>binding&&!revoked?{identity:identities[index-1],sid:providerRoster.get(identities[index-1]),role,roomSid:providerRoomSid,receiptId:'local-fixture',startupRef:openingDb?.startupRef??session,
         bindingSha256:'d'.repeat(64),participantSidSha256:binding.participantSha256,trackSidSha256:binding.trackSha256}:null
       const assertActor=actor=>{assert.equal(actor.account,account);assert.equal(actor.session,session)}
       const response=await handleGalleryInteraction(new Request(request.url(),{method:request.method(),headers:await request.allHeaders(),body:request.postData()}),
@@ -157,6 +158,7 @@ async function guest(index,ticket,role='guest'){
             return galleryProviderRosterMatches(rows,providerRoster,providerWorker)?artwork:null},
           access:async(action,actor,p,input)=>{
             assertActor(actor);rpcCalls.push(action)
+            if(openingDb&&phase==='first-look'&&['context','state','audio-ready'].includes(action))return revoked?null:openingDb.access(action,actor,p,input)
             if(action==='context')return proof()
             assert.deepEqual(p,proof());if(revoked)return null
             const round=phase==='first-look'?'first':phase==='second-look'?'second':null
@@ -273,12 +275,21 @@ try{
   assert.equal(await readReadiness(undefined,c=>({...c,noAdditionalSpend:false})),null)
   assert.ok(galleryProviderRosterMatches(await roomService.listParticipants(roomName),providerRoster,providerWorker))
   console.log('Gallery loopback RTC: actual provider roster passed production admission readiness; duplicate session, unbound SID, expired or unauthenticated moderator, changed accountable session and unapproved capacity held.')
+  openingDb=seedBrowserOpening({approval,occurrence,roomSid:providerRoomSid,roster:providerRoster,actors:fixtureActors,sealed})
   binding=sealed
   console.log('Gallery loopback RTC: independently confirmed the single exact host audio publication.')
-  await Promise.all([observe(a),observe(b)])
+  assert.equal(openingDb.opening('read'),false);assert.equal(openingDb.opening('reserve'),null)
+  async function waitObservations(count){const end=Date.now()+5000;while(openingDb.observations()!==count&&Date.now()<end)await wait(50);assert.equal(openingDb.observations(),count)}
+  await observe(a);await waitObservations(1)
+  assert.equal(openingDb.opening('read'),false);assert.equal(openingDb.opening('reserve'),null)
+  await observe(b);await waitObservations(2)
+  assert.equal(openingDb.opening('read'),true)
   // Verify silence before claiming the fixture cue. This is the same local
   // worker track observed by two different real RTC browser subscribers.
   for(const g of [a,b])assert.ok(await g.page.evaluate(()=>{const a=window.galleryFixtureAnalysis.analyser,x=new Float32Array(a.fftSize);a.getFloatTimeDomainData(x);return Math.max(...x.map(Math.abs))<.012}))
+  const permit=openingDb.opening('reserve');assert.equal(permit.cue,'first-look');assert.equal(openingDb.opening('reserve'),null)
+  assert.equal(openingDb.opening('consume',permit.claimRef),true);assert.equal(openingDb.opening('consume',permit.claimRef),false);assert.equal(openingDb.consumed(),1)
+  console.log('Gallery loopback RTC + disposable PostgreSQL: zero/one real viewer observations held; two admitted real browser observations permitted exactly one first-look cue.')
   child.stdin.write('speak\n')
   await Promise.all([a,b].map(g=>g.page.waitForFunction(()=>{const a=window.galleryFixtureAnalysis.analyser,x=new Float32Array(a.fftSize);a.getFloatTimeDomainData(x);return Math.max(...x.map(Math.abs))>.025},{},{timeout:10000})))
   assert.equal((await stage('played')).result,'local-playout')

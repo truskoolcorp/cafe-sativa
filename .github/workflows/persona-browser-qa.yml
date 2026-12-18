@@ -38,7 +38,21 @@ jobs:
       - name: Exercise Gallery browser playback over the actual loopback RTC transport
         env:
           NODE_PATH: ${{ runner.temp }}/persona-playwright/node_modules
+          GALLERY_DISPOSABLE_DB: gallery_browser_fixture
         run: |
+          set -euo pipefail
+          sudo systemctl start postgresql
+          sudo -u postgres createdb -h /var/run/postgresql gallery_browser_fixture
+          db() { sudo -u postgres psql -X -qAt -h /var/run/postgresql -v ON_ERROR_STOP=1 -d gallery_browser_fixture "$@"; }
+          db <<'SQL'
+          create role anon nologin;
+          create role authenticated nologin;
+          create role service_role nologin bypassrls;
+          create schema auth;
+          create table auth.users(id uuid primary key,banned_until timestamptz);
+          create table auth.sessions(id uuid primary key,user_id uuid not null,not_after timestamptz);
+          SQL
+          db < docs/security/gallery-voice-dispatch-ledger.draft.sql
           python -m pip install --disable-pip-version-check -r services/zaria-voice-agent/requirements-gallery-qa.txt
           tls_dir=$(mktemp -d "$RUNNER_TEMP/gallery-loopback.XXXXXX")
           trap 'docker rm -f gallery-browser-rtc-qa >/dev/null 2>&1 || true; rm -f "$tls_dir/key.pem" "$tls_dir/cert.pem"; rmdir "$tls_dir"' EXIT

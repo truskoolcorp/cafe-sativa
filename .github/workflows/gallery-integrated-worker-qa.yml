@@ -29,6 +29,9 @@ jobs:
           guard="$(env -i PATH="$PATH" python gallery_worker.py start 2>&1)" && exit 1
           test "$guard" = "Protected Gallery worker disabled or unconfigured"
       - name: Exercise bound audio through two real local RTC subscribers
+        env:
+          PYTHONFAULTHANDLER: '1'
+          RUST_BACKTRACE: '1'
         run: |
           docker run --rm -d --network host --name gallery-integrated-qa livekit/livekit-server:v1.9.0 --dev --bind 127.0.0.1
           trap 'docker rm -f gallery-integrated-qa >/dev/null 2>&1 || true' EXIT

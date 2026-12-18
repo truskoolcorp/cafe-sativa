@@ -11,6 +11,7 @@ import {request as httpRequest} from 'node:http'
 import {connect as tcpConnect} from 'node:net'
 import {galleryAudienceDocument,galleryViewerHeaders} from '../../../lib/events/gallery-close-look-viewer.ts'
 import {GALLERY_VIEWER_CLIENT} from '../../../lib/events/gallery-close-look-viewer-client.ts'
+import {handleGalleryInteraction} from '../../../lib/events/gallery-close-look-interaction.ts'
 
 const {chromium}=createRequire(import.meta.url)('playwright')
 // LiveKit reserves 7881 for ICE/TCP. Keep the HTTPS signaling fixture distinct.
@@ -74,8 +75,10 @@ async function stage(name){
   throw Error('loopback publisher missing stage: '+name)
 }
 const errors=[]
-// Shared application response fixtures, keyed by the isolated synthetic session.
-// This exercises actual viewer controls in the real RTC room, not server ACLs.
+// Shared synthetic RPC results, keyed by the isolated synthetic session.
+// The real interaction request handler authenticates the exact fixture token,
+// validates its claims, routes actions and gates responses. Its DB and live
+// provider authorization adapters remain fixtures, not hosted ACL evidence.
 let phase='first-look';const ballots=new Map(),questions=new Map();let acknowledged=false
 const privateQuestion='Fixture private question about accessibility.'
 const handoff={ref:'339fc640-80d0-472a-9d92-ea2d1bcd8f81',sha:createHash('sha256').update(privateQuestion).digest('hex'),text:privateQuestion}
@@ -91,9 +94,11 @@ async function guest(index,ticket,role='guest'){
   cdp.on('Network.webSocketFrameError',()=>native.push({kind:'ws-error'}))
   page.on('requestfailed',r=>{const code=r.failure()?.errorText?.match(/net::ERR_[A-Z_]+/)?.[0];if(code)native.push({kind:'request-failed',code})})
   page.on('console',m=>{if(m.type()==='error'&&/Content Security Policy/i.test(m.text()))native.push({kind:'csp-block'})})
+  const account=`339fc640-80d0-472a-9d92-ea2d1bcd8f5${index}`,session=`339fc640-80d0-472a-9d92-ea2d1bcd8f6${index}`
   const access='e30.'+Buffer.from(JSON.stringify({iss:config.databaseUrl+'/auth/v1',role:'authenticated',aud:'authenticated',
-    sub:`339fc640-80d0-472a-9d92-ea2d1bcd8f5${index}`,session_id:`339fc640-80d0-472a-9d92-ea2d1bcd8f6${index}`,exp:Math.floor(Date.now()/1000)+600})).toString('base64url')+'.sig'
+    sub:account,session_id:session,exp:Math.floor(Date.now()/1000)+600})).toString('base64url')+'.sig'
   const calls=[];let revoked=false
+  const rpcCalls=[]
   page.on('pageerror',()=>errors.push('viewer page error'))
   await ctx.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url())
@@ -102,32 +107,47 @@ async function guest(index,ticket,role='guest'){
     const json=(body,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)})
     if(url.pathname==='/fixture-db/auth/v1/token')return json({access_token:access,refresh_token:'fixture-refresh'})
     if(url.pathname==='/fixture-db/auth/v1/logout')return json({})
-    if(url.pathname==='/api/internal/gallery/audience-admission'||url.pathname==='/api/internal/gallery/audience-interaction'){
+    if(url.pathname==='/api/internal/gallery/audience-admission'){
       assert.equal(request.headers().authorization,'Bearer '+access)
       const body=request.postDataJSON();calls.push(body)
       if(body.action==='join')return json({token:ticket})
       if(body.action==='confirm')return json({confirmed:true})
-      const round=phase==='first-look'?'first':phase==='second-look'?'second':null
-      if(body.action==='state')return binding&&!revoked?json({role,round:role==='guest'?round:null,questionOpen:role==='guest'&&phase==='first-look',handoffOpen:role==='moderator'&&phase==='questions',phase,validForMs:25000,audioValidForMs:25000,artwork,audioBinding:binding}):json({},423)
-      if(revoked)return json({},423)
-      if(body.action==='audio-ready'){assert.equal(role,'guest');assert.deepEqual(body,{action:'audio-ready',...binding});return json({status:'accepted'})}
-      if(body.action==='vote'){
-        assert.equal(role,'guest');assert.ok(round);assert.equal(body.round,round)
-        assert.ok(['saxophone','sunset','something-else'].includes(body.choice));assert.ok(!ballots.has(`${index}:${round}`))
-        ballots.set(`${index}:${round}`,body.choice);return json({status:'accepted'})
-      }
-      if(body.action==='question'){
-        assert.equal(role,'guest');assert.equal(phase,'first-look');assert.ok(!questions.has(index));assert.equal(body.text,privateQuestion)
-        questions.set(index,body.text);return json({status:'accepted'})
-      }
-      if(body.action==='handoff-read'){
-        assert.equal(role,'moderator');assert.equal(phase,'questions');assert.equal(questions.get(1),handoff.text)
-        return json({handoffs:[{...handoff,acknowledged}]})
-      }
-      if(body.action==='handoff-ack'){
-        assert.equal(role,'moderator');assert.equal(phase,'questions');assert.equal(acknowledged,false)
-        assert.deepEqual(body,{action:'handoff-ack',ref:handoff.ref,sha:handoff.sha});acknowledged=true;return json({status:'acknowledged'})
-      }
+    }
+    if(url.pathname==='/api/internal/gallery/audience-interaction'){
+      const body=request.postDataJSON();calls.push(body)
+      const proof=()=>binding&&!revoked?{identity:`fixture-${index}`,sid:`PA_fixture_${index}`,role,roomSid:'RM_fixture',receiptId:'local-fixture',startupRef:session,
+        bindingSha256:'d'.repeat(64),participantSidSha256:binding.participantSha256,trackSidSha256:binding.trackSha256}:null
+      const assertActor=actor=>{assert.equal(actor.account,account);assert.equal(actor.session,session)}
+      const response=await handleGalleryInteraction(new Request(request.url(),{method:request.method(),headers:await request.allHeaders(),body:request.postData()}),
+        {...config,environment:'preview',enabled:true},{now:Date.now,verifyUser:async jwt=>jwt===access&&!revoked?account:null,
+          verifyBinding:async(actor,p)=>{assertActor(actor);assert.deepEqual(p,proof());return artwork},
+          access:async(action,actor,p,input)=>{
+            assertActor(actor);rpcCalls.push(action)
+            if(action==='context')return proof()
+            assert.deepEqual(p,proof());if(revoked)return null
+            const round=phase==='first-look'?'first':phase==='second-look'?'second':null
+            const elapsedMs=phase==='first-look'?1000:phase==='second-look'?540000:600000
+            if(action==='state')return {role,round:role==='guest'?round:null,questionOpen:role==='guest'&&phase==='first-look',handoffOpen:role==='moderator'&&phase==='questions',elapsedMs,validForMs:25000,audioValidForMs:25000}
+            if(action==='audio-ready'){assert.equal(role,'guest');assert.deepEqual(input,{action:'audio-ready',...binding});return {status:'observed'}}
+            if(action==='vote'){
+              assert.equal(role,'guest');assert.ok(round);assert.equal(input.round,round);assert.ok(!ballots.has(`${index}:${round}`))
+              ballots.set(`${index}:${round}`,input.choice);return {status:'accepted'}
+            }
+            if(action==='question'){
+              assert.equal(role,'guest');assert.equal(phase,'first-look');assert.ok(!questions.has(index));assert.equal(input.text,privateQuestion)
+              questions.set(index,input.text);return {status:'accepted'}
+            }
+            if(action==='handoff-read'){
+              assert.equal(role,'moderator');assert.equal(phase,'questions');assert.equal(questions.get(1),handoff.text)
+              return [{...handoff,acknowledged}]
+            }
+            if(action==='handoff-ack'){
+              assert.equal(role,'moderator');assert.equal(phase,'questions');assert.equal(acknowledged,false)
+              assert.deepEqual(input,{action:'handoff-ack',ref:handoff.ref,sha:handoff.sha});acknowledged=true;return {status:'acknowledged'}
+            }
+            return null
+          }})
+      return route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:await response.text()})
     }
     errors.push('unexpected fixture request '+url.pathname);return route.abort()
   })
@@ -138,7 +158,8 @@ async function guest(index,ticket,role='guest'){
   try{await page.waitForFunction(()=>!document.querySelector('#enable-audio').disabled||/held|disconnected|timed out/i.test(document.querySelector('#status').textContent),{},{timeout:30000});assert.equal(await page.locator('#enable-audio').isEnabled(),true)}
   catch{throw Error('guest '+index+' admission: '+JSON.stringify({status:await page.locator('#status').textContent(),actions:calls.map(c=>c.action),endpoints,tlsFailures,native,errors}))}
   assert.equal(await page.locator('#audio audio').count(),0)
-  return {ctx,page,revoke:()=>{revoked=true},count:action=>calls.filter(c=>c.action===action).length}
+  return {ctx,page,revoke:()=>{revoked=true},count:action=>calls.filter(c=>c.action===action).length,rpcCount:action=>rpcCalls.filter(c=>c===action).length,
+    attempt:body=>page.evaluate(async({body,access})=>{const r=await fetch('/api/internal/gallery/audience-interaction',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+access},body:JSON.stringify(body)});return {status:r.status,text:await r.text()}},{body,access})}
 }
 async function observe(g){
   await g.page.locator('#activity-refresh').click()
@@ -227,7 +248,11 @@ try{
   }
   assert.equal(m.count('audio-ready')+m.count('vote')+m.count('question'),0)
   assert.equal(m.count('handoff-ack'),1)
-  console.log('Gallery loopback RTC: two independent ballot rounds, private question and moderator-only acknowledgement, same audio sinks across phase edges; intercepted synthetic activity API.')
+  // A malicious viewer can bypass hidden DOM controls. The actual server
+  // handler must reject these direct same-origin requests before its RPC.
+  assert.deepEqual(await a.attempt({action:'handoff-read'}),{status:404,text:''});assert.equal(a.rpcCount('handoff-read'),0)
+  assert.deepEqual(await m.attempt({action:'vote',round:'second',choice:'sunset'}),{status:404,text:''});assert.equal(m.rpcCount('vote'),0)
+  console.log('Gallery loopback RTC: two independent ballot rounds, private question and moderator-only acknowledgement; real interaction handler rejected direct cross-role requests before RPC; synthetic auth/DB/provider adapters.')
   // One guest's withdrawal cannot remove the other guest's output.
   await a.page.locator('#mute').check();assert.equal(await a.page.locator('#audio audio').count(),0)
   assert.equal(await b.page.locator('#audio audio').count(),1)
@@ -237,7 +262,7 @@ try{
   child.stdin.write('close\n');child.stdin.end()
   const deadline=Date.now()+5000;while(exitCode===null&&Date.now()<deadline)await wait(50)
   assert.equal(exitCode,0);assert.deepEqual(errors,[])
-  console.log('Gallery loopback RTC: two real guest browsers and a separate fixture moderator; Python shared audio passed silent readiness, non-silent PCM, one cue, mute and withdrawn lease; synthetic auth and activity API only.')
+  console.log('Gallery loopback RTC: two real guest browsers and a separate fixture moderator; Python shared audio passed silent readiness, non-silent PCM, one cue, mute and withdrawn lease; actual request handler, synthetic backend adapters.')
 }finally{
   if(browser)await browser.close()
   for(const socket of sockets)socket.destroy()

@@ -5,7 +5,11 @@ daily planner begins a second, bounded lane of genuinely useful self-guided
 editorial features. It reads two complete adjacent seven-day windows from
 Metricool's website analytics, verifies exact Café Sativa brand/owner and
 canonical website connection, and never uses the legacy publishing credential.
-Operations and other page paths are excluded from room-demand scoring.
+Only the six exact public room landing paths and the exact Kitchen × Bar
+series path count toward room-demand scoring. All descendants, private,
+transactional, unknown, and query-bearing paths are excluded until individually
+verified for public editorial eligibility. The complete site page table is
+still reconciled against the provider total; omitted paths are not persisted.
 Only counts and window dates enter the private editorial approval record.
 
 Minimum comparable evidence is 50 visits and 50 public-room/series views in
@@ -13,7 +17,9 @@ each window, plus room-level minimums before growth affects ranking. These are
 conservative launch heuristics, not statistical significance. Under scarcity,
 the gap since a room's last published feature drives exploration, not a claim
 that a certain room is popular. One novel draft per UTC week is permitted,
-with an outstanding review queue and duplicate title hold. Existing approval,
+with an outstanding review queue and duplicate title hold. An exact inventory
+count must match the returned row count; a provider cap or unavailable count
+holds planning instead of interpreting missing records as content gaps. Existing approval,
 publication, rights, destination and media controls remain unchanged.
 
 The cron path is default-off. Provision a separately authorized analytics

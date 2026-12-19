@@ -6,6 +6,8 @@ on:
       - 'tests/stage-audio-preflight.test.cjs'
       - 'scripts/qa/stage-caption-preflight.cjs'
       - 'tests/stage-caption-preflight.test.cjs'
+      - 'scripts/qa/stage-package-preflight.cjs'
+      - 'tests/stage-package-preflight.test.cjs'
       - 'docs/STAGE_AUDIO_PREFLIGHT.md'
       - '.github/workflows/stage-audio-preflight.yml'
   workflow_dispatch:
@@ -25,4 +27,4 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y ffmpeg
           fi
-          STAGE_QA_FFMPEG="$(command -v ffmpeg)" STAGE_QA_FFPROBE="$(command -v ffprobe)" node --test tests/stage-audio-preflight.test.cjs tests/stage-caption-preflight.test.cjs
+          STAGE_QA_FFMPEG="$(command -v ffmpeg)" STAGE_QA_FFPROBE="$(command -v ffprobe)" node --test tests/stage-audio-preflight.test.cjs tests/stage-caption-preflight.test.cjs tests/stage-package-preflight.test.cjs

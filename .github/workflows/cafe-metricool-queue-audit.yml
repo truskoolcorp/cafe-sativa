@@ -1,0 +1,24 @@
+name: Café Metricool queue audit QA
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/cafe-metricool-queue-audit.cjs'
+      - 'tests/cafe-metricool-queue-audit.test.cjs'
+      - '.github/workflows/cafe-metricool-queue-audit.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  queue-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/cafe-metricool-queue-audit.test.cjs

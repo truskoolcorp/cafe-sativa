@@ -2,6 +2,7 @@
 const nextConfig = {
   experimental: {
     outputFileTracingIncludes: {
+      '/events/kitchen-and-bar/card': ['./public/rooms/andromeda-kitchen-host.webp', './public/rooms/laviche-bar-host.webp'],
       '/api/content/private-qa-worker': ['./node_modules/@ffmpeg-installer/linux-x64/ffmpeg','./node_modules/@ffprobe-installer/linux-x64/ffprobe'],
       '/api/internal/character-production/enrolled/qa': ['./node_modules/@ffmpeg-installer/linux-x64/ffmpeg','./node_modules/@ffprobe-installer/linux-x64/ffprobe'],
       '/api/content/pilot': ['./node_modules/@ffmpeg-installer/linux-x64/ffmpeg'],

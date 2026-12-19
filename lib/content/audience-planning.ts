@@ -3,7 +3,10 @@ export const AUDIENCE_ROOMS = ['stage','kitchen','bar','gallery','cigar_lounge',
 export type AudienceRoom = typeof AUDIENCE_ROOMS[number]
 export const CAFÉ_BRAND = '7605217'
 const DAY = 86400000
-const roomPaths: Record<string, AudienceRoom> = {'/stage':'stage','/kitchen':'kitchen','/bar':'bar','/gallery':'gallery','/cigar-lounge':'cigar_lounge','/at-the-table':'community'}
+// Exact public room landing pages only. Descendants may be private rehearsal,
+// checkout, download, order, or unknown dynamic paths. Expanding the allowlist
+// requires separate verification of each public editorial route.
+const roomPaths = new Map<string, AudienceRoom>([['/stage','stage'],['/kitchen','kitchen'],['/bar','bar'],['/gallery','gallery'],['/cigar-lounge','cigar_lounge'],['/at-the-table','community']])
 const empty = () => Object.fromEntries(AUDIENCE_ROOMS.map(room=>[room,0])) as Record<AudienceRoom,number>
 const obj = (x: unknown) => x && typeof x==='object' && !Array.isArray(x) ? x as Record<string,unknown> : null
 const count = (x: unknown) => {
@@ -58,8 +61,9 @@ export function readAudienceWindow(input:unknown, window:{from:string;to:string}
     // No query strings, arbitrary event slugs, private or preview paths.
     // Keep the cross-room series distinct rather than counting it twice.
     if(path==='/events/kitchen-and-bar') kitchenBar+=n
-    else for(const [root,room] of Object.entries(roomPaths)) {
-      if(path===root || path.startsWith(root+'/') && /^\/[a-z0-9-]+(?:\/[a-z0-9-]+)*$/.test(path)) { rooms[room]+=n; break }
+    else {
+      const room=roomPaths.get(path)
+      if(room)rooms[room]+=n
     }
   }
   if(sum!==pageViews)return null
@@ -67,6 +71,11 @@ export function readAudienceWindow(input:unknown, window:{from:string;to:string}
 }
 
 export type AudienceInventory = {site_category:string|null;site_key:string|null;status:string;published_at:string|null;title:string|null}
+// The server may cap returned rows below the requested limit. Require the
+// exact count from the same query, even when the response is empty.
+export function completeAudienceInventory(data:unknown,total:unknown): data is AudienceInventory[] {
+  return Array.isArray(data) && typeof total==='number' && Number.isSafeInteger(total) && total>=0 && total<=1000 && data.length===total
+}
 type Brief = {title:string;copy:string;agent:string}
 const briefs:Record<AudienceRoom,Brief[]> = {
   stage:[{title:'Make a three-minute open-mic set your own',agent:'ahnika',copy:'Choose one song, poem or story and decide what you want the audience to feel. Rehearse a clear opening line, keep the middle focused and finish with one memorable image. Try timing yourself for three minutes, then ask a friend what stayed with them. This is a practice guide, not a booked performance.'}],

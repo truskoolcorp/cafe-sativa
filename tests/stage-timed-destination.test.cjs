@@ -22,6 +22,25 @@ test('only the exact fresh card enters the guest response at the server cue', ()
   assert.equal(project(event, card, [], endMs), null)
 })
 
+test('the cue opens and stays visible only inside the exact performance window', () => {
+  assert.ok(project(event, card, [valid], endMs - 1))
+  // Fresh catalog receipts and actual replay access are distinct.
+  assert.equal(project(event, card, [valid], endMs), null)
+  assert.equal(project(event, card, [valid], endMs + 1), null)
+  assert.equal(project({ ...event, endMs: showAt }, card, [valid], showAt), null)
+  assert.equal(project({ ...event, kickoffMs: showAt + 1 }, card, [valid], showAt), null)
+})
+
+test('malformed snapshot scope holds instead of ignoring a possible newer hold', () => {
+  for (const row of [null, undefined, {}, { ...valid, occurrenceId: '' }, { ...valid, cardId: 'bad id' }]) {
+    for (const rows of [[valid, row], [row, valid]]) assert.equal(project(event, card, rows, showAt), null)
+  }
+  assert.equal(project(event, card, null, showAt), null)
+  assert.equal(project(null, card, [valid], showAt), null)
+  assert.equal(project(event, null, [valid], showAt), null)
+  assert.ok(project(event, card, [valid, { ...valid, occurrenceId: 'unrelated-event', state: 'held' }], showAt))
+})
+
 test('held, expired, conflicting or changed approval never falls back to old approval', () => {
   for (const change of [
     { state: 'held' }, { catalogId: 'catalog:another-variant' }, { destination: card.destination + '&changed=1' },

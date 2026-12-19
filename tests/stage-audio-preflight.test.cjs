@@ -5,7 +5,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { assessStageAudio, parseEbur128, parseDecodedDuration, normalizePlaybackPlan, parseCliArguments } = require('../scripts/qa/stage-audio-preflight.cjs');
+const { assessStageAudio, parseEbur128, parseDecodedDuration, normalizePlaybackPlan, parseCliArguments, verifyStagePlaybackReceipt } = require('../scripts/qa/stage-audio-preflight.cjs');
 
 const ffmpeg = process.env.STAGE_QA_FFMPEG;
 const ffprobe = process.env.STAGE_QA_FFPROBE;
@@ -61,6 +61,9 @@ test('a complete short clip cannot clear the planned performance duration or med
   assert.deepEqual(matched.playbackPlan,plan);
   assert.equal(matched.mediaKind,'audio-video');
   assert.equal(matched.publicationApproved,false);
+  const bytes=Buffer.from(JSON.stringify(matched)+'\n');
+  const expectation={expectedReceiptSha256:createHash('sha256').update(bytes).digest('hex'),expectedMediaSha256:sha,playbackPlan:plan};
+  assert.deepEqual(verifyStagePlaybackReceipt(bytes,expectation),{technicalEvidenceVerified:true,sha256:sha,receiptSha256:expectation.expectedReceiptSha256,playbackPlan:plan,qaApproved:false,publicationApproved:false});
   const wrongDuration=await assessStageAudio(file,sha,{...runtime,playbackPlan:{...plan,expectedDurationSeconds:120}});
   assert.equal(wrongDuration.planMatchVerdict,'hold');
   assert.equal(wrongDuration.technicalVerdict,'hold');
@@ -105,4 +108,22 @@ test('explicit playback plans are bounded, unambiguous and distinct from master-
   assert.deepEqual(parseCliArguments([...base,'--playback','audio-only','120.24']).runtime.playbackPlan,{expectedMediaKind:'audio-only',expectedDurationSeconds:120.24});
   for (const extras of [['--playback'],['--master','extra'],['--playback','audio-video','0'],['--playback','audio-video','Infinity'],['--playback','audio-video','1801'],['--playback','video-only','4'],['--playback','audio-video','0xA'],['--playback','audio-video','4','extra']]) assert.throws(()=>parseCliArguments([...base,...extras]));
   for (const bad of [[],{}, {expectedMediaKind:'audio-only',expectedDurationSeconds:'4'},{expectedMediaKind:'audio-only',expectedDurationSeconds:NaN},{expectedMediaKind:'audio-only',expectedDurationSeconds:4,approval:true}]) assert.throws(()=>normalizePlaybackPlan(bad));
+});
+
+test('final playback receipt is bound to trusted exact bytes, media and plan and cannot confer approval', () => {
+  const sha='a'.repeat(64), plan={expectedMediaKind:'audio-video',expectedDurationSeconds:4};
+  const receipt={kind:'stage-audio-preflight-v3',sha256:sha,bytes:100,durationSeconds:4,audioDurationSeconds:4,decodedAudioDurationSeconds:4,videoDurationSeconds:4,trackStartSeconds:[0,0],mediaKind:'audio-video',playbackPlan:plan,planMatchVerdict:'match',technicalVerdict:'pass',holdReasons:[],maxDurationSkewSeconds:0.25,maxReportedTruePeakDbtp:-1.1,codec:'aac',channels:2,sampleRate:48000,binaries:{ffmpeg:{version:'ffmpeg version fixture',sha256:sha},ffprobe:{version:'ffprobe version fixture',sha256:sha}},integratedLufs:-20,truePeakDbtp:-3,loudnessRangeLu:1,qaApproved:false,publicationApproved:false};
+  const serialize = value=>Buffer.from(JSON.stringify(value));
+  const expectation = bytes=>({expectedReceiptSha256:createHash('sha256').update(bytes).digest('hex'),expectedMediaSha256:sha,playbackPlan:plan});
+  const bytes=serialize(receipt), expected=expectation(bytes);
+  assert.equal(verifyStagePlaybackReceipt(bytes,expected).publicationApproved,false);
+  for (const bad of [{kind:'stage-audio-preflight-v2'},{planMatchVerdict:'not_checked',playbackPlan:null},{sha256:'b'.repeat(64)},{playbackPlan:{...plan,expectedDurationSeconds:4.01}},{technicalVerdict:'hold'},{holdReasons:['peak_or_silence']},{publicationApproved:true},{qaApproved:true},{decodedAudioDurationSeconds:1},{videoDurationSeconds:'4'},{trackStartSeconds:[0,1]},{truePeakDbtp:-0.5},{integratedLufs:-60},{binaries:{}},{maxDurationSkewSeconds:1}]) {
+    const changed=serialize({...receipt,...bad});
+    assert.throws(()=>verifyStagePlaybackReceipt(changed,expectation(changed)));
+  }
+  assert.throws(()=>verifyStagePlaybackReceipt(Buffer.concat([bytes,Buffer.from('\n')]),expected));
+  assert.throws(()=>verifyStagePlaybackReceipt(bytes,{...expected,expectedMediaSha256:'b'.repeat(64)}));
+  assert.throws(()=>verifyStagePlaybackReceipt(bytes,{...expected,playbackPlan:{...plan,expectedDurationSeconds:4.01}}));
+  assert.throws(()=>verifyStagePlaybackReceipt(bytes,{...expected,expectedReceiptSha256:null}));
+  for (const bad of [Buffer.from('not json'),Buffer.from([0xff]),Buffer.alloc(32769)]) assert.throws(()=>verifyStagePlaybackReceipt(bad,expectation(bad)));
 });

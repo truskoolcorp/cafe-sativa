@@ -121,7 +121,47 @@ async function assessStageAudio(file, expectedSha256, { ffmpeg, ffprobe, playbac
     maxReportedTruePeakDbtp:MAX_REPORTED_TRUE_PEAK_DBTP, technicalVerdict:holdReasons.length?'hold':'pass', qaApproved:false, publicationApproved:false };
 }
 
-module.exports = { assessStageAudio, parseEbur128, parseDecodedDuration, normalizePlaybackPlan, parseCliArguments };
+// Validate the exact private receipt against independently retained evidence.
+// The digest must come from a trusted QA run, not from the submitted receipt.
+// This is an offline evidence check, not a signature or a release decision.
+function verifyStagePlaybackReceipt(receiptBytes, expectation) {
+  const fail = () => { throw Error('Unverified final playback receipt'); };
+  const { expectedReceiptSha256, expectedMediaSha256, playbackPlan } = expectation || {};
+  const plan = normalizePlaybackPlan(playbackPlan);
+  if (!plan || typeof expectedReceiptSha256 !== 'string' || typeof expectedMediaSha256 !== 'string' ||
+      !DIGEST.test(expectedReceiptSha256) || !DIGEST.test(expectedMediaSha256) || !Buffer.isBuffer(receiptBytes) ||
+      !receiptBytes.length || receiptBytes.length > 32768 ||
+      createHash('sha256').update(receiptBytes).digest('hex') !== expectedReceiptSha256) fail();
+  let r;
+  try { r = JSON.parse(new TextDecoder('utf-8', { fatal:true }).decode(receiptBytes)); } catch { fail(); }
+  if (!r || typeof r !== 'object' || Array.isArray(r) || r.kind !== 'stage-audio-preflight-v3' ||
+      r.sha256 !== expectedMediaSha256 || r.mediaKind !== plan.expectedMediaKind ||
+      r.planMatchVerdict !== 'match' || r.technicalVerdict !== 'pass' || r.qaApproved !== false ||
+      r.publicationApproved !== false || !Array.isArray(r.holdReasons) || r.holdReasons.length !== 0 ||
+      r.maxDurationSkewSeconds !== MAX_DURATION_SKEW_SECONDS || r.maxReportedTruePeakDbtp !== MAX_REPORTED_TRUE_PEAK_DBTP ||
+      !Number.isSafeInteger(r.bytes) || r.bytes <= 0 || r.bytes > MAX_BYTES) fail();
+  const measuredPlan = normalizePlaybackPlan(r.playbackPlan);
+  if (!measuredPlan || measuredPlan.expectedMediaKind !== plan.expectedMediaKind || measuredPlan.expectedDurationSeconds !== plan.expectedDurationSeconds) fail();
+  const video = plan.expectedMediaKind === 'audio-video';
+  const durations = [r.durationSeconds, r.audioDurationSeconds, r.decodedAudioDurationSeconds];
+  if (video) durations.push(r.videoDurationSeconds);
+  else if (r.videoDurationSeconds !== null) fail();
+  if (durations.some(d => !Number.isFinite(d) || d <= 0 || d > MAX_SECONDS ||
+      Math.abs(d-plan.expectedDurationSeconds) > MAX_DURATION_SKEW_SECONDS) ||
+      Math.max(...durations)-Math.min(...durations) > MAX_DURATION_SKEW_SECONDS ||
+      !Array.isArray(r.trackStartSeconds) || r.trackStartSeconds.length !== (video ? 2 : 1) ||
+      r.trackStartSeconds.some(s => !Number.isFinite(s) || Math.abs(s)>MAX_DURATION_SKEW_SECONDS) ||
+      !Number.isFinite(r.truePeakDbtp) || r.truePeakDbtp > MAX_REPORTED_TRUE_PEAK_DBTP ||
+      !Number.isFinite(r.integratedLufs) || r.integratedLufs <= -60 || !Number.isFinite(r.loudnessRangeLu) || r.loudnessRangeLu < 0 ||
+      ![1,2].includes(r.channels) || ![44100,48000].includes(r.sampleRate) || typeof r.codec !== 'string' || !r.codec) fail();
+  for (const name of ['ffmpeg','ffprobe']) {
+    const b = r.binaries?.[name];
+    if (!b || typeof b.version !== 'string' || !b.version.startsWith(`${name} version `) || typeof b.sha256 !== 'string' || !DIGEST.test(b.sha256)) fail();
+  }
+  return { technicalEvidenceVerified:true, sha256:expectedMediaSha256, receiptSha256:expectedReceiptSha256, playbackPlan:plan, qaApproved:false, publicationApproved:false };
+}
+
+module.exports = { assessStageAudio, parseEbur128, parseDecodedDuration, normalizePlaybackPlan, parseCliArguments, verifyStagePlaybackReceipt };
 if (require.main === module) {
   Promise.resolve().then(() => {
     const {file,digest,runtime} = parseCliArguments(process.argv.slice(2));

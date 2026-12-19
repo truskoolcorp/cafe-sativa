@@ -1,6 +1,6 @@
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
-const {audienceWindows,verifiedAudienceBrand,readAudienceWindow,chooseAudienceDraft}=require('../lib/content/audience-planning.ts')
+const {audienceWindows,verifiedAudienceBrand,readAudienceWindow,chooseAudienceDraft,completeAudienceInventory}=require('../lib/content/audience-planning.ts')
 const now=new Date('2026-12-19T09:00:00Z')
 const {recent,previous}=audienceWindows(now)
 const brand={id:7605217,userId:4174093,networksData:{webData:'https://www.cafe-sativa.com'}}
@@ -18,10 +18,32 @@ test('requires exact owned canonical domain and rejects duplicate or preview bra
 test('uses complete non-overlapping UTC weeks, independent totals, counts series once',()=>{
   assert.equal(recent.from,'2026-12-12T00:00:00.000Z')
   assert.equal(previous.to,'2026-12-11T23:59:59.999Z')
-  const data=readAudienceWindow(fixture(recent,[['/stage',14],['/events/kitchen-and-bar',10],['/admin',5],['/gallery/work',3]]),recent)
+  const data=readAudienceWindow(fixture(recent,[['/stage',14],['/events/kitchen-and-bar',10],['/admin',5],['/gallery',3]]),recent)
   assert.equal(data.pageViews,32);assert.equal(data.rooms.stage,14);assert.equal(data.rooms.gallery,3)
   assert.equal(data.rooms.kitchen,0);assert.equal(data.rooms.bar,0);assert.equal(data.kitchenBar,10)
   assert.equal(JSON.stringify(data).includes('/admin'),false)
+})
+test('only exact public room and series paths count; private, transactional and unknown descendants never qualify',()=>{
+  const paths=[['/stage/rehearsal',80],['/gallery/thanks',40],['/kitchen/five-tables-one-kitchen/order',60],['/gallery/work',4],['/stage?test=1',30],['/events/kitchen-and-bar/checkout',10],['/admin',20],['/toString',2]]
+  const result=readAudienceWindow(fixture(recent,paths),recent)
+  assert.equal(result.pageViews,246)
+  assert.equal(result.kitchenBar,0)
+  assert.ok(Object.values(result.rooms).every(n=>n===0))
+  const pathsWithPublic=[...paths,['/gallery',3],['/events/kitchen-and-bar',2]]
+  const mixed=readAudienceWindow(fixture(recent,pathsWithPublic),recent)
+  assert.equal(mixed.rooms.gallery,3)
+  assert.equal(mixed.kitchenBar,2)
+})
+test('complete inventory needs an exact returned count, not a response-row limit',()=>{
+  const full=Array(1000).fill({})
+  assert.equal(completeAudienceInventory(full,1000),true)
+  assert.equal(completeAudienceInventory(full,1001),false)
+  assert.equal(completeAudienceInventory(full,null),false)
+  assert.equal(completeAudienceInventory([],0),true)
+  assert.equal(completeAudienceInventory([],1),false)
+  assert.equal(completeAudienceInventory(null,0),false)
+  assert.equal(completeAudienceInventory([{}],null),false)
+  assert.equal(completeAudienceInventory(Array(1001).fill({}),1001),false)
 })
 test('truncation, mismatched totals, duplicate days and nonnumeric views fail closed',()=>{
   for(const mutate of [x=>x.rows.pop(),x=>x.rows[0][0]='999',x=>x.rows[1][2]=x.rows[0][2],x=>x.rows[7][1]='NaN',x=>x.headers.reverse()]){

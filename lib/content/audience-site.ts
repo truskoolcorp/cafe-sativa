@@ -1,6 +1,6 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { metricoolSession } from '@/lib/content/metricool-mcp'
-import { CAFÉ_BRAND, audienceWindows, verifiedAudienceBrand, readAudienceWindow, chooseAudienceDraft } from '@/lib/content/audience-planning'
+import { CAFÉ_BRAND, audienceWindows, verifiedAudienceBrand, readAudienceWindow, chooseAudienceDraft, completeAudienceInventory } from '@/lib/content/audience-planning'
 
 // Separate, explicitly provisioned read-only analytics lane. Never read or
 // refresh the unrelated publishing worker's credential. Default disabled.
@@ -19,8 +19,8 @@ export async function planAudienceSiteContent(now = new Date()) {
     const db=createAdminClient()
     // Include all existing editorial states (even rejected/archived titles).
     // A clipped inventory is not evidence that a room needs more content.
-    const records=await db.from('content_items').select('site_category,site_key,status,published_at,title').not('site_category','is',null).limit(1001)
-    if(records.error||!records.data||records.data.length>1000)return {state:'held',reason:'editorial_inventory_unavailable'}
+    const records=await db.from('content_items').select('site_category,site_key,status,published_at,title',{count:'exact'}).not('site_category','is',null).limit(1000)
+    if(records.error||!completeAudienceInventory(records.data,records.count))return {state:'held',reason:'editorial_inventory_unavailable'}
     const draft=chooseAudienceDraft(recent,previous,records.data,now)
     if(!draft)return {state:'idle',reason:'review_queue_or_novelty_gate'}
     const result=await db.from('content_items').insert({...draft,approval_notes:draft.approval_notes+` Source: Metricool brand ${CAFÉ_BRAND}; UTC windows ${windows.previous.from.slice(0,10)}–${windows.previous.to.slice(0,10)} and ${windows.recent.from.slice(0,10)}–${windows.recent.to.slice(0,10)}.`})

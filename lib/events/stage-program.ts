@@ -193,15 +193,39 @@ export function stageActivityTally(
   return { cueId: cue.id, total: first.size, counts: [...counts].map(([optionId, count]) => ({ optionId, count })) }
 }
 
+// A leading slash alone is not a same-origin URL: //host and /\\host
+// are parsed as network-path references by browsers. Keep program media
+// on a canonical root-relative path, including the protected relay query.
+function validStageMediaPath(value: unknown) {
+  if (typeof value !== 'string' || value.length > 2048 || !value.startsWith('/') ||
+      value.startsWith('//') || /[\s\\\u0000-\u001f\u007f#]/u.test(value) || /%(?![a-f0-9]{2})/iu.test(value)) return false
+  const pathname = value.split('?')[0]
+  // Reject encoded separators, controls and encoded traversal in the path.
+  // Query parameters remain intact for the protected media relay.
+  if (/%(?:2f|5c|25|0[0-9a-f]|1[0-9a-f]|7f)/iu.test(pathname) ||
+      pathname.split('/').some(part => /^\.{1,2}$/u.test(part.replace(/%2e/giu, '.')))) return false
+  try {
+    const base = 'https://stage.invalid'
+    const url = new URL(value, base)
+    return url.origin === base && url.pathname === pathname && pathname !== '/'
+  } catch { return false }
+}
+
 export function validStageProgram(program: StageProgram) {
-  if (!idPattern.test(program.id) || !idPattern.test(program.slug)) return false
+  if (!safeId(program.id) || !safeId(program.slug)) return false
   if (!program.title.trim() || !program.performer.trim() || !program.media.accessibleLabel.trim()) return false
-  if (!program.media.video.startsWith('/') || !program.media.poster.startsWith('/')) return false
+  if (!validStageMediaPath(program.media.video) || !validStageMediaPath(program.media.poster)) return false
   if (program.state === 'live' && program.prerecorded) return false
   if (program.state === 'premiere' && !program.prerecorded) return false
   if (program.interaction.mode === 'moderated_live' && program.state === 'preview') return false
   if (program.interaction.activityPlan !== undefined && !validStageActivityPlan(program.interaction.activityPlan)) return false
-  return program.ctas.every(validStageProgramCta)
+  if (!Array.isArray(program.ctas)) return false
+  const ctaIds = new Set<string>()
+  for (const cta of program.ctas) {
+    if (!validStageProgramCta(cta) || ctaIds.has(cta.id)) return false
+    ctaIds.add(cta.id)
+  }
+  return true
 }
 
 export function validStageProgramCta(cta: StageProgramCta) {

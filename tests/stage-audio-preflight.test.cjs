@@ -6,6 +6,7 @@ const { join } = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { assessStageAudio, parseEbur128, parseDecodedDuration, parseDecodedVideo, normalizePlaybackPlan, parseCliArguments, verifyStagePlaybackReceipt } = require('../scripts/qa/stage-audio-preflight.cjs');
+const { verifyStageCaptionTrack } = require('../scripts/qa/stage-caption-preflight.cjs');
 
 const ffmpeg = process.env.STAGE_QA_FFMPEG;
 const ffprobe = process.env.STAGE_QA_FFPROBE;
@@ -68,6 +69,11 @@ test('a complete short clip cannot clear the planned performance duration or med
   const bytes=Buffer.from(JSON.stringify(matched)+'\n');
   const expectation={expectedReceiptSha256:createHash('sha256').update(bytes).digest('hex'),expectedMediaSha256:sha,playbackPlan:plan};
   assert.deepEqual(verifyStagePlaybackReceipt(bytes,expectation),{technicalEvidenceVerified:true,sha256:sha,receiptSha256:expectation.expectedReceiptSha256,playbackPlan:plan,qaApproved:false,publicationApproved:false});
+  const captions=Buffer.from('WEBVTT\n\n00:00.000 --> 00:04.000\n[Test tone]\n');
+  const captionEvidence=verifyStageCaptionTrack(captions,bytes,{...expectation,expectedCaptionSha256:createHash('sha256').update(captions).digest('hex')});
+  assert.equal(captionEvidence.mediaSha256,sha);
+  assert.equal(captionEvidence.lastCueEndMs,4000);
+  assert.equal(captionEvidence.transcriptApproved,false);
   // Keep the MP4 timing tables intact but destroy all video packet payloads.
   // Safe audio and a valid duration header must not clear a broken video.
   const packets=spawnSync(ffprobe,['-v','error','-select_streams','v:0','-show_packets','-show_entries','packet=pos,size','-of','json',file],{encoding:'utf8'});

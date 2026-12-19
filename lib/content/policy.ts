@@ -21,6 +21,13 @@ export function requiresCanonicalVenueReuse(room: string) {
   return room === 'stage' || room === 'gallery'
 }
 
+// These rooms have unresolved visual drift. The global generation switch is
+// not permission to buy another take; a separate reviewed change is required
+// after corrected references pass QA. Canonical approved reuse is unaffected.
+export function paidVenueGenerationAllowed(room: string) {
+  return !requiresCanonicalVenueReuse(room)
+}
+
 // A one-off visual exception approves that use, not the source as a master.
 export function venueReuseSourceAllowed(room: string, source: { policy_version?: string | null; blocker?: string | null }) {
   return !requiresCanonicalVenueReuse(room) ||

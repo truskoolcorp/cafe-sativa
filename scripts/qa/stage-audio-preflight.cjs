@@ -51,7 +51,28 @@ function parseDecodedDuration(stdout) {
   return seconds;
 }
 
-async function assessStageAudio(file, expectedSha256, { ffmpeg, ffprobe }) {
+function normalizePlaybackPlan(plan) {
+  if (plan === null || plan === undefined) return null;
+  if (typeof plan !== 'object' || Array.isArray(plan) || Object.keys(plan).length !== 2 ||
+      !Object.hasOwn(plan,'expectedMediaKind') || !Object.hasOwn(plan,'expectedDurationSeconds')) throw Error('Invalid playback plan');
+  const { expectedMediaKind, expectedDurationSeconds } = plan;
+  if (!['audio-only','audio-video'].includes(expectedMediaKind) || !Number.isFinite(expectedDurationSeconds) ||
+      expectedDurationSeconds <= 0 || expectedDurationSeconds > MAX_SECONDS) throw Error('Invalid playback plan');
+  return { expectedMediaKind, expectedDurationSeconds };
+}
+
+function parseCliArguments(args) {
+  const [file, digest, ffmpeg, ffprobe, mode, kind, seconds] = args;
+  if (!file || !digest || !ffmpeg || !ffprobe) throw Error('File, exact digest and trusted codec paths required');
+  if (args.length === 4 || (args.length === 5 && mode === '--master')) return { file, digest, runtime:{ffmpeg,ffprobe} };
+  if (args.length !== 7 || mode !== '--playback' || !/^\d+(?:\.\d+)?$/.test(seconds)) throw Error('Use --master or --playback MEDIA_KIND EXPECTED_SECONDS');
+  return { file, digest, runtime:{ffmpeg,ffprobe,playbackPlan:normalizePlaybackPlan({expectedMediaKind:kind,expectedDurationSeconds:Number(seconds)})} };
+}
+
+async function assessStageAudio(file, expectedSha256, { ffmpeg, ffprobe, playbackPlan = null }) {
+  // Snapshot the reviewed plan before awaiting any I/O. This is a technical
+  // comparison against supplied expectations, never proof of their approval.
+  const plan = normalizePlaybackPlan(playbackPlan);
   if (!DIGEST.test(expectedSha256 || '') || ![ffmpeg, ffprobe].every(p => typeof p === 'string' && isAbsolute(p))) throw Error('Exact digest and trusted absolute codec paths required');
   const path = realpathSync(file);
   const st = statSync(path);
@@ -82,22 +103,30 @@ async function assessStageAudio(file, expectedSha256, { ffmpeg, ffprobe }) {
   durations.push(decodedAudioDurationSeconds);
   const durationPass = Math.max(...durations) - Math.min(...durations) <= MAX_DURATION_SKEW_SECONDS &&
     startTimes.every(s => Math.abs(s) <= MAX_DURATION_SKEW_SECONDS);
+  const mediaKind = videos.length ? 'audio-video' : 'audio-only';
+  const planHoldReasons = !plan ? [] : [
+    ...(mediaKind !== plan.expectedMediaKind ? ['planned_media_kind_mismatch'] : []),
+    ...(durations.some(d => Math.abs(d-plan.expectedDurationSeconds)>MAX_DURATION_SKEW_SECONDS) ? ['planned_duration_mismatch'] : []),
+  ];
   // Silent material must not pass solely by having sufficient peak headroom.
   const peakPass = metrics.truePeakDbtp <= MAX_REPORTED_TRUE_PEAK_DBTP && metrics.integratedLufs > -60;
   if (await sha256(path) !== expectedSha256 || statSync(path).size !== st.size) throw Error('Media changed during QA');
   for (const [name, binary] of Object.entries({ ffmpeg, ffprobe })) if (await sha256(binary) !== binaries[name].sha256) throw Error('Codec changed during QA');
-  const holdReasons = [...(!durationPass ? ['duration_or_start_mismatch'] : []), ...(!peakPass ? ['peak_or_silence'] : [])];
-  return { kind:'stage-audio-preflight-v2', sha256:expectedSha256, bytes:st.size, durationSeconds:duration,
+  const holdReasons = [...(!durationPass ? ['duration_or_start_mismatch'] : []), ...(!peakPass ? ['peak_or_silence'] : []), ...planHoldReasons];
+  return { kind:'stage-audio-preflight-v3', sha256:expectedSha256, bytes:st.size, durationSeconds:duration,
     audioDurationSeconds, videoDurationSeconds, decodedAudioDurationSeconds, trackStartSeconds:startTimes,
+    mediaKind, playbackPlan:plan, planMatchVerdict:!plan?'not_checked':planHoldReasons.length?'hold':'match',
     maxDurationSkewSeconds:MAX_DURATION_SKEW_SECONDS, holdReasons,
     codec:tracks[0].codec_name, channels:tracks[0].channels, sampleRate:Number(tracks[0].sample_rate), binaries, ...metrics,
     maxReportedTruePeakDbtp:MAX_REPORTED_TRUE_PEAK_DBTP, technicalVerdict:holdReasons.length?'hold':'pass', qaApproved:false, publicationApproved:false };
 }
 
-module.exports = { assessStageAudio, parseEbur128, parseDecodedDuration };
+module.exports = { assessStageAudio, parseEbur128, parseDecodedDuration, normalizePlaybackPlan, parseCliArguments };
 if (require.main === module) {
-  const [file, digest, ffmpeg, ffprobe] = process.argv.slice(2);
-  assessStageAudio(file, digest, { ffmpeg, ffprobe }).then(r => {
+  Promise.resolve().then(() => {
+    const {file,digest,runtime} = parseCliArguments(process.argv.slice(2));
+    return assessStageAudio(file,digest,runtime);
+  }).then(r => {
     console.log(JSON.stringify(r)); process.exitCode = r.technicalVerdict === 'pass' ? 0 : 2;
   }).catch(e => { console.error(`HOLD: ${e.message}`); process.exitCode = 2; });
 }

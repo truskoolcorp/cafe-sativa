@@ -1,11 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
+const { mkdtempSync, readFileSync, writeFileSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { assessStageAudio, parseEbur128, parseDecodedDuration, normalizePlaybackPlan, parseCliArguments, verifyStagePlaybackReceipt } = require('../scripts/qa/stage-audio-preflight.cjs');
+const { assessStageAudio, parseEbur128, parseDecodedDuration, parseDecodedVideo, normalizePlaybackPlan, parseCliArguments, verifyStagePlaybackReceipt } = require('../scripts/qa/stage-audio-preflight.cjs');
 
 const ffmpeg = process.env.STAGE_QA_FFMPEG;
 const ffprobe = process.env.STAGE_QA_FFPROBE;
@@ -41,6 +41,8 @@ test('real codec input, corrected encoded playback, and exact hash gating', nati
   assert.equal(boundAudio.technicalVerdict,'pass');
   assert.equal(boundAudio.playbackPlan.expectedDurationSeconds,4);
   assert.equal(boundAudio.mediaKind,'audio-only');
+  assert.equal(boundAudio.decodedVideoDurationSeconds,null);
+  assert.equal(boundAudio.decodedVideoFrames,null);
   await assert.rejects(assessStageAudio(corrected,digest(source),runtime),/digest mismatch/);
   native(['-v','error','-f','lavfi','-i','anullsrc=r=48000:cl=stereo','-t','4','-c:a','pcm_s24le',quiet]);
   // Native versions may return -inf for digital silence, or a finite floor.
@@ -60,10 +62,27 @@ test('a complete short clip cannot clear the planned performance duration or med
   assert.equal(matched.planMatchVerdict,'match');
   assert.deepEqual(matched.playbackPlan,plan);
   assert.equal(matched.mediaKind,'audio-video');
+  assert.equal(matched.decodedVideoFrames,100);
+  assert.ok(Math.abs(matched.decodedVideoDurationSeconds-4)<0.1);
   assert.equal(matched.publicationApproved,false);
   const bytes=Buffer.from(JSON.stringify(matched)+'\n');
   const expectation={expectedReceiptSha256:createHash('sha256').update(bytes).digest('hex'),expectedMediaSha256:sha,playbackPlan:plan};
   assert.deepEqual(verifyStagePlaybackReceipt(bytes,expectation),{technicalEvidenceVerified:true,sha256:sha,receiptSha256:expectation.expectedReceiptSha256,playbackPlan:plan,qaApproved:false,publicationApproved:false});
+  // Keep the MP4 timing tables intact but destroy all video packet payloads.
+  // Safe audio and a valid duration header must not clear a broken video.
+  const packets=spawnSync(ffprobe,['-v','error','-select_streams','v:0','-show_packets','-show_entries','packet=pos,size','-of','json',file],{encoding:'utf8'});
+  assert.equal(packets.status,0,packets.stderr);
+  const damagedBytes=readFileSync(file);
+  const videoPackets=JSON.parse(packets.stdout).packets;
+  assert.equal(videoPackets.length,100);
+  for (const packet of videoPackets) {
+    const pos=Number(packet.pos), size=Number(packet.size);
+    assert.ok(Number.isSafeInteger(pos)&&Number.isSafeInteger(size)&&pos>=0&&size>0&&pos+size<=damagedBytes.length);
+    damagedBytes.fill(0,pos,pos+size);
+  }
+  const damaged=join(dir,'damaged-video.mp4');
+  writeFileSync(damaged,damagedBytes);
+  await assert.rejects(assessStageAudio(damaged,digest(damaged),{...runtime,playbackPlan:plan}),/Native media preflight failed|Unverified decoded video frames|Unverified decoded duration/);
   const wrongDuration=await assessStageAudio(file,sha,{...runtime,playbackPlan:{...plan,expectedDurationSeconds:120}});
   assert.equal(wrongDuration.planMatchVerdict,'hold');
   assert.equal(wrongDuration.technicalVerdict,'hold');
@@ -92,6 +111,19 @@ test('muxed playback must contain audio spanning the full video', nativeOptions,
   }
 });
 
+test('full audio cannot clear a shortened video stream', nativeOptions, async t => {
+  const dir=mkdtempSync(join(tmpdir(),'stage-video-qa-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const file=join(dir,'short-video.mp4');
+  native(['-v','error','-f','lavfi','-i','color=c=black:s=160x90:r=25:d=1','-f','lavfi','-i','sine=frequency=1000:sample_rate=48000:duration=4','-c:v','mpeg4','-c:a','aac',file]);
+  const r=await assessStageAudio(file,digest(file),{...runtime,playbackPlan:{expectedMediaKind:'audio-video',expectedDurationSeconds:4}});
+  assert.equal(r.decodedVideoFrames,25);
+  assert.ok(Math.abs(r.decodedVideoDurationSeconds-1)<0.1);
+  assert.equal(r.technicalVerdict,'hold');
+  assert.ok(r.holdReasons.includes('duration_or_start_mismatch'));
+  assert.ok(r.holdReasons.includes('planned_duration_mismatch'));
+});
+
 test('absent, ambiguous and nonfinite codec output cannot pass', () => {
   for (const s of ['', 'Summary:\n I: -12 LUFS\n LRA: 3 LU', 'Summary:\n I: -12 LUFS\n LRA: 3 LU\n Peak: -inf dBFS', 'Summary:\nSummary:']) assert.throws(() => parseEbur128(s));
 });
@@ -99,6 +131,11 @@ test('absent, ambiguous and nonfinite codec output cannot pass', () => {
 test('only the final complete decode timestamp is accepted', () => {
   assert.equal(parseDecodedDuration('out_time_us=1000000\nprogress=continue\nout_time_us=4000000\nprogress=end\n'),4);
   for (const s of ['', 'out_time_us=1000000\nprogress=continue', 'out_time_us=N/A\nprogress=end', 'out_time_us=0\nprogress=end', 'out_time_us=1\nout_time_us=2\nprogress=end', 'out_time_us=1\nprogress=end\nout_time_us=2\nprogress=end']) assert.throws(() => parseDecodedDuration(s));
+});
+
+test('video decode also requires a positive unambiguous frame count', () => {
+  assert.deepEqual(parseDecodedVideo('frame=1\nout_time_us=40000\nprogress=continue\nframe=100\nout_time_us=4000000\nprogress=end\n'),{seconds:4,frameCount:100});
+  for (const s of ['out_time_us=4000000\nprogress=end','frame=0\nout_time_us=4000000\nprogress=end','frame=2\nframe=3\nout_time_us=4000000\nprogress=end','frame=10\nout_time_us=4000000\nprogress=continue']) assert.throws(()=>parseDecodedVideo(s));
 });
 
 test('explicit playback plans are bounded, unambiguous and distinct from master-only checks', () => {
@@ -112,12 +149,12 @@ test('explicit playback plans are bounded, unambiguous and distinct from master-
 
 test('final playback receipt is bound to trusted exact bytes, media and plan and cannot confer approval', () => {
   const sha='a'.repeat(64), plan={expectedMediaKind:'audio-video',expectedDurationSeconds:4};
-  const receipt={kind:'stage-audio-preflight-v3',sha256:sha,bytes:100,durationSeconds:4,audioDurationSeconds:4,decodedAudioDurationSeconds:4,videoDurationSeconds:4,trackStartSeconds:[0,0],mediaKind:'audio-video',playbackPlan:plan,planMatchVerdict:'match',technicalVerdict:'pass',holdReasons:[],maxDurationSkewSeconds:0.25,maxReportedTruePeakDbtp:-1.1,codec:'aac',channels:2,sampleRate:48000,binaries:{ffmpeg:{version:'ffmpeg version fixture',sha256:sha},ffprobe:{version:'ffprobe version fixture',sha256:sha}},integratedLufs:-20,truePeakDbtp:-3,loudnessRangeLu:1,qaApproved:false,publicationApproved:false};
+  const receipt={kind:'stage-audio-preflight-v4',sha256:sha,bytes:100,durationSeconds:4,audioDurationSeconds:4,decodedAudioDurationSeconds:4,videoDurationSeconds:4,decodedVideoDurationSeconds:4,decodedVideoFrames:100,trackStartSeconds:[0,0],mediaKind:'audio-video',playbackPlan:plan,planMatchVerdict:'match',technicalVerdict:'pass',holdReasons:[],maxDurationSkewSeconds:0.25,maxReportedTruePeakDbtp:-1.1,codec:'aac',channels:2,sampleRate:48000,binaries:{ffmpeg:{version:'ffmpeg version fixture',sha256:sha},ffprobe:{version:'ffprobe version fixture',sha256:sha}},integratedLufs:-20,truePeakDbtp:-3,loudnessRangeLu:1,qaApproved:false,publicationApproved:false};
   const serialize = value=>Buffer.from(JSON.stringify(value));
   const expectation = bytes=>({expectedReceiptSha256:createHash('sha256').update(bytes).digest('hex'),expectedMediaSha256:sha,playbackPlan:plan});
   const bytes=serialize(receipt), expected=expectation(bytes);
   assert.equal(verifyStagePlaybackReceipt(bytes,expected).publicationApproved,false);
-  for (const bad of [{kind:'stage-audio-preflight-v2'},{planMatchVerdict:'not_checked',playbackPlan:null},{sha256:'b'.repeat(64)},{playbackPlan:{...plan,expectedDurationSeconds:4.01}},{technicalVerdict:'hold'},{holdReasons:['peak_or_silence']},{publicationApproved:true},{qaApproved:true},{decodedAudioDurationSeconds:1},{videoDurationSeconds:'4'},{trackStartSeconds:[0,1]},{truePeakDbtp:-0.5},{integratedLufs:-60},{binaries:{}},{maxDurationSkewSeconds:1}]) {
+  for (const bad of [{kind:'stage-audio-preflight-v3'},{planMatchVerdict:'not_checked',playbackPlan:null},{sha256:'b'.repeat(64)},{playbackPlan:{...plan,expectedDurationSeconds:4.01}},{technicalVerdict:'hold'},{holdReasons:['peak_or_silence']},{publicationApproved:true},{qaApproved:true},{decodedAudioDurationSeconds:1},{videoDurationSeconds:'4'},{decodedVideoDurationSeconds:1},{decodedVideoFrames:0},{decodedVideoFrames:null},{trackStartSeconds:[0,1]},{truePeakDbtp:-0.5},{integratedLufs:-60},{binaries:{}},{maxDurationSkewSeconds:1}]) {
     const changed=serialize({...receipt,...bad});
     assert.throws(()=>verifyStagePlaybackReceipt(changed,expectation(changed)));
   }

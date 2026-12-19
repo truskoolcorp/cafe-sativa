@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { cronAuthorized, isContentAdmin } from '@/lib/content/auth'
-import { approvedAsset, CanonicalAsset, compileShot, CONTENT_POLICY, requiresCanonicalVenueReuse, venueReuseSourceAllowed } from '@/lib/content/policy'
+import { approvedAsset, CanonicalAsset, compileShot, CONTENT_POLICY, paidVenueGenerationAllowed, requiresCanonicalVenueReuse, venueReuseSourceAllowed } from '@/lib/content/policy'
 
 const BASE = 'https://api.dev.runwayml.com/v1'
 
@@ -119,13 +119,15 @@ export async function processContent(req: NextRequest, pilot = false, collectOnl
     const busyMasters=new Set((activity.data || []).filter(row=>!reusableMasters.has(row.canonical_asset_id)).map(row=>row.canonical_asset_id))
     const eligible=(waiting.data || []).filter(job=>{
       const asset=approved.find(asset=>asset.subject===job.room)
-      return asset && !busyMasters.has(asset.id) && (!job.canonical_asset_id || job.canonical_asset_id===asset.id)
+      return asset && !busyMasters.has(asset.id) && (!job.canonical_asset_id || job.canonical_asset_id===asset.id) &&
+        (paidVenueGenerationAllowed(job.room) || reusableMasters.has(asset.id))
     })
     for(const job of waiting.data || []) {
       const asset=approved.find(asset=>asset.subject===job.room)
       const changedMaster=asset && job.canonical_asset_id && job.canonical_asset_id!==asset.id
-      if(asset && (changedMaster || busyMasters.has(asset.id))) {
-        const held=await db.from('cs_content_jobs').update({status:'blocked',blocker:changedMaster?'This draft uses a replaced master. Review a new version; do not reinterpret the original.':'A take from this master is awaiting review or reconciliation. No duplicate paid generation.'}).eq('id',job.id).in('status',['planned','blocked'])
+      const roomPaidHold=asset && !paidVenueGenerationAllowed(job.room) && !reusableMasters.has(asset.id)
+      if(asset && (changedMaster || busyMasters.has(asset.id) || roomPaidHold)) {
+        const held=await db.from('cs_content_jobs').update({status:'blocked',blocker:changedMaster?'This draft uses a replaced master. Review a new version; do not reinterpret the original.':busyMasters.has(asset.id)?'A take from this master is awaiting review or reconciliation. No duplicate paid generation.':'Paid generation held for room visual QA; approved canonical reuse only.'}).eq('id',job.id).in('status',['planned','blocked'])
         if(held.error)throw held.error
       }
     }
@@ -161,6 +163,9 @@ export async function processContent(req: NextRequest, pilot = false, collectOnl
       return NextResponse.json({ submitted: 0, reused: 1, job_id: job.id })
     }
     if (strictReuse && reusableMasters.has(asset.id)) return block('Canonical media approval no longer matches; no paid retry')
+    // Recheck the room policy at the point of paid admission, even if a
+    // reusable source disappeared after selection. No claim, fetch or spend.
+    if (!paidVenueGenerationAllowed(job.room)) return block('Paid generation held for room visual QA; approved canonical reuse only.')
     const origin = process.env.NEXT_PUBLIC_SUPABASE_URL
     if (!origin || !asset.url.startsWith(`${origin.replace(/\/$/, '')}/storage/v1/object/public/cafe-sativa-canon/`)) return block('Canonical must be in the verified venue reference bucket')
     const reference = await fetch(asset.url, { redirect: 'error', signal: AbortSignal.timeout(10_000) })

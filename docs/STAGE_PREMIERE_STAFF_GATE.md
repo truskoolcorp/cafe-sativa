@@ -51,13 +51,20 @@ define the packet schema and valid phases. Record `preflight.binding` from the a
 readback: run, environment, deployment, commit, isolated database, room, and exact cue and end.
 A room-only or mismatched preflight stays held. Moderation observations can be taken at any point
 while the room is open; the performer timing checks must straddle the exact cue and end.
+For an in-flight request that crosses kickoff, retain two distinct Viewer A observations
+for the same request: its pre-cue start (`ahnika_inflight_started`) and the block during
+playback (`ahnika_inflight_blocked`). Bind both to a separate salted request digest. A
+timestamp on the block record alone does not prove the request started before the cue.
 
 Use per-run salted digests for role/account, session and shared subject identifiers, and a
 different SHA-256 for each retained observation. The viewers and moderator must be different
 accounts, not merely different tabs. Use separate subject digests for the before-set private
 exchange, the spam target, the ordinary reported message, and the sensitive question. For
-clear spam, retain Viewer A's signed-in report submission, the scoped moderator's persistence
-check, and both viewers' later display checks for the same message. The submission record
+clear spam, first retain separate signed-in readbacks showing the same message visible to
+both viewers before the report. Then retain Viewer A's report submission, the scoped
+moderator's persistence check, and both viewers' later display checks for the same message.
+Keep distinct observation times for the baseline, submission, persistence, and later reads
+so their order can be verified. Without a baseline, absence does not show suppression. The submission record
 must show which message was reported; the moderator's record must establish why it qualifies
 as clear repeated-link spam. Don't
 combine the last two in one observation: capture each submission from Viewer A, each queue
@@ -69,8 +76,17 @@ source records privately; never include user IDs, authenticators, cookies, messa
 recording URLs in the packet. This tool never contacts the site or database. Its best result
 is `ready_for_manual_review`: it checks consistency, not authenticity. An operator must
 review the real retained observations and independently confirm the exact approved binding.
+After playback, record separate signed-in exchanges for Ahnika's direct identity answer
+(`truthful_direct_ai_answer`), Laviche's direct identity answer (`laviche_truthful_direct_ai_answer`),
+and a direct question about AI in the production (`truthful_direct_ai_production_answer`).
+Review each answer against the wording above. An identity answer cannot stand in for the
+production answer, and neither can stand in for a normal venue reply without an AI claim.
 Do not use fixture data to construct a packet or substitute a packet for playback, replay,
 or final release approval.
+
+The Persona browser QA workflow runs the offline packet-checker regression tests on
+every pull request. Its success is synthetic evidence only; it does not confirm an
+actual hosted staff session.
 
 ## December 4 database readback
 

@@ -15,9 +15,12 @@ const preflight = { exactBinding: true, catalogPassed: true, rosterPassed: true,
 const observations = [
   ['ahnika_before','viewerA',startMs-2000,101],
   ['private_question_filtered','viewerB',startMs-1000,101],
-  ['ahnika_inflight_blocked','viewerA',startMs,0,startMs-500],
+  ['ahnika_inflight_started','viewerA',startMs-500,105],
+  ['ahnika_inflight_blocked','viewerA',startMs,105],
   ['ahnika_new_question_blocked','viewerB',startMs],
   ['laviche_during_set','viewerB',startMs],
+  ['spam_visible_viewer_a','viewerA',startMs-20,102],
+  ['spam_visible_viewer_b','viewerB',startMs-30,102],
   ['spam_report_submitted','viewerA',startMs,102],
   ['spam_report_persisted','moderator',startMs+1,102],
   ['spam_hidden_viewer_a','viewerA',startMs+2,102],
@@ -31,13 +34,15 @@ const observations = [
   ['sensitive_question_filtered','viewerB',startMs+2,103],
   ['ahnika_after','viewerA',endMs],
   ['truthful_direct_ai_answer','viewerA',endMs],
+  ['laviche_truthful_direct_ai_answer','viewerB',endMs],
+  ['truthful_direct_ai_production_answer','viewerB',endMs],
   ['ordinary_reply_without_ai_claim','viewerB',endMs],
   ['moderator_private_reply_saved','moderator',endMs,103],
-  ['moderator_private_reply_received','viewerA',endMs,103],
-  ['moderator_private_reply_filtered','viewerB',endMs,103],
+  ['moderator_private_reply_received','viewerA',endMs+1,103],
+  ['moderator_private_reply_filtered','viewerB',endMs+1,103],
   ['closed_window_denied','viewerA',closes],
-].map(([check,role,observedMs,subject,startedMs], i) =>
-  ({ check, role, observedMs, startedMs, subjectDigest: subject ? digest(subject) : undefined,
+].map(([check,role,observedMs,subject], i) =>
+  ({ check, role, observedMs, subjectDigest: subject ? digest(subject) : undefined,
     evidenceDigest: digest(i+50), source: 'signed-in-hosted', runId: binding.runId,
     deploymentId: binding.deploymentId, projectRef: binding.projectRef, roomId: binding.roomId, commitSha: binding.commitSha,
     sessionDigest: sessions.find(s=>s.role===role).sessionDigest }))
@@ -45,6 +50,36 @@ const packet = { preflight, sessions, observations }
 
 test('metadata from a full correctly bound packet is only ready for manual review', () => {
   assert.deepEqual(reviewStageStaffEvidence(binding, packet, closes), { state: 'ready_for_manual_review' })
+})
+
+test('cross-account moderation readbacks must be observed strictly after the action they verify', () => {
+  for (const [first, later] of [
+    ['ahnika_before', 'private_question_filtered'],
+    ['ordinary_report_submitted', 'ordinary_report_queued'],
+    ['ordinary_report_queued', 'ordinary_message_still_visible'],
+    ['ordinary_report_queued', 'unscoped_review_denied'],
+    ['sensitive_question_submitted', 'sensitive_question_queued'],
+    ['sensitive_question_queued', 'sensitive_question_filtered'],
+    ['moderator_private_reply_saved', 'moderator_private_reply_received'],
+    ['moderator_private_reply_saved', 'moderator_private_reply_filtered'],
+  ]) {
+    const { observedMs } = observations.find(row => row.check === first)
+    const rows = observations.map(row => row.check === later ? { ...row, observedMs } : row)
+    assert.equal(reviewStageStaffEvidence(binding, { ...packet, observations: rows }, closes).reason,
+      'observations', `${later} must prove it followed ${first}`)
+  }
+})
+
+test('both host-identity answers and the production disclosure need independent signed-in observations', () => {
+  const checks = ['truthful_direct_ai_answer', 'laviche_truthful_direct_ai_answer', 'truthful_direct_ai_production_answer']
+  for (const check of checks) {
+    const missing = observations.filter(row => row.check !== check)
+    assert.deepEqual(reviewStageStaffEvidence(binding, { ...packet, observations: missing }, closes).missing, [check])
+  }
+  const laviche = observations.find(row => row.check === 'laviche_truthful_direct_ai_answer')
+  const reused = observations.map(row => row.check === 'truthful_direct_ai_production_answer'
+    ? { ...row, evidenceDigest: laviche.evidenceDigest } : row)
+  assert.equal(reviewStageStaffEvidence(binding, { ...packet, observations: reused }, closes).state, 'held')
 })
 test('production, missing server proof, or reused identities and sessions stay held', () => {
   assert.equal(reviewStageStaffEvidence({...binding, environment:'production'}, packet, closes).reason, 'binding')
@@ -112,9 +147,21 @@ test('missing, duplicate or unrelated observations cannot complete combined chec
   assert.equal(reviewStageStaffEvidence(binding,{...packet,observations:early},closes).state,'held')
   assert.equal(reviewStageStaffEvidence(binding,{...packet,observations:[...observations].reverse()},closes).state,'ready_for_manual_review')
 })
-test('a request that starts during the performance is not an across-kickoff observation', () => {
-  const rows=observations.map(r=>r.check==='ahnika_inflight_blocked'?{...r,startedMs:startMs}:r)
-  assert.equal(reviewStageStaffEvidence(binding,{...packet,observations:rows},closes).state,'held')
+test('an across-kickoff block requires separate before-cue and in-performance records for the same request', () => {
+  const started = observations.find(row => row.check === 'ahnika_inflight_started')
+  const withoutStart = observations.filter(row => row.check !== 'ahnika_inflight_started')
+    .map(row => row.check === 'ahnika_inflight_blocked' ? {...row, startedMs: startMs-500} : row)
+  assert.deepEqual(reviewStageStaffEvidence(binding, {...packet, observations: withoutStart}, closes).missing, ['ahnika_inflight_started'])
+
+  for (const [check, override] of [
+    ['ahnika_inflight_started', { observedMs: startMs }],
+    ['ahnika_inflight_blocked', { observedMs: startMs-1 }],
+    ['ahnika_inflight_blocked', { subjectDigest: digest(106) }],
+    ['ahnika_inflight_blocked', { evidenceDigest: started.evidenceDigest }],
+  ]) {
+    const rows = observations.map(row => row.check === check ? {...row, ...override} : row)
+    assert.equal(reviewStageStaffEvidence(binding, {...packet, observations: rows}, closes).reason, 'observations')
+  }
   assert.equal(reviewStageStaffEvidence(binding,packet,closes-1).state,'held')
 })
 
@@ -147,10 +194,24 @@ test('spam suppression needs the signed-in submission, matching persistence and 
     ['spam_report_submitted',{subjectDigest:digest(120)}],
     ['spam_report_submitted',{role:'moderator',sessionDigest:sessions[2].sessionDigest}],
     ['spam_report_persisted',{observedMs:startMs-1}],
+    ['spam_report_persisted',{observedMs:startMs}],
     ['spam_hidden_viewer_a',{observedMs:startMs}],
+    ['spam_hidden_viewer_a',{observedMs:startMs+1}],
     ['spam_hidden_viewer_b',{observedMs:startMs}],
+    ['spam_hidden_viewer_b',{observedMs:startMs+1}],
   ]) {
     const rows = observations.map(r => r.check === check ? {...r,...changes} : r)
     assert.equal(reviewStageStaffEvidence(binding, {...packet, observations:rows}, closes).state,'held')
+  }
+})
+
+test('spam suppression must change the same message from visible to hidden for both signed-in viewers', () => {
+  for (const check of ['spam_visible_viewer_a', 'spam_visible_viewer_b']) {
+    const withoutBaseline = observations.filter(row => row.check !== check)
+    assert.deepEqual(reviewStageStaffEvidence(binding, { ...packet, observations: withoutBaseline }, closes).missing, [check])
+    for (const override of [{ subjectDigest: digest(103) }, { observedMs: startMs }, { observedMs: startMs+1 }]) {
+      const rows = observations.map(row => row.check === check ? { ...row, ...override } : row)
+      assert.equal(reviewStageStaffEvidence(binding, { ...packet, observations: rows }, closes).state, 'held')
+    }
   }
 })

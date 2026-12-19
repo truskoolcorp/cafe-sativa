@@ -14,6 +14,8 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - name: Validate Stage hosted-receipt consistency using synthetic packets
+        run: node --test tests/stage-hosted-staff-evidence.test.cjs
       - run: npm ci --ignore-scripts
       - name: Install isolated official Playwright
         run: |

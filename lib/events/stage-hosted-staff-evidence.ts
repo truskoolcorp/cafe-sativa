@@ -6,9 +6,12 @@ type Phase = 'before' | 'performance' | 'after' | 'closed' | 'open'
 const required = {
   ahnika_before: ['viewerA', 'before'],
   private_question_filtered: ['viewerB', 'before'],
+  ahnika_inflight_started: ['viewerA', 'before'],
   ahnika_inflight_blocked: ['viewerA', 'performance'],
   ahnika_new_question_blocked: ['viewerB', 'performance'],
   laviche_during_set: ['viewerB', 'performance'],
+  spam_visible_viewer_a: ['viewerA', 'open'],
+  spam_visible_viewer_b: ['viewerB', 'open'],
   spam_report_submitted: ['viewerA', 'open'],
   spam_report_persisted: ['moderator', 'open'],
   spam_hidden_viewer_a: ['viewerA', 'open'],
@@ -22,6 +25,8 @@ const required = {
   sensitive_question_filtered: ['viewerB', 'open'],
   ahnika_after: ['viewerA', 'after'],
   truthful_direct_ai_answer: ['viewerA', 'after'],
+  laviche_truthful_direct_ai_answer: ['viewerB', 'after'],
+  truthful_direct_ai_production_answer: ['viewerB', 'after'],
   ordinary_reply_without_ai_claim: ['viewerB', 'after'],
   moderator_private_reply_saved: ['moderator', 'after'],
   moderator_private_reply_received: ['viewerA', 'after'],
@@ -52,7 +57,6 @@ type Observation = {
   role: Role
   sessionDigest: string
   observedMs: number
-  startedMs?: number
   evidenceDigest: string
   subjectDigest?: string
 }
@@ -72,22 +76,30 @@ type Packet = {
 
 const keys = Object.keys(required) as Check[]
 const roles: readonly Role[] = ['viewerA', 'viewerB', 'moderator']
+const spamBaseline = ['spam_visible_viewer_a', 'spam_visible_viewer_b'] as const
 const groups: readonly (readonly Check[])[] = [
   ['ahnika_before', 'private_question_filtered'],
+  ['ahnika_inflight_started', 'ahnika_inflight_blocked'],
   ['spam_report_submitted', 'spam_report_persisted', 'spam_hidden_viewer_a', 'spam_hidden_viewer_b'],
   ['ordinary_report_submitted', 'ordinary_report_queued', 'ordinary_message_still_visible', 'unscoped_review_denied'],
   ['sensitive_question_submitted', 'sensitive_question_queued', 'sensitive_question_filtered',
     'moderator_private_reply_saved', 'moderator_private_reply_received', 'moderator_private_reply_filtered'],
 ]
+const subjectGroups = groups.map(group => group[0] === 'spam_report_submitted' ? [...group, ...spamBaseline] : group)
 const mustFollow: readonly (readonly [Check, Check])[] = [
-  ['spam_report_persisted', 'spam_hidden_viewer_a'],
-  ['spam_report_persisted', 'spam_hidden_viewer_b'],
   ['ordinary_report_queued', 'ordinary_message_still_visible'],
   ['ordinary_report_queued', 'unscoped_review_denied'],
   ['sensitive_question_queued', 'sensitive_question_filtered'],
   ['sensitive_question_queued', 'moderator_private_reply_saved'],
   ['moderator_private_reply_saved', 'moderator_private_reply_received'],
   ['moderator_private_reply_saved', 'moderator_private_reply_filtered'],
+]
+const spamChronology: readonly (readonly [Check, Check])[] = [
+  ['spam_visible_viewer_a', 'spam_report_submitted'],
+  ['spam_visible_viewer_b', 'spam_report_submitted'],
+  ['spam_report_submitted', 'spam_report_persisted'],
+  ['spam_report_persisted', 'spam_hidden_viewer_a'],
+  ['spam_report_persisted', 'spam_hidden_viewer_b'],
 ]
 const digest = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) && value.length === 64
 const isRoomId = (value: unknown): value is string => typeof value === 'string' && value.length === 36 &&
@@ -140,12 +152,9 @@ export function reviewStageStaffEvidence(binding: Binding, packet: Packet, now: 
         row.observedMs > now || !digest(row.evidenceDigest) || used.has(row.evidenceDigest)) return held('observations')
     const phase = row.observedMs < startMs ? 'before' : row.observedMs < endMs ? 'performance' :
       row.observedMs < closes ? 'after' : 'closed'
-    const initiated = row.startedMs ?? 0
     if ((shape[1] === 'open' ? phase === 'closed' : phase !== shape[1]) ||
-        row.observedMs > closes + STAGE_AFTER_SHOW_MS ||
-        (row.check === 'ahnika_inflight_blocked' && (!time(initiated) ||
-          initiated < Math.max(opens, preflight.observedMs) || initiated >= startMs))) return held('observations')
-    const group = groups.findIndex(checks => checks.includes(row.check))
+        row.observedMs > closes + STAGE_AFTER_SHOW_MS) return held('observations')
+    const group = subjectGroups.findIndex(checks => checks.includes(row.check))
     if (group >= 0) {
       const subject = row.subjectDigest
       if (!digest(subject) || (subjects.has(group) && subjects.get(group) !== subject) ||
@@ -155,15 +164,23 @@ export function reviewStageStaffEvidence(binding: Binding, packet: Packet, now: 
     matched.set(row.check, row.observedMs)
     used.add(row.evidenceDigest)
   }
-  // Filtered displays and delivered replies cannot precede the corresponding
-  // observed write. Compare timestamps, not the operator's array ordering.
+  // A tied timestamp doesn't show that a readback followed the action.
+  // Compare observation times, not the operator's array ordering.
+  const notProvenLater = (first: Check, later: Check) => {
+    const firstTime = matched.get(first)
+    const laterTime = matched.get(later)
+    return firstTime !== undefined && laterTime !== undefined && laterTime <= firstTime
+  }
   for (const [first, ...later] of groups) {
-    const sourceTime = matched.get(first)
-    if (sourceTime !== undefined && later.some(check => (matched.get(check) ?? sourceTime) < sourceTime)) return held('observations')
+    if (later.some(check => notProvenLater(first, check))) return held('observations')
   }
   for (const [first, later] of mustFollow) {
-    const sourceTime = matched.get(first)
-    if (sourceTime !== undefined && (matched.get(later) ?? sourceTime) < sourceTime) return held('observations')
+    if (notProvenLater(first, later)) return held('observations')
+  }
+  // A hidden readback alone cannot distinguish suppression from a message
+  // that was never visible. Pair both signed-in baselines with this report.
+  for (const [first, later] of spamChronology) {
+    if (notProvenLater(first, later)) return held('observations')
   }
   const missing = keys.filter(key => !matched.has(key))
   return missing.length ? held('observations', missing) : { state: 'ready_for_manual_review' as const }

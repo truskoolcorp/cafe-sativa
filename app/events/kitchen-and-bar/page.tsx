@@ -6,23 +6,38 @@ import { RoomRecipes } from '@/components/events/HospitalityRoom'
 import { KitchenBarSeries } from '@/components/events/KitchenBarSeries'
 import { BAR_RECIPES, KITCHEN_RECIPES } from '@/lib/content/room-recipes'
 import { formatEventDate } from '@/lib/events'
-import { findKitchenBar, SERIES_PATH, SERIES_TITLE, upcomingKitchenBar } from '@/lib/events/kitchen-bar-series'
+import { findKitchenBar, kitchenBarUrl, SERIES_PATH, SERIES_TITLE, upcomingKitchenBar } from '@/lib/events/kitchen-bar-series'
 
 export const dynamic = 'force-dynamic'
-export const metadata: Metadata = {
-  title: SERIES_TITLE,
-  description: 'A weekly self-guided cook-along with a Mediterranean recipe and an alcohol-free drink from Café Sativa.',
-  alternates: { canonical: 'https://www.cafe-sativa.com' + SERIES_PATH },
-}
+type PageProps = { searchParams: { date?: string | string[] } }
 
-export default function KitchenBarPage({ searchParams }: { searchParams: { date?: string | string[] } }) {
-  const now = new Date()
-  const date = searchParams.date
+function resolvePairing(date: string | string[] | undefined, now: Date) {
   const slot = date === undefined ? upcomingKitchenBar(now, 1)[0] : findKitchenBar(date)
   if (!slot) notFound()
   const dish = KITCHEN_RECIPES.find(recipe => recipe.id === slot.dish)
   const drink = BAR_RECIPES.find(recipe => recipe.id === slot.drink)
   if (!dish || !drink) notFound()
+  return { slot, dish, drink }
+}
+
+export function generateMetadata({ searchParams }: PageProps): Metadata {
+  const { slot, dish, drink } = resolvePairing(searchParams.date, new Date())
+  const title = `${SERIES_TITLE}: ${dish.title} + ${drink.title}`
+  const description = `Free, self-guided recipe pairing for ${slot.date}. Make ${dish.title} and alcohol-free ${drink.title} at your own pace; no sign-in or livestream.`
+  const url = 'https://www.cafe-sativa.com' + kitchenBarUrl(slot.date)
+  // Do not invent dish imagery or reuse an unrelated or unverified share asset.
+  return {
+    title,
+    description,
+    alternates: { canonical: url },
+    openGraph: { title, description, type: 'website', url },
+    twitter: { card: 'summary', title, description },
+  }
+}
+
+export default function KitchenBarPage({ searchParams }: PageProps) {
+  const now = new Date()
+  const { slot, dish, drink } = resolvePairing(searchParams.date, now)
   const when = formatEventDate(slot.startsAt)
   const isPast = Date.parse(slot.endsAt) <= now.getTime()
   const canSave = Date.parse(slot.startsAt) > now.getTime()

@@ -10,7 +10,12 @@ series path count toward room-demand scoring. All descendants, private,
 transactional, unknown, and query-bearing paths are excluded until individually
 verified for public editorial eligibility. The complete site page table is
 still reconciled against the provider total; omitted paths are not persisted.
-Only counts and window dates enter the private editorial approval record.
+Only counts and window dates enter the private editorial decision record.
+The service-only `content_generation_log` receives the decision receipt in the
+same transaction as the pending draft, linked by its content item ID. Never
+store private research in `content_items.approval_notes`: published rows can
+be publicly read. The RPC repeats the outstanding review and novelty gates
+under an advisory lock; an absent RPC or failed receipt holds planning.
 
 Minimum comparable evidence is 50 visits and 50 public-room/series views in
 each window, plus room-level minimums before growth affects ranking. These are

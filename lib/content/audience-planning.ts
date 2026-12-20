@@ -110,5 +110,5 @@ export function chooseAudienceDraft(recent:AudienceWindow, previous:AudienceWind
   if(!chosen)return null
   return {site_key:key,site_category:chosen.room,title:chosen.brief.title,copy_draft:chosen.brief.copy,agent:chosen.brief.agent,
     channel:'lounge_announcement',status:'pending_approval',scheduled_at:now.toISOString(),
-    approval_notes:`Audience exploration; ${qualified?'comparable room traffic eligible for bounded prioritization':'insufficient room traffic for demand ranking'}; room views ${previous.rooms[chosen.room]} → ${recent.rooms[chosen.room]}. Gap: ${chosen.days} days since published feature (365 means no record). Views are not dwell time or repeat visitors. Review source, originality, accuracy and release before public use.`}
+    decision_notes:`Audience exploration; ${qualified?'comparable room traffic eligible for bounded prioritization':'insufficient room traffic for demand ranking'}; room views ${previous.rooms[chosen.room]} → ${recent.rooms[chosen.room]}. Gap: ${chosen.days} days since published feature (365 means no record). Views are not dwell time or repeat visitors. Review source, originality, accuracy and release before public use.`}
 }

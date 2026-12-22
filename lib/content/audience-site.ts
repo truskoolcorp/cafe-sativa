@@ -23,9 +23,17 @@ export async function planAudienceSiteContent(now = new Date()) {
     if(records.error||!completeAudienceInventory(records.data,records.count))return {state:'held',reason:'editorial_inventory_unavailable'}
     const draft=chooseAudienceDraft(recent,previous,records.data,now)
     if(!draft)return {state:'idle',reason:'review_queue_or_novelty_gate'}
-    const result=await db.from('content_items').insert({...draft,approval_notes:draft.approval_notes+` Source: Metricool brand ${CAFÉ_BRAND}; UTC windows ${windows.previous.from.slice(0,10)}–${windows.previous.to.slice(0,10)} and ${windows.recent.from.slice(0,10)}–${windows.recent.to.slice(0,10)}.`})
+    // One transaction binds the pending draft to a service-only decision log.
+    // Published content_items rows are publicly readable; no private evidence
+    // belongs in approval_notes, even while the item is pending.
+    const result=await db.rpc('cs_insert_audience_editorial_draft',{
+      p_site_key:draft.site_key,p_room:draft.site_category,p_title:draft.title,
+      p_copy:draft.copy_draft,p_agent:draft.agent,p_planned_at:draft.scheduled_at,
+      p_decision_notes:draft.decision_notes+` Source: Metricool brand ${CAFÉ_BRAND}; UTC windows ${windows.previous.from.slice(0,10)}–${windows.previous.to.slice(0,10)} and ${windows.recent.from.slice(0,10)}–${windows.recent.to.slice(0,10)}.`
+    })
     if(result.error?.code==='23505')return {state:'idle',reason:'already_planned'}
     if(result.error)return {state:'held',reason:'private_draft_write_failed'}
+    if(!result.data)return {state:'idle',reason:'review_queue_or_novelty_gate'}
     return {state:'planned',room:draft.site_category}
   }catch{return {state:'held',reason:'analytics_read_unavailable'}}
 }

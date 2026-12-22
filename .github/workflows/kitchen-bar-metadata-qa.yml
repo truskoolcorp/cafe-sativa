@@ -1,0 +1,36 @@
+name: Kitchen and Bar metadata production fixture
+on:
+  pull_request:
+    paths:
+      - 'app/events/kitchen-and-bar/page.tsx'
+      - 'app/layout.tsx'
+      - 'lib/events.ts'
+      - 'lib/events/kitchen-bar-series.ts'
+      - 'lib/events/hit-em-premiere.ts'
+      - 'lib/supabase/server.ts'
+      - 'lib/content/room-recipes.ts'
+      - 'components/events/Kitchen*.tsx'
+      - 'components/events/HospitalityRoom.tsx'
+      - 'components/ui/button.tsx'
+      - 'lib/utils.ts'
+      - 'next.config.js'
+      - 'tsconfig.json'
+      - 'package*.json'
+      - 'scripts/qa/kitchen-bar-metadata-production.cjs'
+      - '.github/workflows/kitchen-bar-metadata-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  metadata-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Build the exact isolated page and inspect HTML for dated and rolling occurrences
+        run: node scripts/qa/kitchen-bar-metadata-production.cjs

@@ -1,0 +1,48 @@
+name: Kitchen and Bar card production fixture
+on:
+  pull_request:
+    paths:
+      - 'app/events/kitchen-and-bar/**'
+      - 'lib/events/kitchen-bar-series.ts'
+      - 'lib/content/room-recipes.ts'
+      - 'components/events/HospitalityRoom.tsx'
+      - 'components/ui/button.tsx'
+      - 'lib/utils.ts'
+      - 'public/rooms/andromeda-kitchen-host.webp'
+      - 'public/rooms/laviche-bar-host.webp'
+      - 'next.config.js'
+      - 'tsconfig.json'
+      - 'package*.json'
+      - 'scripts/qa/kitchen-bar-card-production.cjs'
+      - '.github/workflows/kitchen-bar-card-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  card-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Install English OCR if unavailable
+        run: |
+          if ! command -v tesseract >/dev/null || ! tesseract --list-langs | grep -qx eng; then
+            sudo apt-get update
+            sudo apt-get install -y tesseract-ocr tesseract-ocr-eng
+          fi
+      - name: Build isolated card and verify trace, renders, source crops and visible text
+        env:
+          KITCHEN_CARD_EVIDENCE_DIR: ${{ runner.temp }}/kitchen-card-evidence
+        run: node scripts/qa/kitchen-bar-card-production.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kitchen-card-evidence
+          path: ${{ runner.temp }}/kitchen-card-evidence
+          if-no-files-found: ignore
+          retention-days: 7
